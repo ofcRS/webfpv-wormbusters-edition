@@ -12,9 +12,10 @@
  * road it flanks (+1 or -1), 0 for a line between two fields.
  *
  * A tree collides as one upright capsule of `radius` from the ground to
- * `height`, so trees are drawn as what that is: a narrow crown down to
- * scrub at the foot, radius about a sixth of the height. kind (0..2) picks
- * the drawn shape, tone (0..1) its shade. z is filled in by terrain.js.
+ * `height`, so the radius is the crown's, and the crown is drawn low to
+ * the ground (src/render/treemesh.js). kind picks the shape (0
+ * tall and narrow, 1 broad, 2 bush), tone (0..1) its shade. z is filled in
+ * by terrain.js.
  *
  * `site` is what the trees must keep off:
  *   { roadGrid, trenchGrid, houses, craters, blocked(x, y, r) }
@@ -68,11 +69,21 @@ export function planTreeLines(layout, edges, rng) {
   return lines;
 }
 
+/* Height range and radius over height, by kind: tall and narrow, broad,
+ * bush. */
+const TREE_KINDS = [
+  { share: 0.35, height: [9, 16], slim: [0.13, 0.17] },
+  { share: 0.45, height: [7, 12], slim: [0.22, 0.28] },
+  { share: 0.2, height: [3.5, 6.5], slim: [0.3, 0.4] },
+];
+
 function makeTree(rng, x, y) {
-  /* Mostly 7 to 11 m, a few taller. */
-  const height = 6 + 7.5 * rng.float() * rng.range(0.55, 1);
-  const radius = Math.min(2.4, Math.max(0.9, height * rng.range(0.13, 0.19)));
-  return { x, y, z: 0, height, radius, kind: rng.int(0, 2), tone: rng.float() };
+  const pick = rng.float();
+  const kind = pick < TREE_KINDS[0].share ? 0 : pick < TREE_KINDS[0].share + TREE_KINDS[1].share ? 1 : 2;
+  const { height: [lo, hi], slim } = TREE_KINDS[kind];
+  const height = rng.range(lo, hi);
+  const radius = Math.min(3.2, height * rng.range(slim[0], slim[1]));
+  return { x, y, z: 0, height, radius, kind, tone: rng.float() };
 }
 
 export function plantTrees(layout, lines, gardens, site, rng) {
@@ -107,7 +118,7 @@ export function plantTrees(layout, lines, gardens, site, rng) {
         layout.warp(u, v, spot);
         const tree = makeTree(rng, spot.x, spot.y);
         if (!layout.inVillage(u, v, 4)) plant(tree);
-        s += line.rows === 2 ? rng.range(6, 12) : rng.range(4.5, 9.5);
+        s += line.rows === 2 ? rng.range(5, 10) : rng.range(4, 8);
         /* Belts are old and broken: now and then a gap. */
         if (rng.chance(0.07)) s += rng.range(14, 45);
       }

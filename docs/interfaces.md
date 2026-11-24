@@ -65,32 +65,67 @@ same seed, a new map with another.
       seed,
       size,                              // metres; 4000
       heightAt(x, y),                    // metres
-      roads:    [{ points: [{x, y, z}], width, closed }],
-      trees:    [{ x, y, z, height, radius }],
-      houses:   [{ x, y, z, sx, sy, height }],
+      roads:    [{ points: [{x, y, z}], width, closed, kind, length }],
+      trees:    [{ x, y, z, height, radius, kind, tone }],
+      houses:   [{ x, y, z, sx, sy, height, wall, roof, ridge, damaged, shed, tone }],
       trenches: [{ points: [{x, y}], width, depth }],
       craters:  [{ x, y, radius, depth }],
-      fields:   [{ polygon: [{x, y}], kind }],
+      fields:   [{ polygon: [{x, y}], kind, dir, tone }],
+      // added by the terrain stage:
+      treeLines:   [{ points: [{x, y}], width }],
+      villages:    [{ x, y, radius, road, yards: [[{x, y}]] }],
+      launchSites: [{ x, y, z, yaw, clearance, edge }],
+      detail:      { cell, n, level },
     }
+
+`terrain.js` is a short composer; each stage is a module beside it in
+`src/world` (layout, heights, roads, fields, villages, treelines, trenches,
+craters, carve, launch).
 
 - `heightAt` is **part of the physics**: the ground plane is aimed at it
   about 1200 times a second in fast flight, and the altitude readout calls it
   every frame. Defined for any x, y; continuous; fast; no allocation.
-  Trenches and craters are carved into it; the three arrays for them are for
-  drawing. Slopes over 45 degrees are flown as 45 degrees.
+  Roads are levelled into it (level across the road, eased back to the
+  hillside over 6 m) and trenches and craters are carved into it; the arrays
+  for those are for drawing. Nothing in it is steeper than 45 degrees.
+  Beyond the map edge the hills fade to level ground over 400 m and stay
+  level for ever, so flying off the map is safe.
 - `roads`: at most 16, array index = physics road index. `z` is the road
   surface, normally `heightAt`. No point may turn more than 30 degrees in
   plan and no road may fold back, or the upload throws. Ease bends: a point
   every metre or closer on a bend. Up to 8192 points per road; all roads
   together must stay under 16384 points after the module cuts straights to
-  1 m, so keep total road length under about 16 km.
+  1 m, so keep total road length under about 16 km. The generator stays
+  under 13 km, with a point every 0.95 m. Roads 0 and 1 always cross the
+  whole map, one along x and one along y (`kind: 'through'`, 3.9 km);
+  road 2 (`'road'`) is 2 km or more and ends on road 1; road 3 is a
+  `'track'` joining roads 0 and 2; the rest are short village
+  `'street'`s that end blind. `length` is in metres. Roads cross and
+  meet but are separate polylines: a vehicle stays on its own road.
 - `trees`: solid. Each becomes one upright capsule of that `radius` from the
   ground to `height`. `z` is the ground at the trunk. Draw what collides: a
   wide crown on a thin trunk needs a radius that is honest about one of them.
+  The generator's radius is the crown's (1.2 to 3.2 m), and crowns are drawn
+  low to the ground. No tree stands within 6 m plus its radius of a road's
+  centre line. `kind` and `tone` are for drawing.
 - `houses`: solid, **axis aligned**. `x, y` centre, `z` ground, `sx, sy` full
   extents along world x and y, `height` to the top. Each becomes one box,
   reaching 1.5 m below `z`. Its top can be landed on. A pitched roof is
-  visual only.
+  visual only: `height` is half way up it, `wall` the eaves, `roof` the rise
+  (0 on a `damaged` house), `ridge` 'x' or 'y'. `shed` marks outbuildings.
+  No wall is within 6.5 m of a road's centre line.
+- `fields`: `kind` is 'ploughed', 'stubble', 'fallow' or 'unharvested';
+  `dir` ('x' or 'y') the way the furrows run, `tone` 0..1 a shade.
+- `villages`: centre, rough radius, the index of the road it stands on, and
+  its yards as polygons. One or two.
+- `launchSites`: level, open places 200 to 300 m inside the map edge, best
+  first, at most two per edge: no tree, house, trench or crater within
+  `clearance` metres (40 or more, capped at 150), not on a road. `yaw` faces
+  into the map; `edge` is 'south' (low x), 'north', 'east' (low y) or
+  'west'. Also, 25 m round the map centre is always clear of trees, houses,
+  trenches and craters, so (0, 0) is a safe default.
+- `detail`: which 16 m cells hold a road, crater or trench
+  (`src/world/carve.js`); the ground mesh puts its triangles there.
 - `trees.length + houses.length` under 49152.
 - `src/sim/upload.js` (`uploadWorld`) is what turns these into shapes. If the
   terrain stage needs another solid kind (a wall, a wreck), add it there and
@@ -101,7 +136,13 @@ same seed, a new map with another.
     buildTerrainMeshes(terrain) -> THREE.Group
 
 Static. Added to the scene as returned; geometries, materials and
-`material.map` are disposed when the mission is replaced. Sky colour, fog and
+`material.map` are disposed when the mission is replaced (the ground's two
+extra textures and the instance buffers are released with their material
+and geometry). About 32 draw calls and 1.1 million triangles: the ground in
+5 x 5 chunks plus an apron beyond the map edge, one road ribbon, three
+instanced tree meshes, two for houses. The ground is one Lambert material
+with detail added in its shader (`src/render/groundmaterial.js`); the road
+ribbon is transparent with a polygon offset and does not write depth. Sky colour, fog and
 lights live in `src/render/scene.js` (`SKY`, `FOG_NEAR`, `FOG_FAR`); the
 camera's far plane is 7000 m and its near plane 0.03 m.
 

@@ -42,7 +42,7 @@ export function placeCraters(layout, roads, trenches, site, rng) {
     const along = rng.float();
     const spread = rng.float();
     const size = rng.float();
-    const radius = 1.4 + 5.2 * size * size * size;
+    const radius = 1.8 + 5 * size * size * size;
     const depth = radius * rng.range(0.26, 0.33);
 
     let x;

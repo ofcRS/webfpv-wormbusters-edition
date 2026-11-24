@@ -88,7 +88,7 @@ test('the map has what the mission needs', () => {
     expect(t.trenches.length).toBeGreaterThanOrEqual(3);
     expect(t.craters.length).toBeGreaterThan(100);
     expect(t.trees.length).toBeGreaterThan(1500);
-    expect(t.trees.length).toBeLessThan(8000);
+    expect(t.trees.length).toBeLessThan(12000);
     expect(t.trees.length + t.houses.length).toBeLessThan(49152);
   }
 });
