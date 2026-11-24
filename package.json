@@ -1,0 +1,16 @@
+{
+  "name": "fpv-strike-sim",
+  "version": "0.1.0",
+  "description": "Browser FPV strike drone simulator.",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun scripts/serve.js",
+    "test": "bun test",
+    "check:browser": "bun scripts/browser-check.js"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.1"
+  }
+}
