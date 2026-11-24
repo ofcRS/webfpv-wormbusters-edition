@@ -149,7 +149,9 @@ try {
     await page.evaluate(() => {
       const g = window.game;
       const p = g.flight.vehiclePoses[0];
-      g.sim.setPose(p.x + 3.5 * p.hx, p.y + 3.5 * p.hy, p.z + 5);
+      /* Low drop with a lead for the fall time, so a fast vehicle cannot drive out from under it. */
+      const lead = p.speed * 0.3;
+      g.sim.setPose(p.x + lead * p.hx, p.y + lead * p.hy, p.z + 4);
       g.sim.rest();
     });
     await onScreen('result');
