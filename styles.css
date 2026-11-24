@@ -1,0 +1,109 @@
+/* styles.css: page layout and the plain menu look. SPDX-License-Identifier: GPL-3.0-or-later */
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #101214;
+  color: #e8e8e0;
+  font: 15px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+#view, #osd, #screens {
+  position: fixed;
+  inset: 0;
+}
+
+#view canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#osd, #screens {
+  pointer-events: none;
+}
+
+.readout {
+  position: absolute;
+  left: 16px;
+  top: 12px;
+  margin: 0;
+  white-space: pre;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+
+.screen {
+  position: absolute;
+  inset: 0;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: rgba(10, 12, 14, 0.72);
+  pointer-events: auto;
+}
+
+.screen.open {
+  display: flex;
+}
+
+.panel {
+  min-width: 320px;
+  max-width: 560px;
+  padding: 24px 28px;
+  border: 1px solid #5a5f58;
+  background: #1a1d1c;
+}
+
+.panel h1 {
+  margin: 0 0 14px;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.panel p {
+  margin: 8px 0;
+}
+
+.panel button {
+  display: block;
+  width: 100%;
+  margin: 8px 0 0;
+  padding: 9px 12px;
+  border: 1px solid #5a5f58;
+  background: #262a28;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.panel button:hover, .panel button:focus-visible {
+  background: #3a4038;
+  outline: none;
+}
+
+.dim {
+  color: #9a9f96;
+}
+
+.bar {
+  height: 6px;
+  margin: 12px 0;
+  background: #2c302e;
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: #c8b560;
+}
+
+.axes {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px 12px;
+  margin-top: 12px;
+}
