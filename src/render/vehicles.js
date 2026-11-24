@@ -14,37 +14,33 @@
  * vehicles is placeTargets' array. A vehicle's body box is length along its
  * heading, width across, height tall, its underside `clearance` above the
  * pose point (the road under its centre). What is drawn must match that
- * box: it is the box the drone hits.
- *
- * STUB: one plain box per vehicle.
+ * box: it is the box the drone hits. The models are in vehiclemodels.js.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import * as THREE from 'three';
 import { simPosToThree, simHeadingToThree } from './frame.js';
+import { buildVehicleModel, createVehicleMaterials } from './vehiclemodels.js';
 
 export function createVehicleMeshes(vehicles) {
   const group = new THREE.Group();
-  const material = new THREE.MeshLambertMaterial({ color: 0x3f4a35 });
-  const meshes = vehicles.map((v) => {
-    /* Built nose along -z, as frame.js's heading conversion expects. */
-    const geometry = new THREE.BoxGeometry(v.width, v.height, v.length);
-    geometry.translate(0, v.clearance + v.height / 2, 0);
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.visible = false;
-    group.add(mesh);
-    return mesh;
+  const materials = createVehicleMaterials();
+  const models = vehicles.map((v) => {
+    const model = buildVehicleModel(v, materials);
+    model.visible = false;
+    group.add(model);
+    return model;
   });
   return {
     group,
     update(poses) {
-      for (let i = 0; i < meshes.length; i += 1) {
+      for (let i = 0; i < models.length; i += 1) {
         const pose = poses[i];
-        meshes[i].visible = pose.on;
-        if (!pose.on) continue;
-        simPosToThree(pose.x, pose.y, pose.z, meshes[i].position);
-        simHeadingToThree(pose.hx, pose.hy, meshes[i].quaternion);
+        models[i].visible = Boolean(pose && pose.on);
+        if (!models[i].visible) continue;
+        simPosToThree(pose.x, pose.y, pose.z, models[i].position);
+        simHeadingToThree(pose.hx, pose.hy, models[i].quaternion);
       }
     },
   };

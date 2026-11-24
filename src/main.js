@@ -111,7 +111,7 @@ async function boot() {
   const pauseMenu = createPauseMenu(screensEl, {
     onResume: () => setScreen('flying'),
     onCalibrate: () => setScreen('calibrate'),
-    onReset: () => { respawn(); setScreen('flying'); },
+    onReset: abandon,
     onToggleMode: () => { toggleMode(); setScreen('paused'); },
   }, settings);
   const calibrateScreen = createCalibrateScreen(screensEl, {
@@ -183,6 +183,12 @@ async function boot() {
     syncMissionScreen();
   }
 
+  /* One drone, one attempt: giving the flight up ends the mission as a miss. */
+  function abandon() {
+    mission.dispatch({ type: 'abandon' });
+    syncMissionScreen();
+  }
+
   function toggleMode() {
     flight.setAngleMode(!flight.angleMode);
   }
@@ -201,7 +207,7 @@ async function boot() {
       else if (screen === 'paused') setScreen('flying');
       else if (screen === 'calibrate') setScreen('paused');
     } else if (ev.code === 'KeyR') {
-      if (screen === 'flying' || screen === 'paused') { respawn(); setScreen('flying'); }
+      if (screen === 'flying' || screen === 'paused') abandon();
       else if (screen === 'result') startMission(seed);
     } else if (ev.code === 'KeyN' && screen === 'result') {
       newSeed();
@@ -252,7 +258,7 @@ async function boot() {
     telemetry.calibrated = device ? device.calibrated : true;
 
     if (screen === 'flying' || screen === 'impact') {
-      mission.dispatch({ type: 'frame', time: gameTime, telemetry });
+      mission.dispatch({ type: 'frame', time: gameTime, telemetry, vehicles: flight.vehiclePoses });
       syncMissionScreen();
     }
 

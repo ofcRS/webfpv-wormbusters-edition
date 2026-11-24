@@ -28,7 +28,7 @@ interface in its header; this page is the map and the rules between them.
 | Stage | Files to replace | May add |
 |---|---|---|
 | Terrain | `src/world/terrain.js`, `src/render/terrainmesh.js` | more files in `src/world`, `src/render` |
-| Targets and mission | `src/targets/targets.js`, `src/mission/mission.js`, `src/render/vehicles.js`, `src/ui/briefing.js`, `src/ui/result.js` | more files in `src/targets`, `src/mission` |
+| Targets and mission | `src/targets/targets.js`, `src/mission/mission.js`, `src/render/vehicles.js`, `src/ui/briefing.js`, `src/ui/result.js` | more files in `src/targets`, `src/mission`; `src/render/vehiclemodels.js`, `src/ui/briefingmap.js`, `src/ui/words.js` |
 | Video look and display | `src/render/videolook.js`, `src/ui/osd.js`, sky/fog/light in `src/render/scene.js`, picture settings in `src/ui/pause.js` | shaders under `src/render`, helpers under `src/ui`, `osd.css` |
 
 Stage 1 code that all three call and none should need to edit: `src/sim/*`,
@@ -50,7 +50,7 @@ you, say so rather than working around it.
     every frame, in main.js
       sticks = input.sample(dt)
       flight.advance(steps, sticks, onContact)   -> contact events -> mission.dispatch
-      mission.dispatch({type: 'frame', time, telemetry})
+      mission.dispatch({type: 'frame', time, telemetry, vehicles})
       screen follows mission.state
       vehicleMeshes.update(flight.vehiclePoses)
       osd.update(telemetry)
@@ -114,19 +114,36 @@ edge. The camera's far plane is 7000 m and its near plane 0.03 m.
 
 ## Targets: `src/targets/targets.js`
 
-    VEHICLE_TYPES = { truck, apc, tank }     // { length, width, height, clearance, speed }
+    VEHICLE_TYPES = { truck, apc, tank }     // { length, width, height, clearance, speed, name }
 
     placeTargets(terrain, seed) -> [{
       type,                 // key of VEHICLE_TYPES
       road,                 // index into terrain.roads
-      startDistance,        // metres along the road at time 0
+      startDistance,        // metres along the ROUTE at time 0
       speed,                // top speed, m/s, 0.1..100
       length, width, height, clearance,     // metres
+      primary,              // true: the mission's target group; false: traffic
     }]
 
-Array index = physics vehicle slot, at most 64. The physics drives them, out
-and back along an open road, slowing for bends. Positions come back each
-frame in `flight.vehiclePoses[i]`:
+Array index = physics vehicle slot, at most 64. The primary group comes
+first: one vehicle, or a convoy of two to four on one of the longer roads,
+slot 0 its lead. Up to two unrelated vehicles follow, on other roads. A map
+with no road of 260 m or more gets an empty array, and the mission is then a
+free flight.
+
+`startDistance` is a distance along the vehicle's route, which on an open
+road is out and back: a value past the road's length is a vehicle on its way
+back, facing the other way. `src/targets/route.js` turns it into a position
+without the physics (`startPose(terrain, vehicle)`, `routePose(road,
+distance)`, `roadLength(road)`).
+
+The physics drives them, out and back along an open road, slowing for bends
+and stopping at each end to turn round. All vehicles on a road follow the
+same speed table shifted in time, so a convoy keeps its spacing only while
+all of it is on one leg and clear of the ends; after the turn the lead
+drives back through the rest. `placeTargets` starts a group in the first
+half of a leg, so that happens only minutes into a mission. Positions come
+back each frame in `flight.vehiclePoses[i]`:
 
     { on, x, y, z, hx, hy, speed, distance, vx, vy, vz, yawRate }
 
@@ -134,9 +151,11 @@ frame in `flight.vehiclePoses[i]`:
 heading. The body box is `length` along the heading, `width` across,
 `height` tall, starting `clearance` above that point, always upright.
 
-To know where a vehicle is before any physics runs (for the briefing map),
-use the road points and `startDistance`; `roadInfo(sim, i)` in
-`src/sim/world.js` gives the module's own road length.
+To know where a vehicle is before any physics runs, use
+`src/targets/route.js`; `roadInfo(sim, i)` in `src/sim/world.js` gives the
+module's own road length. `src/targets/layout.js` says where the cab, the
+turret and the engine sit inside each type's box; the drawn models and the
+hit naming both read it.
 
 ## Vehicle meshes: `src/render/vehicles.js`
 
@@ -145,7 +164,9 @@ use the road points and `startDistance`; `roadInfo(sim, i)` in
 `update(flight.vehiclePoses)` every frame. Build each model nose along
 Three.js -z, standing on y = 0, and place it with `simPosToThree(pose.x,
 pose.y, pose.z, mesh.position)` and `simHeadingToThree(pose.hx, pose.hy,
-mesh.quaternion)`. The stub already does this with plain boxes.
+mesh.quaternion)`. The models are in `src/render/vehiclemodels.js`: they
+fill the collision box, only wheels and tracks reach below it, and the
+tank's gun reaches out of it and is not solid.
 
 ## Mission: `src/mission/mission.js`
 
@@ -153,25 +174,56 @@ mesh.quaternion)`. The stub already does this with plain boxes.
       state,          // 'briefing' | 'flying' | 'impact' | 'result'
       launch,         // { x, y, yaw }   yaw radians, counter-clockwise from +x
       targetArea,     // { x, y, radius } | null
-      result,         // null, then { hit, vehicle, type, where, impactSpeed, flightTime }
+      brief,          // { count, types, distance, bearing, heading } | null
+      result,         // null, then the object below
       dispatch(event) -> state,
     }
+
+`launch` is an open, flat spot near a map edge, 1 to 3 km from where the
+primary target starts, facing the target area. `targetArea` is a circle that
+holds the lead vehicle's first minute and a half of driving and is pushed
+off centre, so its middle is not the target. `brief` is for the mission
+text: how many vehicles and their types (lead first), distance and compass
+bearing from the launch point to the area's centre, and the compass heading
+the group drives at the start. With no targets, `targetArea` and `brief` are
+null and the launch point is any open spot by an edge.
+
+    result = {
+      hit,            // a vehicle was struck
+      outcome,        // 'hit' | 'miss' | 'abandoned'
+      vehicle, type,  // struck slot and type, else null
+      primary,        // it was one of the briefed group
+      where,          // 'engine deck', 'cab, left door', ... else null
+      verdict,        // 'destroyed' | 'disabled' | 'damaged', else null
+      local, part,    // the contact point and drone part, else null
+      cause,          // a miss: 'ground' | 'tree' | 'house', else null
+      nearest,        // miss or abandon: { distance, vehicle, type } | null
+      impactSpeed,    // m/s; relative to the vehicle for a hit
+      flightTime,     // seconds from the motors starting
+      distance,       // metres flown
+      freeFlight,     // the map had no targets
+    }
+
+`where` and `verdict` come from the rule table in `src/mission/damage.js`.
 
 Events:
 
 | Event | When |
 |---|---|
 | `{ type: 'launch' }` | the player accepted the briefing |
-| `{ type: 'frame', time, telemetry }` | every rendered frame in `flying` and `impact`; `time` is unpaused seconds |
+| `{ type: 'frame', time, telemetry, vehicles }` | every rendered frame in `flying` and `impact`; `time` is unpaused seconds; `vehicles` is `flight.vehiclePoses` (optional: without it a miss distance is estimated) |
 | `{ type: 'contact', ... }` | from the physics, only in `flying` |
+| `{ type: 'abandon' }` | the player gave the flight up (R, or the pause menu's reset) |
 
 What `main.js` does per state: `briefing` shows `src/ui/briefing.js`;
 `flying` runs the physics; `impact` stops the physics (the step that made
 the contact is the last one) and calls `videoLook.setStatic(1)`; `result`
-shows `src/ui/result.js`. To hold the static for a second, leave `impact`
-from a `frame` event once `time` has advanced enough. `R` while flying
-respawns at `mission.launch` without telling the mission: decide whether the
-real mission should allow that (the `KeyR` branch in `main.js` is the place).
+shows `src/ui/result.js`. The mission holds `impact` for one second of
+`frame` time (`IMPACT_SECONDS`), then moves to `result`.
+
+One drone, one attempt: `R` while flying or paused does not respawn. It
+sends `abandon`, the mission goes straight to `result` as a miss, and the
+retry there starts the same seed again from its briefing.
 
 Contact event (`src/sim/flight.js` has the full comment):
 
@@ -191,8 +243,8 @@ Contact event (`src/sim/flight.js` has the full comment):
 
 It fires when a contact begins. The spec's rule maps to: `kind === 'vehicle'`
 is a hit; any other event with `crash` true is a miss; the rest are touches
-to ignore. `tests/world.test.js` drops a drone on a moving truck and reads
-this event; copy it for the mission's own hit test.
+to ignore. `tests/missionflight.test.js` flies whole missions this way on
+the fixture map in `tests/fixtures/terrain.js`.
 
 A mission test needs no browser:
 
@@ -207,8 +259,12 @@ A mission test needs no browser:
     createResult(container)   -> { show({ result, seed, onRetry, onNewSeed }), hide() }
 
 `container` is `#screens`. `src/ui/dom.js` has `el` and `makeScreen`;
-`styles.css` has the `.screen` / `.panel` look. `main.js` also binds Enter
-(launch), R (retry) and N (new seed).
+`styles.css` has the `.screen` / `.panel` look, and `.sheet` for these two.
+`main.js` also binds Enter (launch), R (retry) and N (new seed). The
+briefing reads only `mission.launch`, `mission.targetArea` and
+`mission.brief`, never the targets, and draws its map from the terrain data
+(`src/ui/briefingmap.js`): fields by `kind`, roads, trees, houses, trenches,
+craters, and relief from `heightAt`.
 
 ## Video look: `src/render/videolook.js`
 
