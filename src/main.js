@@ -35,6 +35,7 @@ import { createVehicleMeshes } from './render/vehicles.js';
 import { createVideoLook } from './render/videolook.js';
 import { createOsd } from './ui/osd.js';
 import { createPauseMenu } from './ui/pause.js';
+import { createSettings } from './ui/settings.js';
 import { createCalibrateScreen } from './ui/calibrate.js';
 import { createBriefing } from './ui/briefing.js';
 import { createResult } from './ui/result.js';
@@ -91,10 +92,20 @@ async function boot() {
   let gameTime = 0;
   let accumulatorMs = 0;
   let lastFrameMs = performance.now();
-  /* HOOK: a settings screen would change these two. */
-  const cameraTilt = (CAMERA_TILT_DEG * Math.PI) / 180;
+  /* The pause menu's picture settings change these two (settings.subscribe below). */
+  let cameraTilt = (CAMERA_TILT_DEG * Math.PI) / 180;
   const telemetry = Object.assign(makeTelemetry(), {
     source: 'keyboard', device: '', calibrated: true, cameraTilt, lastContact: null,
+  });
+
+  /* Picture settings (src/ui/settings.js): applied now and on every change. */
+  const settings = createSettings();
+  settings.subscribe((s) => {
+    cameraTilt = (s.cameraTiltDeg * Math.PI) / 180;
+    telemetry.cameraTilt = cameraTilt;
+    videoLook.setEnabled(s.videoLook);
+    videoLook.setLetterbox(s.letterbox);
+    osd.setPicture(videoLook.picture);
   });
 
   const pauseMenu = createPauseMenu(screensEl, {
@@ -102,7 +113,7 @@ async function boot() {
     onCalibrate: () => setScreen('calibrate'),
     onReset: () => { respawn(); setScreen('flying'); },
     onToggleMode: () => { toggleMode(); setScreen('paused'); },
-  });
+  }, settings);
   const calibrateScreen = createCalibrateScreen(screensEl, {
     onDone: (mapping) => { input.setMapping(mapping); setScreen('paused'); },
     onCancel: () => setScreen('paused'),

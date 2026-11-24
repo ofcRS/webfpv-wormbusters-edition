@@ -1,0 +1,94 @@
+/*
+ * settings.test.js: the picture settings survive bad, missing and hostile
+ * storage.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { test, expect } from 'bun:test';
+import { createSettings, loadSettings, saveSettings, sanitize, DEFAULTS, TILT_MAX_DEG, TILT_MIN_DEG } from '../src/ui/settings.js';
+import { CAMERA_TILT_DEG } from '../src/config/flight.js';
+
+function memoryStorage(initial = {}) {
+  const data = { ...initial };
+  return {
+    data,
+    getItem: (k) => (k in data ? data[k] : null),
+    setItem: (k, v) => { data[k] = String(v); },
+  };
+}
+
+const throwing = {
+  getItem() { throw new Error('SecurityError'); },
+  setItem() { throw new Error('QuotaExceededError'); },
+};
+
+test('defaults: analog look on, fill the window, the configured tilt', () => {
+  expect(DEFAULTS).toEqual({ videoLook: true, letterbox: false, cameraTiltDeg: CAMERA_TILT_DEG });
+  expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);
+});
+
+test('changes are stored and read back by the next session', () => {
+  const storage = memoryStorage();
+  const a = createSettings(storage);
+  a.set({ videoLook: false, cameraTiltDeg: 40 });
+  expect(Object.keys(storage.data).length).toBe(1);
+  const b = createSettings(storage);
+  expect(b.values).toEqual({ videoLook: false, letterbox: false, cameraTiltDeg: 40 });
+});
+
+test('subscribers hear the current values at once and every change after', () => {
+  const s = createSettings(memoryStorage());
+  const seen = [];
+  s.subscribe((v) => seen.push(v));
+  s.set({ letterbox: true });
+  expect(seen).toEqual([DEFAULTS, { ...DEFAULTS, letterbox: true }]);
+  /* What a subscriber gets is its own copy. */
+  seen[1].letterbox = false;
+  expect(s.values.letterbox).toBe(true);
+});
+
+test('storage that throws on every call: defaults, and changes still apply', () => {
+  expect(loadSettings(throwing)).toEqual(DEFAULTS);
+  expect(saveSettings(throwing, DEFAULTS)).toBe(false);
+  const s = createSettings(throwing);
+  expect(s.values).toEqual(DEFAULTS);
+  const seen = [];
+  s.subscribe((v) => seen.push(v));
+  expect(() => s.set({ videoLook: false })).not.toThrow();
+  expect(s.values.videoLook).toBe(false);
+  expect(seen.length).toBe(2);
+});
+
+test('no storage at all', () => {
+  const s = createSettings(null);
+  expect(s.values).toEqual(DEFAULTS);
+  expect(() => s.set({ cameraTiltDeg: 20 })).not.toThrow();
+  expect(s.values.cameraTiltDeg).toBe(20);
+});
+
+test('a localStorage whose getter throws falls back to defaults', () => {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new Error('SecurityError'); } });
+  try {
+    const s = createSettings();
+    expect(s.values).toEqual(DEFAULTS);
+    expect(() => s.set({ letterbox: true })).not.toThrow();
+  } finally {
+    if (had) Object.defineProperty(globalThis, 'localStorage', had);
+    else delete globalThis.localStorage;
+  }
+});
+
+test('stored rubbish is repaired field by field', () => {
+  const key = 'fpvstrike.picture.v1';
+  expect(loadSettings(memoryStorage({ [key]: '{not json' }))).toEqual(DEFAULTS);
+  expect(loadSettings(memoryStorage({ [key]: '"a string"' }))).toEqual(DEFAULTS);
+  expect(loadSettings(memoryStorage({ [key]: 'null' }))).toEqual(DEFAULTS);
+  expect(sanitize({ videoLook: 'no', letterbox: true, cameraTiltDeg: '45', extra: 1 }))
+    .toEqual({ videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG });
+  expect(sanitize({ cameraTiltDeg: 500 }).cameraTiltDeg).toBe(TILT_MAX_DEG);
+  expect(sanitize({ cameraTiltDeg: -5 }).cameraTiltDeg).toBe(TILT_MIN_DEG);
+  expect(sanitize({ cameraTiltDeg: NaN }).cameraTiltDeg).toBe(CAMERA_TILT_DEG);
+  expect(sanitize({ cameraTiltDeg: 32.6 }).cameraTiltDeg).toBe(33);
+});

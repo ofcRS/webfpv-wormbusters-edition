@@ -29,7 +29,7 @@ interface in its header; this page is the map and the rules between them.
 |---|---|---|
 | Terrain | `src/world/terrain.js`, `src/render/terrainmesh.js` | more files in `src/world`, `src/render` |
 | Targets and mission | `src/targets/targets.js`, `src/mission/mission.js`, `src/render/vehicles.js`, `src/ui/briefing.js`, `src/ui/result.js` | more files in `src/targets`, `src/mission` |
-| Video look and display | `src/render/videolook.js`, `src/ui/osd.js`, sky/fog/light in `src/render/scene.js` | shaders under `src/render` |
+| Video look and display | `src/render/videolook.js`, `src/ui/osd.js`, sky/fog/light in `src/render/scene.js`, picture settings in `src/ui/pause.js` | shaders under `src/render`, helpers under `src/ui`, `osd.css` |
 
 Stage 1 code that all three call and none should need to edit: `src/sim/*`,
 `src/util/rng.js`, `src/render/frame.js`, `src/render/camera.js`,
@@ -101,9 +101,16 @@ same seed, a new map with another.
     buildTerrainMeshes(terrain) -> THREE.Group
 
 Static. Added to the scene as returned; geometries, materials and
-`material.map` are disposed when the mission is replaced. Sky colour, fog and
-lights live in `src/render/scene.js` (`SKY`, `FOG_NEAR`, `FOG_FAR`); the
-camera's far plane is 7000 m and its near plane 0.03 m.
+`material.map` are disposed when the mission is replaced. Sky, fog and
+lights live in `src/render/scene.js`, which exports `SKY` (haze and horizon
+colour), `SKY_ZENITH`, `FOG_DENSITY`, `FOG_NEAR` and `FOG_FAR`. The fog is
+`THREE.FogExp2`: an object keeps `exp(-(FOG_DENSITY * d)^2)` of its own
+colour at distance d; `FOG_NEAR` (about 280 m) and `FOG_FAR` (about 2700 m)
+are where 5 % and 99 % of it is gone. Built-in materials pick the fog up by
+themselves; a custom `ShaderMaterial` needs `fog: true` and the fog chunks.
+The light is a strong hemisphere fill and a weak sun, no shadows. The sky is
+a dome that follows the camera, so nothing needs to be drawn beyond the map
+edge. The camera's far plane is 7000 m and its near plane 0.03 m.
 
 ## Targets: `src/targets/targets.js`
 
@@ -209,18 +216,34 @@ A mission test needs no browser:
       render(scene, camera, timeSeconds),
       setStatic(amount),        // 0..1
       setSize(width, height),   // CSS pixels; the renderer's pixel ratio is min(dpr, 2)
-      setEnabled(on),
+      setEnabled(on),           // false: clean full-resolution render
+      setLetterbox(on),         // true: the analog picture is a centred 4:3 frame
+      picture,                  // { barrel, letterbox } as drawn now, for osd.setPicture
     }
 
-`main.js` calls `render` once per frame and nothing else draws. `setEnabled`
-is not called yet: a settings screen is a `HOOK`.
+`main.js` calls `render` once per frame and nothing else draws. `render`
+sets `camera.aspect` to the shape of the picture it draws. `setStatic`
+degrades the picture progressively: noise and tearing first, then colour
+and vertical hold go, and at 1 it is snow over the last frame (the scene is
+not rendered again). The look's constants are `LOOK` in
+`src/render/videoshader.js`; the lens model shared with the OSD is
+`src/render/lens.js`.
+
+The pause menu's picture settings (`src/ui/settings.js`, kept in
+`localStorage`: video look on or off, fill or 4:3, camera tilt) reach the
+modules through one `settings.subscribe` block in `main.js`, which calls
+`setEnabled`, `setLetterbox`, `osd.setPicture` and sets `telemetry.cameraTilt`.
 
 ## OSD: `src/ui/osd.js`
 
-    createOsd(container) -> { update(telemetry), setVisible(on) }
+    createOsd(container) -> { update(telemetry), setVisible(on), setPicture({ barrel, letterbox }) }
 
 `container` is `#osd`, a fixed full-window layer over the canvas that ignores
-the pointer. Telemetry, reused object, do not keep references to it:
+the pointer. `setPicture` takes `videoLook.picture`, so the character grid
+stays inside a 4:3 frame and the horizon line follows the lens. What it
+shows is decided in `src/ui/osdformat.js` and `src/ui/horizon.js` (pure,
+tested); its styles are in `osd.css`. A hidden `.readout` element mirrors
+the text for `scripts/browser-check.js`. Telemetry, reused object, do not keep references to it:
 
 | Field | Meaning |
 |---|---|
