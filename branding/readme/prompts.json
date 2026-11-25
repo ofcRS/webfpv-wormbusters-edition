@@ -1,0 +1,38 @@
+{
+  "tool": "codex image_gen via gpt-images",
+  "assets": [
+    {
+      "file": "hero-b.png",
+      "prompt": "Create one production-ready landscape hero banner illustration for the README of an open-source browser FPV drone simulator game, gritty and tense in character. Opaque full-bleed canvas. Subject: the first-person camera view from an FPV drone in a steep dive, seen through a wide fisheye lens with dark vignetted corners, looking down at a muddy dirt road crossing ploughed autumn fields beside a line of bare trees; on the road, centred slightly below the middle, exactly one olive tracked tank seen from above and behind, driving away and leaving ruts; the tips of two blurred propellers intrude at the top corners of the frame. Material/style: gritty painted illustration with analog video character, soft focus, heavy film grain, chroma bleed, faint horizontal scan lines and one thin band of analog interference across the upper third; not photoreal, not cartoon, not glossy 3D. Composition: tilted horizon at the very top edge, barrel-distorted ground filling the frame, tank about one eighth of the frame width, strong silhouette readable at 400 px wide. Lighting/mood: flat overcast late afternoon, cold, quiet, tense. Palette: muted olive, khaki, mud brown, cold grey sky, with a single small amber accent as a thin crosshair-like tick mark at the exact centre only. Constraints: no words or letters, no numbers, no on-screen display text, no people, no explosions, no fire, no flags, no insignia, no logos, no lens flare, no saturated red or blue. One single illustration, not a sheet or mockup.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a213c1-7532-7511-b688-5aa252b5efa0",
+      "generated_at": "2026-11-25T17:30:49.732Z",
+      "pixels": "1672x941 alpha=no",
+      "bytes": 2661284
+    },
+    {
+      "file": "emblem.png",
+      "prompt": "Create one production-ready square emblem for an open-source browser FPV drone simulator game, in the style of an original embroidered military morale patch. Genuinely transparent alpha background. Subject: exactly one stylised bird of prey, a kestrel, seen from the front in a steep stoop with wings swept back, gripping exactly one long wriggling earthworm in its talons; behind the bird a simple four-armed quadcopter silhouette forming a subtle X. All inside one circular patch with a thick stitched border. Material/style: flat embroidered patch look with visible thread texture, bold simple shapes, three or four flat tones; an original design that does not resemble any real unit insignia. Composition: front view, emblem fills about 85 percent of the canvas, centred, strong silhouette readable at 128 px. Lighting/mood: flat, even, no gloss. Palette: muted olive and khaki ground, dark brown bird, cold grey details, amber accent on the worm and the border stitching only. Constraints: no words or letters, no numbers, no flags, no national colours, no real insignia, no skulls, no weapons, no blood, no ground shadow, no enclosing tile outside the circular patch, no sparkle or glow, no saturated red or blue, no fine detail. One isolated emblem, not a sheet or mockup.",
+      "transparent": true,
+      "refs": [],
+      "size": "1024x1024",
+      "thread": "01a213c1-7532-7c60-867f-719c2faa95c5",
+      "generated_at": "2026-11-25T17:30:49.733Z",
+      "pixels": "1254x1254 alpha=yes",
+      "bytes": 3106101
+    },
+    {
+      "file": "hero-a.png",
+      "prompt": "Create one production-ready landscape hero banner illustration for the README of an open-source browser FPV drone simulator game, gritty and tense in character. Opaque full-bleed canvas. Subject: a view from just behind and above one small quadcopter FPV drone with four spinning propellers and a cylindrical payload strapped underneath with tape and zip ties, flying fast and low along a muddy dirt road between ploughed autumn fields toward a line of bare trees; far ahead on the road, small in the distance, exactly one olive military cargo truck seen from behind. Material/style: gritty painted illustration with analog video character, soft focus, film grain, slight chroma bleed and faint horizontal scan lines; not photoreal, not cartoon, not glossy 3D. Composition: drone in the lower-middle third and sharp, road leading the eye to the truck near the horizon, wide low horizon, generous empty overcast sky in the top third for a title to be placed later, strong silhouette readable at 400 px wide. Lighting/mood: flat overcast late afternoon, cold, quiet, tense. Palette: muted olive, khaki, mud brown, cold grey sky, with a single small amber accent on the drone's status light only. Constraints: no words or letters, no on-screen display text, no people, no explosions, no fire, no flags, no insignia, no logos, no lens flare, no saturated red or blue. One single illustration, not a sheet or mockup.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a213c3-a3eb-7d53-b3a3-944fd6f2c9b0",
+      "generated_at": "2026-11-25T17:32:53.247Z",
+      "pixels": "1672x941 alpha=no",
+      "bytes": 2255403
+    }
+  ]
+}

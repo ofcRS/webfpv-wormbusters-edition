@@ -1,69 +1,90 @@
-# WebFPV: Wormbusters Edition
+<p align="center">
+  <img src="docs/media/hero.jpg" alt="Key art: an FPV strike drone chasing a truck down a muddy road" width="100%">
+</p>
 
-A browser FPV strike drone simulator. Read a strike order, launch a heavy FPV
-drone over generated front-line steppe, find a moving truck, armoured carrier
-or tank on the roads, and dive onto it. One drone, one attempt.
+<h1 align="center">
+  <img src="docs/media/emblem.png" alt="Wormbusters emblem" width="96"><br>
+  WebFPV: Wormbusters Edition
+</h1>
 
-Inspired by the published FPV footage of Magyar's Birds (Птахи Мадяра), the
-Ukrainian unmanned systems unit. This is a fan project. It is not affiliated
-with or endorsed by Magyar's Birds or by the WebFPV project.
+<p align="center">
+  <b>A browser FPV strike drone simulator.</b><br>
+  Read the order. Find the convoy. One drone, one attempt.
+</p>
 
-Built on the flight physics of
-[WebFPVSimulator](https://github.com/Mathew-Harvey/WebFPVSimulator)
-(Betaflight 4.5.1 compiled to WebAssembly plus a rigid-body model). The
-terrain, targets, mission, picture and input code are our own. Licence:
-GPL-3.0-or-later, see `LICENSE` and `NOTICE`. Design:
-`docs/superpowers/specs/2026-11-24-fpv-strike-design.md`.
+Real Betaflight flight physics, a generated front-line steppe, and an analog
+video feed that cuts to static on impact. Runs in Chrome on macOS with a
+radio in USB joystick mode or a keyboard.
+
+Inspired by the FPV footage of Magyar's Birds (Птахи Мадяра). Fan project:
+not affiliated with Magyar's Birds or WebFPV.
+
+## A mission
+
+| | |
+|---|---|
+| ![Strike order](docs/media/01-strike-order.jpg)<br>**1. Strike order.** Map, launch point, target area. | ![Search](docs/media/02-search.jpg)<br>**2. Search.** Fly 1 to 3 km over fields and tree lines. |
+| ![Target acquired](docs/media/03-target-acquired.jpg)<br>**3. Target acquired.** A convoy on the road. | ![Dive](docs/media/04-dive.jpg)<br>**4. Dive.** Acro mode, full commitment. |
+| ![Signal lost](docs/media/05-signal-lost.jpg)<br>**5. Signal lost.** Contact ends the feed. | ![Strike report](docs/media/06-strike-report.jpg)<br>**6. Strike report.** Where you hit and what it did. |
+
+Screenshots are from the game, seed 3. The banner and emblem are generated
+artwork, not gameplay.
+
+## Features
+
+- **Betaflight 4.5.1 in WebAssembly** at 1000 Hz, from
+  [WebFPVSimulator](https://github.com/Mathew-Harvey/WebFPVSimulator).
+- **Generated steppe**, 4 x 4 km per seed: fields, tree lines, dirt roads,
+  villages, trenches, craters. Trees and houses are solid.
+- **Targets**: truck, armoured carrier, tank. Alone or in convoys of 2 to 4.
+- **Damage by hit location**: a tank dies to the engine deck, not the glacis.
+- **Analog picture** with a Betaflight-style display. Switch it off in the
+  pause menu.
+- **Radio support** with stick calibration. Tested device name: RadioMaster
+  Pocket.
 
 ## Run
 
-Needs [Bun](https://bun.sh). Nothing to build, nothing to download.
+Needs [Bun](https://bun.sh).
 
-    bun run dev          # then open http://127.0.0.1:8000/ in Chrome or Safari
-    bun test             # physics, input and generator tests
-    bun run check:browser   # with the dev server running: loads the page in
-                            # headless Chromium and flies it (needs `bun install`)
+    bun run dev     # open http://127.0.0.1:8000/
+    bun test
 
-## Connect a radio
+`?seed=123` picks the map.
 
-1. On the radio (EdgeTX, for example a RadioMaster Pocket) pick a model with
-   no receiver bound, or switch the internal RF off.
-2. Plug in the USB cable and choose **USB Joystick (HID)** on the radio.
-3. Open the game and **move a stick**. A browser only shows a joystick to a
-   page after it has seen it move.
-4. Press **Esc**, choose **Calibrate sticks**, and follow the six steps. The
-   result is saved in the browser for that radio.
+## Radio
 
-A throttle stick that stays where you leave it is expected: calibration starts
-with the throttle fully down.
-
-Until it is calibrated a radio is read as channels 1 to 4 = roll, pitch,
-throttle, yaw (AETR), and a standard gamepad as mode 2.
+1. On the radio, turn internal RF off for the model.
+2. Plug in USB and choose **USB Joystick (HID)**.
+3. Open the game and move a stick.
+4. Press `Esc`, choose **Calibrate sticks**.
 
 ## Controls
 
-| | Radio | Keyboard |
+| Action | Radio | Keyboard |
 |---|---|---|
-| Throttle | throttle stick | `W` up, `S` down, `X` cut. It stays where you leave it |
-| Yaw | yaw stick | `A` / `D` |
-| Pitch | pitch stick | `Arrow Up` nose down, `Arrow Down` nose up |
-| Roll | roll stick | `Arrow Left` / `Arrow Right` |
-| Start the motors | throttle fully down, then raise it | the same, or `Space` |
-| Stop the motors | | `Space` |
-| Abandon the flight (counts as a miss) | | `R` |
-| Acro / Angle mode | | `M` |
-| Pause menu | | `Esc` |
+| Throttle | stick | `W` / `S`, `X` cuts |
+| Yaw | stick | `A` / `D` |
+| Pitch, roll | stick | arrows |
+| Arm | throttle down, then up | same, or `Space` |
+| Acro / Angle | | `M` |
+| Abandon flight | | `R` |
+| Pause, settings | | `Esc` |
 
-The motors start when the throttle is raised from the bottom. If the throttle
-is not at the bottom when the drone appears, lower it first.
+On the report screen: `R` retries the map, `N` takes a new one.
 
-Keys deflect the sticks only about half way, and acro on keys is still hard:
-press `M` for Angle mode, which levels itself.
+## Docs
 
-`?seed=123` in the address picks the map seed. On the report screen `R`
-retries the same map and `N` takes a new one.
+- Design: `docs/superpowers/specs/2026-11-24-fpv-strike-design.md`
+- Module interfaces: `docs/interfaces.md`
+- Physics module notes: `docs/physics-notes.md`
 
-## Layout
+## Licence
 
-See the design document, `docs/interfaces.md` for the module interfaces and
-`docs/physics-notes.md` for what the physics module does and does not do.
+GPL-3.0-or-later. Flight physics from WebFPVSimulator and Betaflight; see
+`LICENSE` and `NOTICE`.
+
+<p align="center">
+  <img src="docs/media/art-dive.jpg" alt="Concept art: the view from a diving FPV drone above a tank" width="100%"><br>
+  <sub>Concept art.</sub>
+</p>
