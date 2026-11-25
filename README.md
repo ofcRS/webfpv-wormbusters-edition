@@ -1,12 +1,19 @@
-# FPV Strike Sim
+# WebFPV: Wormbusters Edition
 
-A browser game: fly a heavy FPV drone in acro mode and dive onto a moving
-vehicle. This is stage 1, the foundation: the drone flies over a flat test
-field. Design: `docs/superpowers/specs/2026-11-24-fpv-strike-design.md`.
+A browser FPV strike drone simulator. Read a strike order, launch a heavy FPV
+drone over generated front-line steppe, find a moving truck, armoured carrier
+or tank on the roads, and dive onto it. One drone, one attempt.
 
-The flight physics is WebFPVSimulator's module (Betaflight 4.5.1 compiled to
-WebAssembly plus a rigid-body model). Licence: GPL-3.0-or-later, see `LICENSE`
-and `NOTICE`.
+Inspired by the published FPV footage of Magyar's Birds (Птахи Мадяра), the
+Ukrainian unmanned systems unit. This is a fan project. It is not affiliated
+with or endorsed by Magyar's Birds or by the WebFPV project.
+
+Built on the flight physics of
+[WebFPVSimulator](https://github.com/Mathew-Harvey/WebFPVSimulator)
+(Betaflight 4.5.1 compiled to WebAssembly plus a rigid-body model). The
+terrain, targets, mission, picture and input code are our own. Licence:
+GPL-3.0-or-later, see `LICENSE` and `NOTICE`. Design:
+`docs/superpowers/specs/2026-11-24-fpv-strike-design.md`.
 
 ## Run
 
@@ -43,7 +50,7 @@ throttle, yaw (AETR), and a standard gamepad as mode 2.
 | Roll | roll stick | `Arrow Left` / `Arrow Right` |
 | Start the motors | throttle fully down, then raise it | the same, or `Space` |
 | Stop the motors | | `Space` |
-| Reset the drone | | `R` |
+| Abandon the flight (counts as a miss) | | `R` |
 | Acro / Angle mode | | `M` |
 | Pause menu | | `Esc` |
 
@@ -53,7 +60,8 @@ is not at the bottom when the drone appears, lower it first.
 Keys deflect the sticks only about half way, and acro on keys is still hard:
 press `M` for Angle mode, which levels itself.
 
-`?seed=123` in the address picks the map seed (it changes nothing yet).
+`?seed=123` in the address picks the map seed. On the report screen `R`
+retries the same map and `N` takes a new one.
 
 ## Layout
 

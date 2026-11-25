@@ -1,7 +1,7 @@
 {
-  "name": "fpv-strike-sim",
+  "name": "webfpv-wormbusters-edition",
   "version": "0.1.0",
-  "description": "Browser FPV strike drone simulator.",
+  "description": "Browser FPV strike drone simulator, built on WebFPV physics. Inspired by Magyar's Birds.",
   "license": "GPL-3.0-or-later",
   "private": true,
   "type": "module",
