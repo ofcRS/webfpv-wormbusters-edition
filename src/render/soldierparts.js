@@ -10,6 +10,11 @@
  *         thighR shinL shinR footL footR rifle gaze lids cloak?
  *   SIZE  the joints' distances, metres, shared with soldiermodel.js
  *
+ * His helmet or hat, his plate carrier, his rucksack and his rifle come
+ * from Blender (models.js; assets/models) when they have been loaded before
+ * he is built, and are merged into the same bones, their cloth painted here
+ * to match his clothes. Without them he wears the shapes coded below.
+ *
  * Every bone starts at its joint and runs down -y; the figure faces -z with
  * his right hand on +x. A sleeve or a leg turns its elbow or its knee to
  * -z. He stands 1.8 m in his boots.
@@ -19,6 +24,7 @@
 
 import * as THREE from 'three';
 import { createKit, noise3 } from './meshkit.js';
+import { model, joinPieces } from './models.js';
 
 export const SIZE = Object.freeze({
   hipJoint: 0.095,     // each side of the pelvis centre
@@ -66,12 +72,40 @@ function wardrobe(kit) {
   return {
     jacket, legs,
     cover: kit === 'white' ? white(3, { dirt: 0 }) : camo(9),
+    /* The army gives out one colour of winter hat. */
+    hat: cloth(0x4a4c3c, [[0x3b3d30, 0.55]], { seed: 12, size: 18, shade: 0.24 }),
     pack: kit === 'white' ? cloth(0xb7b9b2, [[0x8d9086, 0.55]], { seed: 4 }) : cloth(0x44452f, [[0x33352a, 0.55]], { seed: 4 }),
     vest: cloth(0x3d3f2d, [[0x2c2e22, 0.55]], { seed: 6 }),
+    pouch: cloth(0x45462f, [[0x33352a, 0.58]], { seed: 16 }),
+    tourniquet: cloth(0x74391f, [[0x4a2a1c, 0.55]], { seed: 5, size: 40 }),
   };
 }
 
+/* ---- What comes from Blender ---- */
+
+const fitted = (name) => model(name)?.nodes[name]?.geometry ?? null;
+
+/* The bone's own shape with the pieces worn on it. Each cloth named in
+ * `cloths` is painted anew; the rest keep their colour and get a little
+ * shade and wear, so that they do not look moulded beside the painted ones. */
+function wear(own, pieces) {
+  if (pieces.length === 0) return own;
+  const joined = joinPieces([{ geometry: own }, ...pieces.map(({ geometry, cloths = {} }) => ({
+    geometry,
+    tint: (x, y, z, nx, ny, nz, out, material) => {
+      if (cloths[material]) cloths[material](x, y, z, nx, ny, nz, out);
+      else out.multiplyScalar(0.84 + 0.26 * noise3(x * 37 + 3, y * 37, z * 37) + 0.08 * ny);
+    },
+  }))]);
+  own.dispose();
+  return joined;
+}
+
 /* ---- Trunk ---- */
+
+/* The spade's handle, dark with use. A pale one before the lit flap of the
+ * side pocket looked like a cross, and he wears no marks. */
+const handle = (x, y, z, nx, ny, nz, out) => out.setHex(0x3a2f22).multiplyScalar(0.84 + 0.26 * noise3(x * 37 + 3, y * 37, z * 37));
 
 function hips(w) {
   const k = createKit();
@@ -90,15 +124,16 @@ function hips(w) {
     { y: 0.076, w: 0.187, d: 0.146, sq: 2.6 },
     { y: 0.082, w: 0.182, d: 0.14, sq: 2.6 },
   ], WEB, { sides: 22 });
-  /* Pouches on the belt, a first-aid roll and an entrenching tool behind. */
+  /* Pouches on the belt, a first-aid roll, and an entrenching tool behind
+   * unless it hangs on the rucksack. */
   k.box([0.09, 0.13, 0.06], w.vest, { at: [0.16, -0.02, -0.08], turn: [0, -0.7, 0.05] });
   k.box([0.1, 0.11, 0.06], w.vest, { at: [-0.165, -0.01, -0.05], turn: [0, 0.9, 0] });
   k.box([0.11, 0.17, 0.05], w.vest, { at: [0.09, -0.05, 0.16] });
-  k.tube([-0.12, 0.05, 0.17], [-0.13, -0.24, 0.16], 0.014, 0x5b4a30, { sides: 6 });
+  if (!fitted('rucksack')) k.tube([-0.12, 0.05, 0.17], [-0.13, -0.24, 0.16], 0.014, 0x5b4a30, { sides: 6 });
   return k.build();
 }
 
-function chest(w) {
+function chest(w, cloaked) {
   const k = createKit();
   k.loft([
     { y: -0.05, w: 0.152, d: 0.114, sq: 2.3 },
@@ -117,6 +152,18 @@ function chest(w) {
     { y: 0.475, w: 0.088, d: 0.088, z: -0.002 },
   ], w.jacket(8), { sides: 18, wrinkle: 0.01, seed: 9 });
   k.add(new THREE.SphereGeometry(1, 14, 10), w.jacket(12), { at: [0, 0.4, 0.105], scale: [0.115, 0.062, 0.062], turn: [0.35, 0, 0] });
+  const vest = fitted('vest');
+  /* Nobody gets a poncho over a rucksack: that one he has left behind. */
+  const rucksack = cloaked ? null : fitted('rucksack');
+  if (!vest) carrier(k, w);
+  if (!rucksack && !cloaked) pack(k, w);
+  return wear(k.build(), [
+    vest && { geometry: vest, cloths: { vest: w.vest, pouch: w.pouch, tourniquet: w.tourniquet } },
+    rucksack && { geometry: rucksack, cloths: { pack: w.pack, wood: handle } },
+  ].filter(Boolean));
+}
+
+function carrier(k, w) {
   /* Plate carrier: front, back and the straps that join them. */
   k.loft([
     { y: 0.0, w: 0.17, d: 0.138, sq: 3.2 },
@@ -128,9 +175,6 @@ function chest(w) {
   for (const s of [-1, 1]) {
     k.box([0.055, 0.025, 0.25], w.vest, { at: [s * 0.105, 0.395, 0.0], turn: [0, 0, -s * 0.42] });
     k.box([0.052, 0.12, 0.022], w.vest, { at: [s * 0.105, 0.345, -0.122], turn: [-0.35, 0, 0] });
-    /* The rucksack's straps, darker, over the carrier. */
-    k.tube([s * 0.125, 0.405, -0.03], [s * 0.13, 0.28, -0.155], 0.02, 0x23251c, { sides: 5 });
-    k.tube([s * 0.13, 0.28, -0.155], [s * 0.17, 0.1, -0.11], 0.017, 0x23251c, { sides: 5 });
   }
   /* Three magazine pouches with their flaps, a radio, its aerial. */
   for (const x of [-0.085, 0, 0.085]) {
@@ -140,7 +184,15 @@ function chest(w) {
   k.box([0.05, 0.12, 0.035], BLACK, { at: [-0.105, 0.25, -0.172], turn: [0, 0.1, 0.06] });
   k.tube([-0.15, 0.36, 0.2], [-0.19, 0.78, 0.26], 0.005, BLACK, { sides: 4 });
   k.box([0.036, 0.075, 0.03], 0x6f2320, { at: [0.095, 0.22, -0.172], turn: [0, -0.1, 0] });
-  /* The rucksack: a sagging bag, its lid, side pockets, a mat below. */
+}
+
+function pack(k, w) {
+  /* The straps, darker, over the carrier. */
+  for (const s of [-1, 1]) {
+    k.tube([s * 0.125, 0.405, -0.03], [s * 0.13, 0.28, -0.155], 0.02, 0x23251c, { sides: 5 });
+    k.tube([s * 0.13, 0.28, -0.155], [s * 0.17, 0.1, -0.11], 0.017, 0x23251c, { sides: 5 });
+  }
+  /* A sagging bag, its lid, side pockets, a mat below. */
   k.loft([
     { y: -0.03, w: 0.14, d: 0.07, z: 0.235, sq: 3 },
     { y: 0.0, w: 0.17, d: 0.1, z: 0.24, sq: 3.2 },
@@ -158,7 +210,6 @@ function chest(w) {
   k.box([0.17, 0.15, 0.05], w.pack, { at: [0, 0.12, 0.365] });
   k.tube([-0.2, -0.065, 0.225], [0.2, -0.065, 0.225], 0.062, 0x4c5046, { sides: 12 });
   for (const x of [-0.1, 0.1]) k.tube([x - 0.012, -0.065, 0.225], [x + 0.012, -0.065, 0.225], 0.066, 0x1f2119, { sides: 12 });
-  return k.build();
 }
 
 /* ---- Head ---- */
@@ -255,6 +306,9 @@ function head(w, headgear, face) {
     { y: 0.028, w: 0.066, d: 0.078, z: -0.008 },
     { y: 0.045, w: 0.058, d: 0.07, z: -0.008 },
   ], cloth(0x2c2f2a, [[0x1f211d, 0.5]], { seed: 2 }), { sides: 16, wrinkle: 0.012, seed: 5 });
+
+  const worn = fitted(headgear);
+  if (worn) return wear(k.build(), [{ geometry: worn, cloths: { cover: headgear === 'hat' ? w.hat : w.cover } }]);
 
   if (headgear === 'helmet') {
     const cover = w.cover;
@@ -398,7 +452,15 @@ function thigh(w, s) {
     { y: -0.505, w: 0.028, d: 0.03 },
   ], paint, { sides: 18, wrinkle: 0.018, seed: 21 + s });
   /* A cargo pocket, and a knee pad strapped on one leg only. */
-  k.box([0.03, 0.15, 0.12], paint, { at: [s * 0.095, -0.22, 0.01], turn: [0, 0, s * 0.05] });
+  k.loft([
+    { y: -0.3, w: 0.012, d: 0.048, sq: 3 },
+    { y: -0.29, w: 0.024, d: 0.06, sq: 3 },
+    { y: -0.23, w: 0.027, d: 0.064, sq: 3 },
+    { y: -0.165, w: 0.02, d: 0.062, sq: 3 },
+    { y: -0.16, w: 0.026, d: 0.067, sq: 3 },
+    { y: -0.125, w: 0.022, d: 0.066, sq: 3 },
+    { y: -0.12, w: 0.008, d: 0.055, sq: 3 },
+  ], paint, { sides: 14, wrinkle: 0.005, seed: 41 + s, at: [s * 0.083, 0, 0.012], turn: [0, 0, s * 0.07] });
   if (s > 0) k.add(new THREE.SphereGeometry(1, 12, 8), 0x2a2c24, { at: [0, -0.43, -0.04], scale: [0.066, 0.085, 0.052] });
   return k.build();
 }
@@ -447,8 +509,18 @@ function foot(s) {
     { y: 0.216, w: 0.024, d: 0.016, z: -0.06 },
   ];
   k.loft(g, paint, { sides: 16, turn: [-Math.PI / 2, 0, 0] });
-  k.box([0.088, 0.026, 0.185], 0x15130f, { at: [0, -0.079, -0.1] });
-  k.box([0.08, 0.034, 0.085], 0x15130f, { at: [0, -0.075, 0.035] });
+  /* The sole follows the foot: round at the toe, waisted, a heel. */
+  k.loft([
+    { y: -0.079, w: 0.03, d: 0.013, z: -0.078, sq: 3 },
+    { y: -0.066, w: 0.043, d: 0.017, z: -0.075, sq: 4 },
+    { y: -0.012, w: 0.043, d: 0.017, z: -0.075, sq: 4 },
+    { y: 0.002, w: 0.037, d: 0.011, z: -0.07, sq: 4 },
+    { y: 0.05, w: 0.041, d: 0.012, z: -0.077, sq: 4 },
+    { y: 0.12, w: 0.051, d: 0.012, z: -0.079, sq: 4 },
+    { y: 0.18, w: 0.05, d: 0.012, z: -0.078, sq: 4 },
+    { y: 0.21, w: 0.039, d: 0.011, z: -0.076, sq: 3 },
+    { y: 0.223, w: 0.022, d: 0.008, z: -0.074, sq: 3 },
+  ], 0x1b1813, { sides: 14, turn: [-Math.PI / 2, 0, 0] });
   k.add(new THREE.SphereGeometry(1, 10, 8), leather, { scale: [0.045, 0.045, 0.054] });
   return k.build();
 }
@@ -456,6 +528,8 @@ function foot(s) {
 /* ---- Rifle: the grip is the origin, the muzzle on -z ---- */
 
 function rifle() {
+  const modelled = fitted('ak12');
+  if (modelled) return joinPieces([{ geometry: modelled }]);
   const k = createKit();
   const wood = 0x2a2622;
   k.box([0.034, 0.062, 0.27], STEEL, { at: [0, 0.05, -0.06] });
@@ -485,7 +559,7 @@ function rifle() {
 function cloak(kit) {
   const k = createKit();
   const rows = [
-    [0.7, 0.06, 0.08, 0.02], [0.67, 0.115, 0.135, 0.02], [0.56, 0.135, 0.15, 0.03], [0.46, 0.17, 0.17, 0.05],
+    [0.75, 0.004, 0.004, 0.01], [0.715, 0.125, 0.15, 0.01], [0.59, 0.16, 0.175, 0.02], [0.47, 0.175, 0.18, 0.05],
     [0.38, 0.3, 0.24, 0.07], [0.2, 0.34, 0.31, 0.08], [-0.1, 0.36, 0.34, 0.08], [-0.45, 0.39, 0.36, 0.07], [-0.62, 0.41, 0.37, 0.07],
   ];
   const cols = 40;
@@ -521,7 +595,7 @@ function cloak(kit) {
 export function buildSoldierParts({ kit = 'olive', headgear = 'helmet', face = 0.5, cloaked = false } = {}) {
   const w = wardrobe(kit);
   const parts = {
-    hips: hips(w), chest: chest(w), head: head(w, headgear, face),
+    hips: hips(w), chest: chest(w, cloaked), head: head(w, headgear, face),
     armL: upperArm(w, -1), armR: upperArm(w, 1),
     foreL: foreArm(w, -1, false), foreR: foreArm(w, 1, false),
     openL: foreArm(w, -1, true), openR: foreArm(w, 1, true),

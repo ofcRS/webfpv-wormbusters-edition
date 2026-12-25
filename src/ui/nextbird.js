@@ -16,10 +16,12 @@
  */
 
 import { el, makeScreen } from './dom.js';
-import { nextLine } from '../mission/dossier.js';
+import { nextLine, washerFile } from '../mission/dossier.js';
 
 /* 'One dead. One crawling.' */
 export function countWords(people) {
+  /* The washing machine, at real pace. */
+  if (people.length === 0) return 'It is still there.';
   const n = { dead: 0, taken: 0, crawling: 0, left: 0 };
   for (const p of people) n[p.health === 'dead' ? 'dead' : p.captured ? 'taken' : p.health === 'wounded' ? 'crawling' : 'left'] += 1;
   if (n.left === people.length) return people.length === 1 ? 'He is still there.' : 'Both still there.';
@@ -43,9 +45,10 @@ export function createNextBird(container) {
     show({ mission, people, seed, onLaunch, onAbandon }) {
       const list = Array.isArray(people) ? people : people.list;
       count.textContent = countWords(list);
-      line.textContent = nextLine(mission.lastStrike, list, seed);
-      label.textContent = `BIRD ${mission.birds.used + 1} OF ${mission.birds.total}`;
-      who.textContent = list.filter((p) => p.health !== 'dead' && !p.captured).length > 1 ? 'LEAVE THEM' : 'LEAVE HIM';
+      line.textContent = list.length > 0 ? nextLine(mission.lastStrike, list, seed) : washerFile(seed).lost;
+      const number = mission.birds.used + 1;
+      label.textContent = mission.birds.total === Infinity ? `BIRD ${number}` : `BIRD ${number} OF ${mission.birds.total}`;
+      who.textContent = list.length === 0 ? 'LEAVE IT' : list.filter((p) => p.health !== 'dead' && !p.captured).length > 1 ? 'LEAVE THEM' : 'LEAVE HIM';
       launch.onclick = () => onLaunch();
       leave.onclick = () => onAbandon();
       screen.show();

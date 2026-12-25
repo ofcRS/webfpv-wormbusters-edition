@@ -3,7 +3,8 @@
  * the player: he hears a noise, finds where it is and does what a man of
  * his nerve does about it.
  *
- *   createMind(plan, rng) -> mind               private to people.js
+ *   createMind(plan, rng, tuning) -> mind       private to people.js; tuning
+ *                                               as in tuning.js, complete
  *   think(world, person, mind, seconds) -> bool  one tick for a man on foot;
  *                                               true if he shot the drone down
  *   crawl(world, person, mind, seconds)         one tick for a wounded man
@@ -11,7 +12,7 @@
  *                                               stunned, then run from there
  *
  *   world = { nav, terrain, drone, list, emit(type, person, extra) }
- *   plan  = his entry in placeHunt's people
+ *   plan  = his entry in placeHunt's people; one with `stands` never sits
  *
  * What he may be doing (mind.act):
  *   calm      walks his path in short bounds, stops and looks back
@@ -27,10 +28,12 @@
 
 import { setPose, stride, runSpeed, WALK_SPEED, CRAWL_SPEED } from './body.js';
 import { TRUNK_CLEAR } from './nav.js';
+import { MEN_TUNING } from './tuning.js';
 
-/* Metres at which he hears it, and at which he has lost it again. */
-export const HEAR_RADIUS = 130;
-const LOSE_RADIUS = 165;
+/* Metres at which he hears it, and how much further off he has lost it
+ * again. */
+export const HEAR_RADIUS = MEN_TUNING.hearRadius;
+const LOSE_FACTOR = 165 / 130;
 /* It is coming for HIM: this near whatever it does, or on a line that
  * passes this close within this many seconds. */
 const TOO_CLOSE = 16;
@@ -40,15 +43,10 @@ const LINE_SECONDS = 3.5;
 const FIGHTER_NERVE = 0.6;
 const SHOOT_RADIUS = 45;
 const SHOT_SECONDS = 1 / 3;
-/* Chance that one shot brings a hovering drone down, shaky to steady; a
- * drone at SPOILS metres a second halves it. */
-const SHOT_CHANCE = [0.02, 0.04];
+/* A drone at this many metres a second halves the chance of a hit. */
 const SPOILS = 10;
 
 const MEEK_NERVE = 0.35;
-const MEEK_RADIUS = 30;
-const MEEK_SPEED = 5;
-const MEEK_SECONDS = 3;
 
 const FLAIL_RADIUS = 5;
 const DIVE_RADIUS = 10;
@@ -59,9 +57,9 @@ const ACCEL = 7;
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-export function createMind(plan, rng) {
+export function createMind(plan, rng, tuning = MEN_TUNING) {
   return {
-    rng, act: 'calm',
+    rng, tuning, stands: Boolean(plan.stands), act: 'calm',
     path: plan.path.map(({ x, y }) => ({ x, y })), at: 1, stalled: 0, nearest: Infinity,
     patrols: plan.trail.length > 0 && plan.path.length > 0 && plan.path.length < 9,
     bound: rng.range(4, 14), rest: 0, restPose: 'crouch', look: 0, hurry: 0,
@@ -104,7 +102,7 @@ function sense(person, mind, drone, dt) {
   const t = v2 > 1 ? Math.max(0, -along / v2) : 0;
   const miss = Math.hypot(rx + drone.vx * t, ry + drone.vy * t, rz + drone.vz * t);
   mind.coming = mind.d < TOO_CLOSE || (mind.closing > 5 && miss < LINE_MISS && mind.d / mind.closing < LINE_SECONDS);
-  mind.hears = mind.d < (mind.hears ? LOSE_RADIUS : HEAR_RADIUS);
+  mind.hears = mind.d < mind.tuning.hearRadius * (mind.hears ? LOSE_FACTOR : 1);
   mind.quiet = mind.hears ? 0 : mind.quiet + dt;
   if (mind.hears) {
     mind.from ??= { x: 0, y: 0 };
@@ -165,6 +163,7 @@ function stroll(world, person, mind, dt) {
       mind.at = 1;
     }
     mind.restPose = rng.pick(['sit', 'crouch', 'sit', 'walk']);
+    if (mind.stands) mind.restPose = 'walk';
     mind.rest = rng.range(8, 28);
     mind.look = person.heading + rng.range(-1.5, 1.5);
     return;
@@ -210,7 +209,7 @@ function stroll(world, person, mind, dt) {
     return;
   }
   const hurrying = mind.hurry > 0;
-  go(world, person, mind, toward(person, goal), hurrying ? 3 : WALK_SPEED * (mind.patrols ? 0.65 : 1), hurrying ? 'run' : 'walk', dt);
+  go(world, person, mind, toward(person, goal), hurrying ? 3 * mind.tuning.runScale : WALK_SPEED * (mind.patrols ? 0.65 : 1), hurrying ? 'run' : 'walk', dt);
 }
 
 /* Back to his errand: on from the nearest point of it. */
@@ -305,7 +304,7 @@ function hide(world, person, mind, dt) {
   const off = Math.hypot(person.x - tree.x, person.y - tree.y);
   if (off > 1.7) {
     const spot = { x: tree.x + HIDE_OFF * Math.cos(want), y: tree.y + HIDE_OFF * Math.sin(want) };
-    go(world, person, mind, toward(person, spot), runSpeed(mind.breath), 'run', dt);
+    go(world, person, mind, toward(person, spot), mind.tuning.runScale * runSpeed(mind.breath), 'run', dt);
     mind.breath = Math.max(0, mind.breath - dt / 35);
     return;
   }
@@ -379,7 +378,7 @@ function run(world, person, mind, dt) {
     }
   }
   const jinks = mind.hears && d < 60 && !(tree && d > 40);
-  go(world, person, mind, Math.atan2(ay, ax) + (jinks ? mind.jink : 0.25 * mind.jink), runSpeed(mind.breath), 'run', dt);
+  go(world, person, mind, Math.atan2(ay, ax) + (jinks ? mind.jink : 0.25 * mind.jink), mind.tuning.runScale * runSpeed(mind.breath), 'run', dt);
   if (nav.hole(person.x, person.y) > 0 && !mind.hears && mind.hold < 2) mind.hold = 0;
 }
 
@@ -393,7 +392,8 @@ function shoot(world, person, mind, dt) {
     mind.burst = mind.rng.int(3, 6);
     mind.shotIn = mind.rng.range(0.7, 1.5);
   }
-  const steady = SHOT_CHANCE[0] + (SHOT_CHANCE[1] - SHOT_CHANCE[0]) * person.nerve;
+  const [shaky, sure] = mind.tuning.shotChance;
+  const steady = shaky + (sure - shaky) * person.nerve;
   const hit = mind.rng.float() < steady / (1 + (mind.speed / SPOILS) ** 2);
   world.emit('shot', person, { hit });
   return hit;
@@ -417,9 +417,10 @@ export function think(world, person, mind, dt) {
 
   /* Enough. A slow drone looking at him for a while does it. */
   if (person.nerve < MEEK_NERVE && mind.act !== 'handsup') {
-    if (mind.d < MEEK_RADIUS && mind.speed < MEEK_SPEED) mind.meek += dt;
+    const [near, slow, enough] = mind.tuning.meek;
+    if (mind.d < near && mind.speed < slow) mind.meek += dt;
     else mind.meek = Math.max(0, mind.meek - 0.5 * dt);
-    if (mind.meek >= MEEK_SECONDS) {
+    if (mind.meek >= enough) {
       mind.act = 'handsup';
       person.surrendered = true;
       person.armed = false;
@@ -441,7 +442,7 @@ export function think(world, person, mind, dt) {
       return false;
     }
     if (mind.react === null) {
-      mind.react = mind.rng.range(0.3, 1.3);
+      mind.react = mind.rng.range(...mind.tuning.reactSeconds);
       world.emit('spotted', person);
     }
     mind.react -= dt;

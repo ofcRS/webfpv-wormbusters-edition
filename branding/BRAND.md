@@ -24,6 +24,10 @@ Change it freely.
 - **Forbidden:** real people, corpses and gore as key art, national flags,
   real unit insignia, logos or number plates, real brand marks, lettering
   unless the prompt quotes it, sci-fi elements, lens flares.
+- **Models:** made in Blender from the scripts in `branding/models`, one per
+  file in `assets/models`. Plain base colours only: the game adds snow, mud,
+  soot and heat. No markings, plates or letters. The one bright colour is the
+  faded blue tarpaulin under the washing machine, so that it can be found.
 - **Surfaces:** README banner (`branding/hunt/hero.png`, 1536x1024), a square
   emblem (transparent, readable at 128 px), and six pocket photographs
   (`assets/pockets/*.jpg`, 900 px wide, shown at 3:2 in the report).

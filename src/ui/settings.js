@@ -1,11 +1,21 @@
 /*
- * settings.js: the player's picture and sound choices, kept in localStorage.
+ * settings.js: the player's choices, kept in localStorage: how the picture
+ * looks and sounds, how the drone flies, who helps, and how fast it goes.
  *
  *   createSettings(storage?) -> {
- *     values,              { videoLook, letterbox, cameraTiltDeg, sound }
+ *     values,              { videoLook, letterbox, cameraTiltDeg, sound,
+ *                            flight, help, pace }
  *     set(patch),          change some, store, tell the subscribers
  *     subscribe(fn),       fn(values) now and after every change
+ *     radio(calibrated),   whether what flies is a calibrated radio. A
+ *                          player who has never chosen a flight mode gets
+ *                          'acro' with one and 'angle' without
  *   }
+ *   nextOf(FLIGHTS, 'angle') -> 'acro'     the next in a list, round and round
+ *
+ * flight, help and pace are three separate things, and none of them is
+ * called easy. 'acro', 'off' and 'real' together are the game without any
+ * of it.
  *
  * Storage may be missing, full or forbidden (private windows, file: pages):
  * every access is guarded and the game then runs on the defaults, keeping
@@ -30,7 +40,19 @@ export const DEFAULTS = Object.freeze({
   letterbox: true,
   cameraTiltDeg: CAMERA_TILT_DEG,
   sound: true,
+  flight: 'angle',
+  help: 'auto',
+  pace: 'quick',
 });
+
+/* What each may be, in the order the screens and the M key offer them. The
+ * design has a third flight mode, 'assisted', and the screens have the words
+ * for it, but the flight has not got it: see docs/design-notes.md. */
+export const FLIGHTS = Object.freeze(['angle', 'acro']);
+export const HELPS = Object.freeze(['auto', 'always', 'off']);
+export const PACES = Object.freeze(['quick', 'real']);
+
+export const nextOf = (list, value) => list[(list.indexOf(value) + 1) % list.length];
 
 /* Whatever was stored, as a complete and valid settings object. */
 export function sanitize(raw) {
@@ -39,6 +61,9 @@ export function sanitize(raw) {
   if (typeof raw.videoLook === 'boolean') out.videoLook = raw.videoLook;
   if (typeof raw.letterbox === 'boolean') out.letterbox = raw.letterbox;
   if (typeof raw.sound === 'boolean') out.sound = raw.sound;
+  if (FLIGHTS.includes(raw.flight)) out.flight = raw.flight;
+  if (HELPS.includes(raw.help)) out.help = raw.help;
+  if (PACES.includes(raw.pace)) out.pace = raw.pace;
   if (typeof raw.cameraTiltDeg === 'number' && Number.isFinite(raw.cameraTiltDeg)) {
     out.cameraTiltDeg = Math.min(TILT_MAX_DEG, Math.max(TILT_MIN_DEG, Math.round(raw.cameraTiltDeg)));
   }
@@ -54,12 +79,16 @@ function browserStorage() {
   }
 }
 
-export function loadSettings(storage) {
+function readStored(storage) {
   try {
-    return sanitize(JSON.parse(storage.getItem(KEY)));
+    return JSON.parse(storage.getItem(KEY));
   } catch {
-    return sanitize(null);
+    return null;
   }
+}
+
+export function loadSettings(storage) {
+  return sanitize(readStored(storage));
 }
 
 /* True when the values reached the storage. */
@@ -73,16 +102,29 @@ export function saveSettings(storage, values) {
 }
 
 export function createSettings(storage = browserStorage()) {
-  let values = loadSettings(storage);
+  const stored = readStored(storage);
+  let values = sanitize(stored);
+  /* The flight mode is stored only once the player has picked one, so that a
+   * radio plugged in later still counts. */
+  let chosen = FLIGHTS.includes(stored?.flight);
   const subscribers = [];
+  const tell = () => { for (const fn of subscribers) fn({ ...values }); };
   return {
     get values() {
       return { ...values };
     },
     set(patch) {
       values = sanitize({ ...values, ...patch });
-      saveSettings(storage, values);
-      for (const fn of subscribers) fn({ ...values });
+      if (FLIGHTS.includes(patch.flight)) chosen = true;
+      /* JSON leaves out what is undefined. */
+      saveSettings(storage, chosen ? values : { ...values, flight: undefined });
+      tell();
+    },
+    radio(calibrated) {
+      const flight = calibrated ? 'acro' : DEFAULTS.flight;
+      if (chosen || values.flight === flight) return;
+      values = { ...values, flight };
+      tell();
     },
     subscribe(fn) {
       subscribers.push(fn);

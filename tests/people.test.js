@@ -15,6 +15,7 @@ import { createRng } from '../src/util/rng.js';
 import { placeHunt } from '../src/targets/hunt.js';
 import { createPeople, DISMOUNT_RADIUS, TAKE_RADIUS } from '../src/targets/people.js';
 import { HEAR_RADIUS } from '../src/targets/mind.js';
+import { MEN_TUNING } from '../src/targets/tuning.js';
 import { navFor, EDGE_CLEAR, HULL_CLEAR } from '../src/targets/nav.js';
 import { routePose } from '../src/targets/route.js';
 import { judgeBlast, KILL_RADIUS, WOUND_RADIUS, SHAKE_RADIUS, COVER_FACTOR } from '../src/mission/blast.js';
@@ -550,4 +551,100 @@ test('a decent pilot wins: most birds hurt somebody, few are shot down', () => {
   expect(hurt / hunts).toBeGreaterThan(0.55);
   /* And it is not a shooting gallery. */
   expect(hurt / hunts).toBeLessThan(0.97);
+});
+
+/* ---- The ladder's tuning (src/targets/tuning.js). ---- */
+
+const tuned = (tuning, extra = {}, seed = 1) => createPeople(flatTerrain(), { kind: 'field', vehicles: [], people: [man(extra)] }, seed, { tuning });
+
+test('no tuning, an empty one and the plain one are the same man', () => {
+  const play = (tuning) => {
+    const people = createPeople(real, placeHunt(real, 6, { kind: 'field' }), 6, { tuning });
+    const { x, y, z } = people.list[0];
+    run(people, 25, (t) => bird(x - 150 + 12 * t, y + 4, z + 18, 12));
+    people.blast({ x: people.list[0].x + 5, y: people.list[0].y, z: people.list[0].z });
+    return [snapshot(people), people.takeEvents()];
+  };
+  const plain = play(undefined);
+  for (const tuning of [null, {}, MEN_TUNING]) expect(play(tuning)).toEqual(plain);
+});
+
+test('hearing: he does not notice until the tuned distance', () => {
+  const people = tuned({ hearRadius: 50 });
+  const spotted = () => people.takeEvents().some((e) => e.type === 'spotted');
+  run(people, 4, () => bird(people.list[0].x - 60, 0, 2));
+  expect(spotted()).toBe(false);
+  run(people, 2, () => bird(people.list[0].x - 45, 0, 2));
+  expect(spotted()).toBe(true);
+});
+
+test('reaction: a slow one stands and stares for seconds before he does anything', () => {
+  const stares = (tuning) => {
+    const people = tuned({ hearRadius: 130, ...tuning });
+    const [p] = people.list;
+    return run(people, 12, () => bird(p.x - 60, 0, 12), () => p.pose !== 'walk' && p.pose !== 'crouch');
+  };
+  expect(stares({ reactSeconds: [4, 5] })).toBeGreaterThan(stares({}) + 2);
+});
+
+test('legs and rifle: scaled speed, and a rifle that cannot hit', () => {
+  const fastest = (runScale) => {
+    let most = 0;
+    for (let seed = 1; seed <= 4; seed += 1) {
+      const people = tuned({ runScale }, {}, seed);
+      const [p] = people.list;
+      run(people, 8, () => bird(p.x - 10, p.y, 3, 6), () => { if (p.pose === 'run') most = Math.max(most, p.speed); return false; });
+    }
+    return most;
+  };
+  expect(fastest(1)).toBeGreaterThan(4);
+  expect(fastest(0.5)).toBeLessThan(2.6);
+  expect(fastest(0.5)).toBeGreaterThan(1.5);
+  const downed = (shotChance) => {
+    let n = 0;
+    let shots = 0;
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const people = tuned({ shotChance }, { armed: true, nerve: 0.95 }, seed);
+      const [p] = people.list;
+      const end = run(people, 25, () => bird(p.x - 30, p.y, 8), (_, shooter) => shooter !== null);
+      if (end < 25) n += 1;
+      shots += people.takeEvents().filter((e) => e.type === 'shot').length;
+    }
+    return [n, shots];
+  };
+  const [none, fired] = downed([0, 0]);
+  expect(none).toBe(0);
+  expect(fired).toBeGreaterThan(50);
+  expect(downed([0.2, 0.3])[0]).toBeGreaterThan(9);
+});
+
+test('the blast: a forgiving one kills from further away, and only that one', () => {
+  const dead = (blastScale) => {
+    let n = 0;
+    for (let seed = 1; seed <= 30; seed += 1) {
+      const people = tuned({ blastScale }, {}, seed);
+      people.blast({ x: people.list[0].x + 3.6, y: 0, z: 1 });
+      if (people.list[0].health === 'dead') n += 1;
+    }
+    return n;
+  };
+  expect(dead(1.6)).toBe(30);
+  expect(dead(1)).toBeLessThan(25);
+  const rng = createRng(1);
+  expect(judgeBlast({ distance: KILL_RADIUS * 1.4, scale: 1.5, rng })).toBe('dead');
+  expect(judgeBlast({ distance: SHAKE_RADIUS * 1.4, scale: 1.5, rng })).toBe('shaken');
+  expect(judgeBlast({ distance: SHAKE_RADIUS * 1.4, rng })).toBe(null);
+});
+
+test('one who is told to stand stands, and his trail still ends in his boots', () => {
+  const people = crowd(flatTerrain(), [man({ stands: true })]);
+  const [p] = people.list;
+  run(people, 120, null, () => p.pose !== 'walk' || p.speed !== 0);
+  expect([p.x, p.y, p.pose, p.speed]).toEqual([0, 0, 'walk', 0]);
+});
+
+test('a hunt with nobody in it is quiet', () => {
+  const people = createPeople(real, placeHunt(real, 2, { kind: 'washer' }), 2);
+  run(people, 5, () => bird(0, 0, 10));
+  expect([people.list, people.vehicles, people.takeEvents(), people.blast({ x: 0, y: 0, z: 0 }), people.givingUp({ x: 0, y: 0, z: 0 })]).toEqual([[], [], [], [], null]);
 });

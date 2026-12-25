@@ -33,6 +33,23 @@
  *                          there is nothing to be funny about
  *   HANDS_UP               the one line for a man killed after surrendering
  *
+ * and for the ladder (docs/superpowers/specs/2026-12-25-gentle-start-design.md)
+ *
+ *   levelWords(id) -> { title, order, adds }   for a sortie of
+ *                          src/mission/ladder.js; id 'open' or anything
+ *                          unknown is the open hunt. adds is the one thing
+ *                          that is new, a few words
+ *   washerFile(seed, again) -> the washing machine's file, the same shape as
+ *                          a man's where it can be. Its sortie always has the
+ *                          same seed, so the first sheet is the one below;
+ *                          again, how often it has been read, turns the page. closing() knows a hunt for it by
+ *                          result.kind === 'washer'
+ *   operatorLine(situation, seed, n, thing) -> string, eight words at most,
+ *                          from the second operator. thing: true when it is
+ *                          the washing machine and not a man. The situations
+ *                          are the keys of OPERATOR; '' for any other
+ *   heatLine(before, after, seed) -> string    after an open hunt
+ *
  * NO CONTRADICTIONS. A person is drawn first (age, family, prison) and every
  * line says what it needs of him, in a short condition string:
  *   '35-58'        his age
@@ -627,6 +644,8 @@ export const HANDS_UP = 'He had put his hands up.';
 /* ---- One line on the order. ---- */
 
 const INTEL = {
+  /* The first sortie, flown at real pace. */
+  washer: ['One washing machine. It has been told to hold the field.'],
   field: {
     1: [
       'One man, walking since six. Has not looked up yet.',
@@ -890,7 +909,7 @@ export function intelLine(kind, count, seed, vehicle = null) {
   const rng = createRng(seed, 'intel');
   const n = count === 1 ? 1 : 2;
   const own = kind === 'armour' && vehicle === 'tank' ? [...INTEL.armour, ...INTEL.tank] : INTEL[kind];
-  if (!own || rng.chance(0.2)) return rng.pick(INTEL.any[n]);
+  if (!own || (kind !== 'washer' && rng.chance(0.2))) return rng.pick(INTEL.any[n]);
   return rng.pick(Array.isArray(own) ? own : own[n]);
 }
 
@@ -1010,7 +1029,7 @@ const CLOSING = [
   ['Twenty-two thousand people will like this by morning.'],
   [(r, t) => `There is a vacancy in the ${t.dead[0].file.region}.`, (r, t) => t.dead.length === 1 && t.dead[0].file],
   [(r, t) => `He was ${t.dead[0].file.age}. The drone was four days old.`, (r, t) => t.dead.length === 1 && t.dead[0].file],
-  ['Two birds left over. They do not keep.', (r, t) => t.birds === 1],
+  ['Two birds left over. They do not keep.', (r, t) => t.birds === 1 && (r.birdsTotal ?? 3) === 3],
   ['The second one saw the first one. We mention it for completeness.', (r, t) => t.dead.length === 2 && t.birds > 1],
   ['Both on one bird. Accounts would like to shake your hand.', (r, t) => t.dead.length === 2 && t.birds === 1],
   ['It took the cold to finish it. The cold does not get points.', (r, t) => t.dead.some((p) => p.how === 'bled')],
@@ -1085,6 +1104,7 @@ export const CLOSING_COUNT = [
 ].reduce((n, list) => n + list.length, 0);
 
 export function closing(result, seed) {
+  if (result.kind === 'washer') return washerClosing(result, seed);
   const rng = createRng(seed, 'closing');
   const t = tally(result);
   const open = closingPool(result, t).filter(([, when]) => !when || when(result, t));
@@ -1094,12 +1114,188 @@ export function closing(result, seed) {
   return { ledger: makeLedger(result, t, rng), line: typeof text === 'function' ? text(result, t) : text };
 }
 
+/* ---- The ladder: ten sorties, then everything. ---- */
+
+const LEVEL_WORDS = {
+  whitegoods: {
+    title: 'White goods',
+    order: 'One washing machine, taken from a flat, left in a field. Wanted for desertion.',
+    adds: 'Flying, and hitting something',
+  },
+  standing: {
+    title: 'Man, standing',
+    order: 'One man. He was told to wait here. He was not told for what.',
+    adds: 'A person',
+  },
+  footprints: {
+    title: 'Size 43',
+    order: 'It stopped snowing at six. He set off at seven. Follow the line.',
+    adds: 'Footprints',
+  },
+  warm: {
+    title: 'Body heat',
+    order: 'Dusk, trees, one man. Everything else out there is colder than he is.',
+    adds: 'The thermal camera',
+  },
+  hands: {
+    title: 'Hands',
+    order: 'He asked in writing to be captured. The form went to the wrong office.',
+    adds: 'Come close and slow. He may give up',
+  },
+  two: {
+    title: 'Plus one',
+    order: 'Two men, one field. The second will see how you treat the first.',
+    adds: 'Another one',
+  },
+  shooter: {
+    title: 'Good eyesight',
+    order: 'One man, one rifle, and he has practised. Do not stop to look at him.',
+    adds: 'He shoots. Do not hover',
+  },
+  moto: {
+    title: 'Two up',
+    order: 'Two men on a motorcycle, still being paid for. Aim at where it will be.',
+    adds: 'Something that moves',
+  },
+  van: {
+    title: 'Delivery van',
+    order: 'A UAZ and two men. Stop the van first. Then there are two men.',
+    adds: 'A vehicle, then whoever gets out',
+  },
+  armour: {
+    title: 'Forty-six tonnes',
+    order: 'A tank, with two men on the roof. It is thick at the front and vain about it.',
+    adds: 'Finding the soft part: roof, or rear',
+  },
+  open: {
+    title: 'Open hunt',
+    order: 'Whoever is out there, wherever they are. There is always somebody.',
+    adds: 'Everything. It gets worse as you get better',
+  },
+};
+
+export const levelWords = (id) => (Object.hasOwn(LEVEL_WORDS, id) ? LEVEL_WORDS[id] : LEVEL_WORDS.open);
+
+/* ---- The washing machine. ---- */
+
+const MITTEN = 'A child\'s mitten. It has been in there since the last wash.';
+/* The owner only asks about it when it is there to be asked about. */
+const ASKS = 'The owner has been informed. She asks about the mitten.';
+
+const WASHER = {
+  before: ['Cottons, forty degrees, nine years.', 'A family of four. Mostly towels.', 'Nights, on the cheap tariff.'],
+  reason: [
+    'Did not sign. Was signed for.', 'Two men and a handcart. They said it was going to the front, and it did.',
+    'Taken in place of a television. There was no television.',
+  ],
+  service: [
+    'Eleven days. Four positions, none with plumbing.', 'Carried further than the wounded.',
+    'Exchanged twice, once for diesel. Left behind when the lorry was full of men.',
+  ],
+  drum: [
+    MITTEN, 'Sock, one, grey. Not issue.', 'Coins, 14 roubles, clean.', 'Shirt button. No shirt.',
+    'Bus ticket, washed. The fare is still readable.', 'Eleven hairpins.',
+  ],
+  message: ['DOOR OPEN', 'CHECK TAP', 'E18', 'END'],
+  paid: [
+    'The guarantee does not cover it.', 'Nothing. Appliances are not on the list.',
+    'Struck off. The hose was missing; that is a separate form.',
+  ],
+  lost: ['Still out there. It will not go far.', 'At large, in the sense that it is large.', 'It has not moved. It is waiting for you to come back.'],
+  closing: [
+    'You have defeated a washing machine. The rest are harder.', 'It never saw it coming. It has a door on the wrong side for that.',
+    'It was the only one out there with a guarantee.', 'Confirmed, one appliance. The form had no box for it. Now it has.',
+  ],
+  left: ['You were seen off by a washing machine.', 'It stood its ground. That is all it does.'],
+};
+
+export function washerFile(seed, again = 0) {
+  const rng = createRng(seed, again === 0 ? 'washer' : `washer ${again}`);
+  const first = again === 0 ? MITTEN : rng.pick(WASHER.drum);
+  const second = rng.pick(WASHER.drum.filter((t) => t !== first));
+  return {
+    name: 'Washing machine', age: 9, region: 'A kitchen, third floor', family: 'Dryer. Whereabouts unknown.',
+    before: rng.pick(WASHER.before), reason: rng.pick(WASHER.reason), service: rng.pick(WASHER.service),
+    pocket: [first, second],
+    messageTo: 'On the display, blinking', message: rng.pick(WASHER.message),
+    paid: [first, second].includes(MITTEN) ? ASKS : rng.pick(WASHER.paid), lost: rng.pick(WASHER.lost),
+  };
+}
+
+function washerClosing(result, seed) {
+  const rng = createRng(seed, 'closing');
+  const birds = Math.max(0, result.birdsUsed ?? 0);
+  const done = result.outcome === 'cleared';
+  const ledger = birds === 0 ? [['Drones', 'none']] : [[flying(birds), dollars(birds * BIRD_PRICE)]];
+  if (birds > 0) ledger.push(['Same money elsewhere', birds === 1 ? 'a washing machine' : `${birds} washing machines`]);
+  ledger.push(
+    ['Points credited', done ? '0. It was civilian' : '0'],
+    ['Load, last known', '5 kg, cottons'],
+    ['Flying time', minutes(result.flightTime ?? 0)],
+  );
+  return { ledger, line: rng.pick(done ? WASHER.closing : WASHER.left) };
+}
+
+/* ---- The second operator: sits beside the pilot, watches the same picture,
+ * has had this chair longer. Eight words at most: it is read in the air.
+ * The second list is for the washing machine, where it differs. ---- */
+
+export const OPERATOR = Object.freeze({
+  left: [['Left.', 'Left. More left.', 'Left a bit.', 'Other left. That is, left.']],
+  right: [['Right.', 'Right. More right.', 'Right a bit.', 'Right. The hand you sign with.']],
+  behind: [['He is behind you.', 'Turn round.', 'You have passed him.'], ['It is behind you.', 'Turn round.', 'You have passed it.']],
+  under: [['He is under you.', 'Down. He is right there.', 'Look down.'], ['It is under you.', 'Down. It is right there.', 'Look down.']],
+  warmer: [['Warmer.', 'Warmer. Go on.', 'Getting warm.']],
+  colder: [['Colder.', 'Colder. He is the other way.', 'No. Back.'], ['Colder.', 'Colder. It is the other way.', 'No. Back.']],
+  circle: [['Somewhere in the circle.', 'In the circle. I drew it myself.', 'Look inside the circle.']],
+  halved: [['Smaller circle. I sharpened the pencil.', 'I have made the circle smaller.']],
+  trail: [['Footprints. Follow them.', 'He walked. Follow where he walked.', 'Follow the line in the snow.']],
+  trailback: [['That is where he came from.', 'Other way. Toes point at him.']],
+  seen: [['There he is.', 'That one. Him.', 'There. The one with legs.'], ['There it is.', 'That one. The white one.', 'That is it. The square one.']],
+  bush: [['That is him. Not the bush.', 'There. Between the trees.']],
+  wentby: [['F as you go by. Not after.', 'Set it off beside him. F.'], ['F as you go by. Not after.', 'Set it off beside it. F.']],
+  slow: [['Slow down. He may give up.', 'Slower. He wants to talk.']],
+  hidden: [['He is behind something.', 'Go round. He is behind it.', 'He has found a tree.'], ['It is behind something.', 'Go round.']],
+  thermal: [['Too dark. Try the thermal.', 'He is warm. The trees are not.']],
+  broken: [['Lost him. Come round again.', 'The tree got in the way.'], ['Lost it. Come round again.']],
+  hover: [['Do not hang there. He shoots.', 'Keep moving. He can count.']],
+  lead: [['In front of it. Not at it.', 'Aim where it will be.']],
+  hands: [['His hands are up. Your decision.', 'He is giving up. Up to you.']],
+  soft: [['Not the front. The roof.', 'From behind. It is thin there.']],
+  high: [['Lower. He is not up here.', 'You are very high. Come down.'], ['Lower. It is not up here.']],
+});
+
+export function operatorLine(situation, seed, n = 0, thing = false) {
+  if (!Object.hasOwn(OPERATOR, situation)) return '';
+  const pools = OPERATOR[situation];
+  const pool = (thing && pools[1]) || pools[0];
+  const start = createRng(seed, `operator ${situation}`).int(0, pool.length - 1);
+  return pool[(start + Math.abs(n)) % pool.length];
+}
+
+/* ---- After an open hunt: how much harder the next one is. ---- */
+
+export const HEAT_MAX = 5;
+export const HEAT_LINES = Object.freeze({
+  up: ['They have been told about you.', 'They are sleeping worse.', 'They have moved further back.', 'They now look up.'],
+  top: ['They know the sound of you by name.', 'It does not get worse than this. For them.'],
+  down: ['They have relaxed.', 'They are humming again.', 'They have stopped looking up.'],
+  none: ['Nobody out there is worried.', 'They have not heard of you.'],
+});
+
+export function heatLine(before, after, seed) {
+  const key = after > before ? 'up' : after < before ? 'down' : after >= HEAT_MAX ? 'top' : 'none';
+  const word = after > before ? 'up' : after < before ? 'down' : 'still';
+  return `Heat ${word}, ${after} of ${HEAT_MAX}. ${createRng(seed, 'heat').pick(HEAT_LINES[key])}`;
+}
+
 /* ---- Between two birds. ---- */
 
 const NEXT = {
   ground: ['You hit the field. The field is fine.', 'That was the ground. It is on the map.', 'He looked at the hole, then at the sky.'],
   tree: ['Tree, one. It was there first.', 'The tree is dead. It was not on the order.'],
   house: ['Nobody had lived there for years. Good.', 'You have improved a ruin.'],
+  strayed: ['It flew off. It has not written.', 'Too high. Nobody lives up there.'],
   shot: ['He shot it down. He will be insufferable.', 'He has a story now. Do something about it.'],
   trigger: ['It went off near nobody.', 'A loud noise in a field. He is over there.'],
   vehicle: ['The vehicle is not going anywhere. They are.', 'They have got out to look at it.'],

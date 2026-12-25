@@ -116,3 +116,36 @@ test('a map that cannot hold a kind gives men in a field', () => {
     expect(hunt.people.length).toBeGreaterThan(0);
   }
 });
+
+test('a level gives the kind and overrides what it names, and nothing else', () => {
+  const map = MAPS[1];
+  const own = placeHunt(map, 9, { kind: 'field' });
+  expect(placeHunt(map, 9, { level: { kind: 'field', who: null } })).toEqual(own);
+  const who = { count: 1, stands: true, armed: true, nerve: 0.1, cloak: true, kit: 'mixed' };
+  const { people } = placeHunt(map, 9, { level: { kind: 'field', who } });
+  expect(people).toHaveLength(1);
+  expect(people[0]).toMatchObject({ x: own.people[0].x, y: own.people[0].y, trail: own.people[0].trail, path: [], stands: true, armed: true, nerve: 0.1, cloak: true, kit: 'mixed' });
+  for (let seed = 1; seed <= 12; seed += 1) {
+    const { vehicles: [v] } = placeHunt(map, seed, { level: { kind: 'armour', who: { vehicle: 'tank', speed: 5 } } });
+    expect([v.type, v.speed]).toEqual(['tank', 5]);
+  }
+  /* The option still wins, and a level for any kind leaves it to the seed. */
+  expect(placeHunt(map, 9, { kind: 'moto', level: { kind: 'field', who: null } }).kind).toBe('moto');
+  expect(placeHunt(map, 9, { level: { kind: null, who: null } })).toEqual(placeHunt(map, 9));
+});
+
+test('the washing machine stands alone in the open, on every map', () => {
+  for (const terrain of [...MAPS, flatTerrain()]) {
+    for (let seed = 1; seed <= 15; seed += 1) {
+      const hunt = placeHunt(terrain, seed, { kind: 'washer' });
+      expect([hunt.kind, hunt.people, hunt.vehicles]).toEqual(['washer', [], []]);
+      const { type, x, y, z, heading } = hunt.target;
+      expect(type).toBe('washer');
+      expect(z).toBe(terrain.heightAt(x, y));
+      expect(Number.isFinite(heading)).toBe(true);
+      for (const t of terrain.trees) expect((t.x - x) ** 2 + (t.y - y) ** 2).toBeGreaterThan(225);
+      expect(hunt).toEqual(placeHunt(terrain, seed, { kind: 'washer' }));
+    }
+  }
+  expect(placeHunt(MAPS[0], 4)).not.toHaveProperty('target');
+});

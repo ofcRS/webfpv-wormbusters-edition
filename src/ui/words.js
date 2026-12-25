@@ -14,6 +14,7 @@ const KIND_WORDS = Object.freeze({
   moto: ['Two men, one motorcycle', 'Two men, one motorcycle'],
   van: ['Two men, one UAZ van', 'Two men, one UAZ van'],
   armour: ['Armour, two men on top', 'Armour, two men on top'],
+  washer: ['One washing machine', 'One washing machine'],
 });
 
 export function whoWords(kind, count) {
@@ -21,11 +22,13 @@ export function whoWords(kind, count) {
   return words[count === 1 ? 0 : 1];
 }
 
-const NUMBERS = ['none', 'one', 'two', 'three', 'four', 'five'];
-export const numberWord = (n) => NUMBERS[n] ?? String(n);
+const NUMBERS = ['none', 'one', 'two', 'three', 'four', 'five', 'six'];
+export const numberWord = (n) => (n === Infinity ? 'as many as it takes' : NUMBERS[n] ?? String(n));
 
 /* The rubber stamp on a file. */
 export const FATE_STAMP = Object.freeze({ dead: 'FILE CLOSED', captured: 'HELD', wounded: 'NOT FINISHED', escaped: 'NOT FOUND' });
+/* And on the washing machine's. */
+export const WASHER_STAMP = Object.freeze({ dead: 'STRUCK OFF', escaped: 'STILL THERE' });
 
 /* One entry of result.people -> how it came to that. */
 export function howWords(man) {
@@ -43,6 +46,7 @@ export function howWords(man) {
 
 /* The report's heading. */
 export function headline(result) {
+  if (result.kind === 'washer') return result.outcome === 'cleared' ? 'IT IS DEAD' : 'IT IS STILL THERE';
   const men = result.people ?? [];
   const count = (fate) => men.filter((m) => m.fate === fate).length;
   const dead = count('dead');
@@ -56,15 +60,16 @@ export function headline(result) {
   return result.outcome === 'abandoned' ? 'YOU LEFT' : 'NOBODY';
 }
 
-const STRUCK = { ground: 'field', tree: 'tree', house: 'house', trigger: 'air', shot: 'shot down', left: 'given up' };
+const STRUCK = { ground: 'field', tree: 'tree', house: 'house', trigger: 'air', shot: 'shot down', left: 'given up', strayed: 'flew off' };
 
 /* One entry of result.strikes, for the log: 'field, 9 m off'. */
 export function strikeWords(s) {
   const speed = s.impactSpeed > 0 ? `, ${Math.round(s.impactSpeed)} m/s` : '';
   if (s.kind === 'person') return `him${speed}`;
+  if (s.kind === 'washer') return `the door${speed}`;
   if (s.kind === 'vehicle') return `${s.where ?? 'vehicle'}, ${s.verdict ?? 'struck'}${speed}`;
   const what = STRUCK[s.kind] ?? s.kind;
-  const off = typeof s.nearest === 'number' && s.kind !== 'left' && s.kind !== 'shot' ? `, ${metres(s.nearest)} off` : '';
+  const off = typeof s.nearest === 'number' && !['left', 'strayed', 'shot'].includes(s.kind) ? `, ${metres(s.nearest)} off` : '';
   return what + off;
 }
 
@@ -77,6 +82,13 @@ export function compassPoint(degrees) {
 
 export function pad(value, width) {
   return String(value).padStart(width, '0');
+}
+
+/* mission.brief -> 'About 220 m, bearing 140': tens of metres, whole tens of
+ * degrees, since the circle it leads to is wider than that. */
+export function whereWords({ distance, bearing }) {
+  const ten = (n) => Math.round(n / 10) * 10;
+  return `About ${ten(distance)} m, bearing ${pad(ten(bearing) % 360, 3)}`;
 }
 
 /* 75.4 -> '1:15.4' */

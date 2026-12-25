@@ -9,8 +9,12 @@
 import { test, expect } from 'bun:test';
 import {
   makeFile, closing, intelLine, shout, lostNote, nextLine, MATERIAL, CLOSING_COUNT, HANDS_UP,
+  levelWords, washerFile, operatorLine, OPERATOR, heatLine, HEAT_LINES, HEAT_MAX,
 } from '../src/mission/dossier.js';
-import { headline, howWords, strikeWords, whoWords } from '../src/ui/words.js';
+import { headline, howWords, strikeWords, whoWords, numberWord } from '../src/ui/words.js';
+import { reportChoices } from '../src/ui/result.js';
+import { LEVELS } from '../src/mission/ladder.js';
+import { CHARS } from '../src/ui/osdfont.js';
 import { countWords } from '../src/ui/nextbird.js';
 
 const IMAGES = ['phone', 'drawing', 'icon', 'keys', 'tag', 'gift'];
@@ -298,6 +302,97 @@ test('the short words on the paper screens', () => {
   expect(whoWords('field', 1)).toBe('One man, on foot');
   expect(whoWords('van', 2)).toBe('Two men, one UAZ van');
   expect(countWords([{ health: 'ok' }])).toBe('He is still there.');
+  expect(countWords([])).toBe('It is still there.');
+  expect(numberWord(Infinity)).toBe('as many as it takes');
+  expect(headline({ kind: 'washer', outcome: 'cleared', people: [] })).toBe('IT IS DEAD');
   expect(countWords([{ health: 'dead' }, { health: 'wounded' }])).toBe('One dead. One crawling.');
   expect(countWords([{ health: 'ok', captured: true }, { health: 'ok' }])).toBe('One taken. One left.');
+});
+
+test('every sortie has a title, an order and one new thing, in the clerk\'s voice', () => {
+  const all = [...LEVELS.map((l) => l.id), 'open'].map(levelWords);
+  expect(new Set(all).size).toBe(LEVELS.length + 1);
+  expect(levelWords('no such thing')).toBe(levelWords('open'));
+  for (const w of all) {
+    /* The coupon is narrow, and the order is one breath. */
+    expect(w.title.length).toBeLessThanOrEqual(16);
+    expect(w.order.length).toBeLessThanOrEqual(85);
+    expect(w.adds.length).toBeLessThanOrEqual(45);
+    for (const text of [w.title, w.order, w.adds]) expect(text).not.toMatch(/[!\u2013\u2014]/);
+  }
+});
+
+test('the washing machine has a file, an account and an ending', () => {
+  const lines = new Set();
+  for (let seed = 1; seed <= 200; seed += 1) {
+    const f = washerFile(seed);
+    expect(f).toEqual(washerFile(seed));
+    expect(new Set(f.pocket).size).toBe(2);
+    expect(JSON.stringify(f)).not.toMatch(/undefined|[!\u2013\u2014]/);
+    const r = { outcome: 'cleared', kind: 'washer', birdsUsed: 1 + (seed % 4), flightTime: 41, people: [], strikes: [] };
+    const c = closing(r, seed);
+    lines.add(c.line);
+    expect(c.ledger).toContainEqual(['Same money elsewhere', r.birdsUsed === 1 ? 'a washing machine' : `${r.birdsUsed} washing machines`]);
+    expect(c.ledger[0][1]).toBe(`$${(430 * r.birdsUsed).toLocaleString('en-US')}`);
+    expect(closing({ ...r, outcome: 'abandoned', birdsUsed: 0 }, seed).ledger[0]).toEqual(['Drones', 'none']);
+    expect(intelLine('washer', 0, seed)).toContain('washing machine');
+  }
+  expect(lines.size).toBe(4);
+});
+
+test('the washing machine\'s file is one story: the mitten is asked about where it is, and one dryer is enough', () => {
+  const { seed } = LEVELS[0];
+  const first = washerFile(seed);
+  expect(first.pocket[0]).toMatch(/mitten/);
+  expect(first.paid).toMatch(/mitten/);
+  const sheets = new Set();
+  for (let again = 0; again < 60; again += 1) {
+    const f = washerFile(seed, again);
+    sheets.add(JSON.stringify(f));
+    expect(f.pocket.some((t) => /mitten/.test(t))).toBe(/mitten/.test(f.paid));
+    expect(f.paid).not.toMatch(/dryer/);
+    expect(new Set(f.pocket).size).toBe(2);
+    /* She has been told, so somebody does ring. */
+    const { line } = closing({ outcome: 'cleared', kind: 'washer', birdsUsed: 1, flightTime: 9, people: [], strikes: [] }, 1 + again);
+    expect(line).not.toMatch(/ring/);
+  }
+  /* A retry has something new to read. */
+  expect(sheets.size).toBeGreaterThan(20);
+});
+
+test('the operator says eight words at most, all of which can be drawn', () => {
+  for (const [situation, pools] of Object.entries(OPERATOR)) {
+    for (const line of pools.flat()) {
+      expect(line.split(/\s+/).length).toBeLessThanOrEqual(8);
+      for (const ch of line.toUpperCase()) if (ch !== ' ') expect(`${ch} ${CHARS.includes(ch)}`).toBe(`${ch} true`);
+      expect(line).not.toContain('!');
+    }
+    const said = new Set();
+    for (let n = 0; n < pools[0].length; n += 1) said.add(operatorLine(situation, 4, n));
+    expect(said.size).toBe(pools[0].length);
+    /* Whatever is said of a washing machine is not said of a him. */
+    for (const line of pools[1] ?? []) expect(line).not.toMatch(/\b(he|him|his)\b/i);
+  }
+  expect(operatorLine('juggling', 1)).toBe('');
+  expect(operatorLine('behind', 1, 0, true)).not.toMatch(/\bhe\b/i);
+});
+
+test('heat goes up, down or nowhere, in one short line', () => {
+  for (let seed = 1; seed < 30; seed += 1) {
+    expect(heatLine(2, 3, seed)).toMatch(/^Heat up, 3 of 5\. /);
+    expect(heatLine(4, 2, seed)).toMatch(/^Heat down, 2 of 5\. /);
+    expect(HEAT_LINES.top.some((l) => heatLine(HEAT_MAX, HEAT_MAX, seed).endsWith(l))).toBe(true);
+    expect(HEAT_LINES.none.some((l) => heatLine(0, 0, seed).endsWith(l))).toBe(true);
+  }
+});
+
+test('the report offers the way on that makes sense', () => {
+  const offered = (o) => reportChoices(o).map((c) => `${c.label}:${c.codes.join('+')}`);
+  expect(offered({ outcome: 'cleared' })).toEqual(['NEXT:Enter', 'RETRY:KeyR']);
+  expect(offered({ outcome: 'nothing' })).toEqual(['RETRY:Enter+KeyR']);
+  expect(offered({ outcome: 'partial', offerSkip: true })).toEqual(['RETRY:Enter+KeyR', 'SKIP:KeyN']);
+  expect(offered({ outcome: 'nothing', open: true })).toEqual(['NEXT:Enter', 'RETRY:KeyR']);
+  /* Cleared some other day and failed now: nobody has to do it again. */
+  expect(offered({ outcome: 'nothing', done: true })).toEqual(['RETRY:Enter+KeyR', 'NEXT:KeyN']);
+  expect(offered({ outcome: 'nothing', done: true, offerSkip: true })).toEqual(['RETRY:Enter+KeyR', 'NEXT:KeyN']);
 });

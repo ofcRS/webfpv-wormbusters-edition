@@ -4,10 +4,11 @@
  *
  *   HUNT_KINDS   { field | treeline | trench | moto | van | armour: share }
  *
- *   placeHunt(terrain, seed, { kind }) -> {
+ *   placeHunt(terrain, seed, { kind, level }) -> {
  *     kind,          a key of HUNT_KINDS. The option forces one, for tests
  *                    and previews; a map that cannot hold the kind (no road,
- *                    no trench) gets a 'field' hunt instead
+ *                    no trench) gets a 'field' hunt instead. 'washer',
+ *                    which chance never picks, is a hunt with nobody in it
  *     vehicles: [{   none or one; its index is its physics slot
  *       type,            a key of VEHICLE_TYPES
  *       road,            index into terrain.roads
@@ -28,8 +29,19 @@
  *       armed, nerve,    bool; 0..1, low gives up, high shoots
  *       cloak,           wears a thermal poncho
  *       kit,             'white' | 'olive' | 'mixed'
+ *       stands,          true: he stands where he is and never sits down;
+ *                        only a level asks for it, else it is not there
  *     }],
+ *     target,        only in a 'washer' hunt, whose people and vehicles are
+ *                    empty: { type: 'washer', x, y, z, heading }, z the
+ *                    ground it stands on. It is WASHER_SIZE, upright, and
+ *                    never moves
  *   }
+ *
+ * level is a sortie of src/mission/ladder.js. It gives the kind when `kind`
+ * does not, and level.who overrides what the seed says about the men:
+ * { count, vehicle, speed, stands, armed, nerve, cloak, kit }, each optional;
+ * speed is the vehicle's, m/s.
  *
  * Start points, paths and trails stay out of houses, out from under trees
  * and off the map edge (nav.js `open`).
@@ -43,6 +55,9 @@ import { navFor } from './nav.js';
 import { roadLength, routePose } from './route.js';
 import { VEHICLE_TYPES } from './targets.js';
 import { VEHICLE_LAYOUT } from './layout.js';
+
+/* The washing machine: metres, its front and back `width` across. */
+export const WASHER_SIZE = Object.freeze({ width: 0.6, depth: 0.6, height: 0.85 });
 
 /* Shares of a hundred. */
 export const HUNT_KINDS = Object.freeze({ field: 25, treeline: 25, trench: 15, moto: 18, van: 10, armour: 7 });
@@ -282,8 +297,9 @@ function trench(rng, terrain, nav, count) {
 
 /* Two men in or on something that drives. */
 function driven(types) {
-  return (rng, terrain) => {
-    const type = rng.pick(types);
+  return (rng, terrain, nav, count, who) => {
+    const picked = rng.pick(types);
+    const type = types.includes(who.vehicle) ? who.vehicle : picked;
     const t = VEHICLE_TYPES[type];
     const all = terrain.roads.map((road, index) => ({ road, index, length: roadLength(road) })).filter((r) => r.length >= ROAD_MIN);
     if (all.length === 0) return null;
@@ -291,7 +307,8 @@ function driven(types) {
     const reach = terrain.size / 2 - VEHICLE_INSET;
     for (let i = 0; i < TRIES; i += 1) {
       const { road, index, length } = rng.pick(long.length > 0 ? long : all);
-      const speed = t.speed * rng.range(0.7, 0.9);
+      const own = t.speed * rng.range(0.7, 0.9);
+      const speed = who.speed ?? own;
       /* In the first part of a leg, so it has road ahead of it. */
       const startDistance = road.closed ? rng.range(0, length)
         : rng.range(END_MARGIN, Math.max(END_MARGIN, 0.6 * length)) + (rng.chance(0.5) ? length : 0);
@@ -316,20 +333,35 @@ function driven(types) {
   };
 }
 
+/* Alone in the open, on ground level enough for a spin cycle. */
+function washer(rng, terrain, nav) {
+  let at = null;
+  for (let i = 0; i < TRIES && !at; i += 1) {
+    const spot = openSpot(rng, terrain, nav, 20);
+    if (!spot) continue;
+    const { x, y } = spot;
+    const slope = Math.hypot(terrain.heightAt(x + 2, y) - terrain.heightAt(x - 2, y), terrain.heightAt(x, y + 2) - terrain.heightAt(x, y - 2)) / 4;
+    if (slope < 0.06) at = spot;
+  }
+  const { x, y } = at ?? { x: 0, y: 0 };
+  return { vehicles: [], people: [], target: { type: 'washer', x, y, z: terrain.heightAt(x, y), heading: rng.range(-Math.PI, Math.PI) } };
+}
+
 /* The last resort on a map with no room at all: a man standing at its
  * centre, which every generated map keeps clear. */
 function nowhere() {
   return { vehicles: [], people: [walker([{ x: 0, y: 0 }], [{ x: 0, y: 0 }])] };
 }
 
-const BUILD = { field, treeline, trench, moto: driven(['moto']), van: driven(['van']), armour: driven(['tank', 'apc']) };
+const BUILD = { washer, field, treeline, trench, moto: driven(['moto']), van: driven(['van']), armour: driven(['tank', 'apc']) };
 
-export function placeHunt(terrain, seed, { kind: forced } = {}) {
+export function placeHunt(terrain, seed, { kind: forced = null, level = null } = {}) {
   const rng = createRng(seed, 'hunt');
   const nav = navFor(terrain);
-  let kind = forced ?? pickKind(rng.fork('kind'));
-  const count = rng.fork('count').chance(0.55) ? 2 : 1;
-  let made = BUILD[kind](rng.fork(kind), terrain, nav, count);
+  const who = level?.who ?? {};
+  let kind = forced ?? level?.kind ?? pickKind(rng.fork('kind'));
+  const count = who.count ?? (rng.fork('count').chance(0.55) ? 2 : 1);
+  let made = BUILD[kind](rng.fork(kind), terrain, nav, count, who);
   if (!made) {
     kind = 'field';
     made = field(rng.fork('field'), terrain, nav, count) ?? nowhere();
@@ -337,12 +369,17 @@ export function placeHunt(terrain, seed, { kind: forced } = {}) {
   /* Who they are. One draw each, always in the same order. */
   const men = rng.fork('men');
   const white = men.float();
-  const people = made.people.map((p, id) => ({
-    id, ...p,
-    armed: men.chance(kind === 'trench' || kind === 'armour' ? 0.9 : 0.75),
-    nerve: men.float(),
-    cloak: men.chance(p.vehicle === null ? 0.22 : 0),
-    kit: white < 0.45 ? 'white' : men.chance(0.5) ? 'olive' : 'mixed',
-  }));
-  return { kind, vehicles: made.vehicles, people };
+  const people = made.people.map((p, id) => {
+    const man = {
+      id, ...p,
+      armed: men.chance(kind === 'trench' || kind === 'armour' ? 0.9 : 0.75),
+      nerve: men.float(),
+      cloak: men.chance(p.vehicle === null ? 0.22 : 0),
+      kit: white < 0.45 ? 'white' : men.chance(0.5) ? 'olive' : 'mixed',
+    };
+    for (const key of ['armed', 'nerve', 'cloak', 'kit']) if (who[key] !== undefined) man[key] = who[key];
+    if (who.stands && p.vehicle === null) Object.assign(man, { stands: true, path: [] });
+    return man;
+  });
+  return { kind, vehicles: made.vehicles, people, ...(made.target && { target: made.target }) };
 }

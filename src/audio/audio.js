@@ -6,6 +6,8 @@
  *     unlock(),                            // from any key or click; call it on every one
  *     update(telemetry, people, screen),   // every rendered frame, in every screen
  *     play(name, opts),
+ *     near(metres),                        // every frame while flying: how far
+ *                                          // he is, for the ticks; null for none
  *     setMuted(on), muted,
  *   }
  *
@@ -19,6 +21,10 @@
  *                   as it is
  *   'droneHit'      a bullet in the frame
  *   'surrender', 'notice'   small sounds for the display
+ *   'lock'          the machine can see him: two soft notes, once, when the
+ *                   brackets close
+ *   'warmer', 'colder'   one tick of the search; near() plays them by itself
+ *   'cleared'       a sortie is done: pleased, briefly
  *   'report'        the phone and the drone under the result screen. The
  *                   'result' screen starts it by itself if nobody asked; it
  *                   ends when the screen moves on.
@@ -36,7 +42,7 @@
  */
 
 import {
-  createMixer, shotTiming, thumpDelay, reportPlan, motorPartials,
+  createMixer, createTicker, shotTiming, thumpDelay, reportPlan, motorPartials,
   limitCurve, driveCurve, clipCurve, fillNoise, fillCrackle,
 } from './sound.js';
 
@@ -287,6 +293,28 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
       beep(at, 0.045, 1040, 0.17, beeper);
     },
 
+    /* Two sines a fifth apart, the second leaning on the first. Soft: it
+     * comes every time somebody walks into the frame. */
+    lock(at) {
+      tone(at, { attack: 0.008, decay: 0.05, peak: 0.1, hz: 740 }, master);
+      tone(at + 0.085, { attack: 0.01, decay: 0.12, peak: 0.12, hz: 1109 }, master);
+    },
+
+    /* A fingernail on a tin, and on a fuller tin. */
+    warmer(at) {
+      tone(at, { type: 'triangle', attack: 0.001, decay: 0.009, peak: 0.075, hz: 1480 }, master);
+    },
+    colder(at) {
+      tone(at, { type: 'triangle', attack: 0.001, decay: 0.016, peak: 0.07, hz: 520 }, master);
+    },
+
+    /* The till has opened. The last note is not quite where it belongs. */
+    cleared(at) {
+      [[0, 523, 0.06], [0.1, 659, 0.06], [0.2, 784, 0.07], [0.34, 1035, 0.24]].forEach(([after, hz, decay]) => {
+        tone(at + after, { type: 'triangle', attack: 0.004, decay, peak: 0.12, hz }, beeper);
+      });
+    },
+
     /* A service desk bell, one step flat. */
     surrender(at) {
       tone(at, { type: 'triangle', attack: 0.004, decay: 0.16, peak: 0.15, hz: 659 }, beeper);
@@ -427,6 +455,7 @@ const ignore = () => {};
 /* The two arguments are for tests. */
 export function createAudio(makeContext = openContext, makeGraph = createSoundGraph) {
   const mixer = createMixer();
+  const ticker = createTicker();
   const listener = { x: 0, y: 0, z: 0 };
   let ctx = null;
   let graph = null;
@@ -533,6 +562,15 @@ export function createAudio(makeContext = openContext, makeGraph = createSoundGr
         use = { distance: distanceTo(opts.id) };
       }
       graph.play(name, ctx.currentTime, use);
+    },
+
+    near(metres) {
+      if (!graph || frozen() || screen !== 'flying' || ctx.state !== 'running') {
+        ticker.reset();
+        return;
+      }
+      const tick = ticker.update(metres, ctx.currentTime);
+      if (tick) graph.play(tick, ctx.currentTime, NO_OPTIONS);
     },
 
     setMuted(on) {

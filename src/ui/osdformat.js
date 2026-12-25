@@ -4,14 +4,17 @@
  * (tests/osd.test.js). src/ui/osd.js draws what this returns.
  *
  * Only glyphs from src/ui/osdfont.js may appear in the strings: Latin and
- * Cyrillic capitals, digits, punctuation and the three icons below.
+ * Cyrillic capitals, digits, punctuation and the icons.
  *
- * Fields the hunt adds to the telemetry (all optional): bird, birds, link
- * (0..1), thermal, spotter, notice. notice is { text, sub } or null: text is
+ * Fields the hunt adds to the telemetry (all optional): bird, birds
+ * (Infinity when nobody is counting), link (0..1), thermal, spotter, notice. notice is { text, sub } or null: text is
  * the warning under the craft name, sub the words shouted from the ground,
  * under the crosshair, or at the bottom of the spotter's picture. noticeFor(event) makes one from a person event of
- * src/targets/people.js, or from { type: 'captured' } when the player has
- * taken him; null for an event with nothing to show. Which of them shows at
+ * src/targets/people.js, or from one of main.js's own: { type: 'captured' }
+ * when the player has taken him, 'stopped' for the washing machine and
+ * 'strayed' for a bird that flew off; null for an event with nothing to show.
+ * shoutLow (true: at the foot of the picture) says where the shouted words go
+ * in a drone that levels itself; shoutLowAt decides it. Which of them shows at
  * any moment is src/ui/notices.js.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -100,17 +103,31 @@ export function createHomeTracker() {
 }
 
 /* What the display calls each thing that ended, or touched, a flight. */
-const CONTACT_WORDS = { shot: 'SHOT DOWN', trigger: 'DETONATED', person: 'CONTACT' };
+const CONTACT_WORDS = { shot: 'SHOT DOWN', trigger: 'DETONATED', person: 'CONTACT', washer: 'CONTACT' };
 
 const NOTICE_TEXT = {
   spotted: 'HE HEARS YOU',
   shot: 'TAKING FIRE',
   droneHit: 'HE HIT IT',
-  surrender: 'HANDS UP  [E] TAKE HIM  [F] DONT',
+  surrender: 'HANDS UP',
   captured: 'HE WILL WAIT',
   dismount: 'THEY ARE OUT',
   died: 'HE STOPPED',
+  stopped: 'IT STOPPED',
+  strayed: 'THAT ONE FLEW OFF',
 };
+export const BOTH_DIED = 'THEY STOPPED';
+/* What the two keys do to a man with his hands up. */
+export const SURRENDER_CHOICE = 'HANDS UP  [E] PRISONER  [F] SET IT OFF';
+
+/* Whether shouted words go to the foot of the picture. y is where the man
+ * looked for is, 0 at its top and 1 at its foot, or null when he is not in
+ * it; was, what it said before. They keep out of his half, and do not
+ * change sides while he stands on the line between. */
+export function shoutLowAt(y, was = false) {
+  if (y === null) return was;
+  return y < (was ? 0.56 : 0.46);
+}
 
 export function noticeFor(event) {
   const line = event.line;
@@ -175,6 +192,11 @@ export function warnings(t) {
  * Laid out to fit the narrowest grid, 30 columns by 16 rows: the name and
  * the warhead on the centre line, every number in a corner, and the middle
  * of the picture left alone, because that is where he is.
+ *
+ * Where the machine keeps itself level, the warhead goes up under the name:
+ * from a hover he comes into the picture at the foot of it, on the centre
+ * line. In assisted flight it minds the throttle and the cells too, so those
+ * two are left out.
  */
 const NAME = 'WORMBUSTERS';
 const WARHEAD = 'BLINK 10';
@@ -187,13 +209,28 @@ function noticeItems(t) {
     const said = wrapText(t.notice?.sub).slice(0, 3);
     return items.concat(said.map((text, i) => ({ text, ax: 'c', ay: 'b', dx: 0, dy: 0.75 + (said.length - 1 - i) * 1.1 })));
   }
-  [...warnings(t), ...wrapText(t.notice?.sub)].slice(0, 3).forEach((text, i) => {
+  const shouted = wrapText(t.notice?.sub);
+  const rows = items.length;
+  /* What he shouts is not written across him: in a level drone it goes
+   * under the warning at the top, or above the numbers at the foot. */
+  const high = t.mode !== 'ACRO';
+  [...warnings(t), ...(high ? [] : shouted)].slice(0, 3).forEach((text, i) => {
     items.push({ text, ax: 'c', ay: 'm', dx: 0, dy: 1.75 + i * 1.1 });
   });
+  if (high) {
+    const said = shouted.slice(0, 2);
+    /* On the ground the foot of the picture is for how to arm it. */
+    said.forEach((text, i) => items.push(t.shoutLow && t.armState === 'armed'
+      ? { text, ax: 'c', ay: 'b', dx: 0, dy: 3.9 + (said.length - 1 - i) * 1.1 }
+      : { text, ax: 'c', ay: 't', dx: 0, dy: 2.75 + (rows + i) * 1.1 }));
+  }
   return items;
 }
 
-const birdText = (t) => `BIRD ${t.bird ?? 1}/${t.birds ?? 1}`;
+/* With no limit there is nothing to divide by. */
+const birdText = (t) => (t.birds === Infinity ? `BIRD ${t.bird ?? 1}` : `BIRD ${t.bird ?? 1}/${t.birds ?? 1}`);
+
+const MODE_WORDS = { ANGLE: 'ANGL', ASSISTED: 'ASSIST' };
 
 /* The second drone, looking straight down at what the first one did. */
 function spotterItems(t) {
@@ -209,23 +246,28 @@ function spotterItems(t) {
 export function osdItems(t, homeMetres) {
   if (t.spotter) return spotterItems(t);
   const link = t.link ?? 1;
+  const assisted = t.mode === 'ASSISTED';
+  const level = t.mode !== 'ACRO';
   const items = [
     { text: NAME, ax: 'c', ay: 't', dx: 0, dy: 0.75, slant: true },
-    { text: `${WARHEAD} ${t.armState === 'armed' ? 'ARMED' : 'READY'}`, ax: 'c', ay: 'b', dx: 0, dy: 1.75, slant: true },
+    { text: `${WARHEAD} ${t.armState === 'armed' ? 'ARMED' : 'READY'}`, ax: 'c', ay: level ? 't' : 'b', dx: 0, dy: 1.75, slant: true },
     { text: birdText(t), ax: 'l', ay: 't', dx: 1, dy: 0.75 },
     { text: formatTime(t.time), ax: 'l', ay: 't', dx: 1, dy: 1.75 },
     { text: link >= LINK_LOW || Math.floor(t.time * 3) % 2 === 0 ? formatLink(link) : '', ax: 'r', ay: 't', dx: 1, dy: 0.75 },
     { text: `${formatHeading(t.heading)}°`, ax: 'r', ay: 't', dx: 1, dy: 1.75 },
-    /* Mode on the left edge, a little above the middle. */
-    { text: t.mode === 'ANGLE' ? 'ANGL' : t.mode, ax: 'l', ay: 'm', dx: 1, dy: -1.5 },
-    { text: `${ICON.battery}${formatVolts(t.volts)}`, ax: 'l', ay: 'b', dx: 1, dy: 2.75 },
-    { text: ` ${formatCellVolts(t.volts)}`, ax: 'l', ay: 'b', dx: 1, dy: 1.75 },
-    { text: `THR${formatThrottle(t.throttle)}`, ax: 'l', ay: 'b', dx: 1, dy: 0.75 },
+    /* Mode on the left edge, a little above the middle, and under whatever
+     * is being shouted. */
+    { text: MODE_WORDS[t.mode] ?? t.mode, ax: 'l', ay: 'm', dx: 1, dy: level ? -0.6 : -1.5 },
+    { text: `${ICON.battery}${formatVolts(t.volts)}`, ax: 'l', ay: 'b', dx: 1, dy: assisted ? 0.75 : 2.75 },
+    ...(assisted ? [] : [
+      { text: ` ${formatCellVolts(t.volts)}`, ax: 'l', ay: 'b', dx: 1, dy: 1.75 },
+      { text: `THR${formatThrottle(t.throttle)}`, ax: 'l', ay: 'b', dx: 1, dy: 0.75 },
+    ]),
     { text: `${formatSpeed(t.speed)}KM/H`, ax: 'r', ay: 'b', dx: 1, dy: 2.75 },
     { text: `${ICON.up}${formatAltitude(t.altitude)}M`, ax: 'r', ay: 'b', dx: 1, dy: 1.75 },
     { text: `${ICON.home}${formatDistance(homeMetres)}M`, ax: 'r', ay: 'b', dx: 1, dy: 0.75 },
   ];
-  if (t.thermal) items.push({ text: 'WHT HOT', ax: 'r', ay: 'm', dx: 1, dy: -1.5 });
+  if (t.thermal) items.push({ text: 'WHT HOT', ax: 'r', ay: 'm', dx: 1, dy: level ? -0.6 : -1.5 });
   items.push(...noticeItems(t));
   return items;
 }

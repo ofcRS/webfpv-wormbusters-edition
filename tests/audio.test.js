@@ -8,7 +8,7 @@
 
 import { test, expect } from 'bun:test';
 import {
-  createMixer, shotTiming, thumpDelay, reportPlan, motorPartials,
+  createMixer, createTicker, tickGap, shotTiming, thumpDelay, reportPlan, motorPartials,
   limitCurve, driveCurve, clipCurve, fillNoise, fillCrackle, CEILING,
 } from '../src/audio/sound.js';
 import { createAudio } from '../src/audio/audio.js';
@@ -116,6 +116,36 @@ test('the phone rings once and breaks up once, in order', () => {
     expect(plan.gates[i].at).toBeGreaterThan(plan.gates[i - 1].at + plan.gates[i - 1].off);
   }
   for (const n of plan.notes) expect(n.hz > 400 && n.hz < 2500 && n.hold > 0.02).toBe(true);
+});
+
+test('the ticks quicken as he gets nearer, sink when he does not, and stop when nobody moves', () => {
+  expect(tickGap(5)).toBeLessThan(0.2);
+  expect(tickGap(1000)).toBe(tickGap(300));
+  for (let d = 10; d < 300; d += 10) expect(tickGap(d + 10)).toBeGreaterThan(tickGap(d));
+  /* Seconds of flight at a steady closing speed, 60 frames each. */
+  const fly = (from, speed, seconds) => {
+    const ticker = createTicker();
+    const ticks = [];
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      const tick = ticker.update(from - speed * t, t);
+      if (tick) ticks.push(tick);
+    }
+    return ticks;
+  };
+  const far = fly(200, 10, 4);
+  const near = fly(50, 10, 4);
+  expect(new Set(far)).toEqual(new Set(['warmer']));
+  expect(near.length).toBeGreaterThan(far.length);
+  const away = fly(50, -10, 4);
+  expect(new Set(away)).toEqual(new Set(['colder']));
+  expect(away.length).toBeLessThan(near.length / 2);
+  expect(fly(50, 0.2, 4)).toEqual([]);
+  /* Another man is not a movement, and nobody is nothing. */
+  const ticker = createTicker();
+  ticker.update(200, 0);
+  expect(ticker.update(30, 0.016)).toBe(null);
+  expect(ticker.update(null, 0.03)).toBe(null);
+  expect(ticker.update(NaN, 0.05)).toBe(null);
 });
 
 test('curves are odd-ended, rising and inside the ceiling', () => {
@@ -227,6 +257,24 @@ test('a shot by id is measured from the man to the drone', () => {
   audio.play('shot', { distance: 80 });
   audio.play('shot', { id: 9 });
   expect(take()).toEqual(['shot@25', 'shot@80', 'shot']);
+});
+
+test('the search ticks only while flying', () => {
+  const { audio, ctx, take } = rig();
+  audio.near(50);
+  audio.unlock();
+  const search = (screen) => {
+    audio.update(HOVER, null, screen);
+    take();
+    for (let i = 0; i < 120; i += 1) {
+      ctx.currentTime += 1 / 60;
+      audio.near(60 - i / 6);
+    }
+    return take();
+  };
+  expect(search('flying')).toContain('warmer');
+  expect(search('spotter')).toEqual([]);
+  expect(search('flying')).toContain('warmer');
 });
 
 test('a refused context stays quiet and does not save sounds up', async () => {

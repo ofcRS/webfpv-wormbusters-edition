@@ -12,6 +12,7 @@ import { createFlight } from '../src/sim/flight.js';
 import { createPeople } from '../src/targets/people.js';
 import { roadInfo, shapeCount } from '../src/sim/world.js';
 import { ST } from '../src/sim/sim.js';
+import { HOVER_THROTTLE } from '../src/input/keyboard.js';
 import { PARKED_HEIGHT, CRASH_SPEED } from '../src/config/flight.js';
 
 const IDLE = { ...CENTRED, throttle: 0 };
@@ -280,4 +281,53 @@ test('riders jump, the vehicle stands there solid, at an angle to the axes too',
   expect(roof.local.up).toBeCloseTo(2.1, 1);
   expect(roof.local.along).toBeCloseTo(1.7, 0);
   expect(land(0, 1.7).kind).toBe('ground');
+});
+
+test('a washing machine in a field is solid, a hit on it is always a crash, and it goes with the map', async () => {
+  const sim = await loadTestSim();
+  const flight = createFlight(sim);
+  const terrain = flatTerrain();
+  const at = { type: 'washer', x: 5, y: 7, z: 0, heading: 0.4 };
+  flight.load(terrain, [], null, { target: at });
+  const events = drop(flight, sim, 5, 7, 1.0, 600);
+  expect(events[0]).toMatchObject({ kind: 'washer', crash: true });
+  expect(events[0].speed).toBeLessThan(CRASH_SPEED);
+  expect(events[0].pos.z).toBeGreaterThan(0.85);
+  /* Beside it there is only snow, and a respawn leaves it standing. */
+  expect(drop(flight, sim, 6, 7, 1.0, 600).every((ev) => ev.kind === 'ground')).toBe(true);
+  expect(drop(flight, sim, 5, 7, 1.0, 600)[0].kind).toBe('washer');
+
+  /* Beside a man: each is reported as what he is. */
+  const people = createPeople(terrain, {
+    vehicles: [],
+    people: [{ id: 0, x: -5, y: 7, heading: 0, path: [], trail: [], vehicle: null, seat: null, armed: false, nerve: 0.5, cloak: false, kit: 0 }],
+  }, 1);
+  flight.load(terrain, [], people, { target: at });
+  const man = people.list[0];
+  expect(drop(flight, sim, man.x, man.y, 2.2, 400)[0]).toMatchObject({ kind: 'person', person: 0 });
+  expect(drop(flight, sim, 5, 7, 1.0, 600)[0].kind).toBe('washer');
+
+  flight.load(terrain);
+  expect(drop(flight, sim, 5, 7, 1.0, 600)[0].kind).toBe('ground');
+});
+
+test('a bird can start in the air: level, motors running, and it stays about there', async () => {
+  const sim = await loadTestSim();
+  const flight = createFlight(sim);
+  flight.setAngleMode(true);
+  flight.load(flatTerrain({ heightAt: () => 20 }));
+  flight.spawn({ x: 3, y: 4, yaw: 1 }, { air: { altitude: 15 } });
+  expect(flight.armed).toBe(true);
+  expect(flight.curr[ST.Z]).toBeCloseTo(35, 6);
+  const events = [];
+  for (let i = 0; i < 5; i += 1) {
+    flight.advance(1000, { ...CENTRED, throttle: HOVER_THROTTLE }, (ev) => { events.push(ev); });
+    expect(Math.abs(flight.curr[ST.Z] - 35)).toBeLessThan(1);
+  }
+  expect(Math.hypot(flight.curr[ST.X] - 3, flight.curr[ST.Y] - 4)).toBeLessThan(0.5);
+  expect(events).toEqual([]);
+  expect(flight.trigger()).toBe(true);
+  /* The next one is parked again if nobody says otherwise. */
+  flight.spawn();
+  expect(flight.armed).toBe(false);
 });

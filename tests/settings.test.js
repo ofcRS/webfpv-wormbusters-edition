@@ -1,12 +1,14 @@
 /*
- * settings.test.js: the picture settings survive bad, missing and hostile
+ * settings.test.js: the settings survive bad, missing and hostile
  * storage.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { test, expect } from 'bun:test';
-import { createSettings, loadSettings, saveSettings, sanitize, DEFAULTS, TILT_MAX_DEG, TILT_MIN_DEG } from '../src/ui/settings.js';
+import {
+  createSettings, loadSettings, saveSettings, sanitize, nextOf, DEFAULTS, FLIGHTS, TILT_MAX_DEG, TILT_MIN_DEG,
+} from '../src/ui/settings.js';
 import { CAMERA_TILT_DEG } from '../src/config/flight.js';
 
 function memoryStorage(initial = {}) {
@@ -23,8 +25,11 @@ const throwing = {
   setItem() { throw new Error('QuotaExceededError'); },
 };
 
-test('defaults: analog look on, a 4:3 frame, the configured tilt, sound', () => {
-  expect(DEFAULTS).toEqual({ videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true });
+test('defaults: analog look on, a 4:3 frame, the configured tilt, sound; and everything that helps', () => {
+  expect(DEFAULTS).toEqual({
+    videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true,
+    flight: 'angle', help: 'auto', pace: 'quick',
+  });
   expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);
 });
 
@@ -34,7 +39,7 @@ test('changes are stored and read back by the next session', () => {
   a.set({ videoLook: false, cameraTiltDeg: 40, sound: false });
   expect(Object.keys(storage.data).length).toBe(1);
   const b = createSettings(storage);
-  expect(b.values).toEqual({ videoLook: false, letterbox: true, cameraTiltDeg: 40, sound: false });
+  expect(b.values).toEqual({ ...DEFAULTS, videoLook: false, cameraTiltDeg: 40, sound: false });
 });
 
 test('subscribers hear the current values at once and every change after', () => {
@@ -86,9 +91,49 @@ test('stored rubbish is repaired field by field', () => {
   expect(loadSettings(memoryStorage({ [key]: '"a string"' }))).toEqual(DEFAULTS);
   expect(loadSettings(memoryStorage({ [key]: 'null' }))).toEqual(DEFAULTS);
   expect(sanitize({ videoLook: 'no', letterbox: false, cameraTiltDeg: '45', sound: 0, extra: 1 }))
-    .toEqual({ videoLook: true, letterbox: false, cameraTiltDeg: CAMERA_TILT_DEG, sound: true });
+    .toEqual({ ...DEFAULTS, letterbox: false });
+  expect(sanitize({ flight: 'manual', help: true, pace: 'QUICK' })).toEqual(DEFAULTS);
+  expect(sanitize({ flight: 'angle', help: 'off', pace: 'real' })).toEqual({ ...DEFAULTS, flight: 'angle', help: 'off', pace: 'real' });
   expect(sanitize({ cameraTiltDeg: 500 }).cameraTiltDeg).toBe(TILT_MAX_DEG);
   expect(sanitize({ cameraTiltDeg: -5 }).cameraTiltDeg).toBe(TILT_MIN_DEG);
   expect(sanitize({ cameraTiltDeg: NaN }).cameraTiltDeg).toBe(CAMERA_TILT_DEG);
   expect(sanitize({ cameraTiltDeg: 32.6 }).cameraTiltDeg).toBe(33);
+});
+
+test('a radio means acro, until the player has said otherwise', () => {
+  const storage = memoryStorage();
+  const s = createSettings(storage);
+  const seen = [];
+  s.subscribe((v) => seen.push(v.flight));
+  s.radio(false);
+  s.radio(true);
+  s.radio(true);
+  expect(seen).toEqual(['angle', 'acro']);
+  /* Changing something else is not a choice of flight mode. */
+  s.set({ sound: false });
+  expect(createSettings(storage).values.flight).toBe('angle');
+  s.radio(false);
+  expect(s.values.flight).toBe('angle');
+  s.set({ flight: 'angle' });
+  s.radio(true);
+  expect(s.values.flight).toBe('angle');
+  const later = createSettings(storage);
+  later.radio(true);
+  expect(later.values.flight).toBe('angle');
+});
+
+test('choosing what it already was is still a choice', () => {
+  const storage = memoryStorage();
+  createSettings(storage).set({ flight: 'angle' });
+  const s = createSettings(storage);
+  s.radio(true);
+  expect(s.values.flight).toBe('angle');
+});
+
+test('the modes go round', () => {
+  expect(nextOf(FLIGHTS, 'angle')).toBe('acro');
+  expect(nextOf(FLIGHTS, 'acro')).toBe('angle');
+  expect(nextOf(FLIGHTS, 'nonsense')).toBe('angle');
+  /* Nobody is offered, or keeps from an older page, a mode that is not there. */
+  expect(sanitize({ flight: 'assisted' }).flight).toBe('angle');
 });

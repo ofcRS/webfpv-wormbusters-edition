@@ -1,7 +1,12 @@
 /*
- * vehiclemodels.js: the vehicles a hunt can hold, built from primitives:
- * Ural-4320, BTR-82A, T-72B3, UAZ-452 and a two-up enduro motorcycle. No
- * text, no markings and no plates on any of them.
+ * vehiclemodels.js: the vehicles a hunt can hold: Ural-4320, BTR-82A,
+ * T-72B3, UAZ-452 and a two-up enduro motorcycle. No text, no markings and
+ * no plates on any of them.
+ *
+ * All but the truck are modelled in Blender (branding/models/<name>.py,
+ * assets/models/<name>.glb) and read by models.js. The shapes built here
+ * from primitives are the truck, and what stands in for a file that did not
+ * load. The rules below hold for both.
  *
  * Each model stands on y = 0 with its nose along -z, as docs/interfaces.md
  * asks, and fills the vehicle's collision box: `length` along, `width`
@@ -16,14 +21,23 @@
  * axes: x = -across, y = up, z = -along.
  *
  *   createVehicleMaterial() -> { material, burnt }
- *         one material for a whole vehicle: mud from below, snow on what
- *         faces up; burnt.value 0..1 turns it to scale and ash
+ *         one material for one whole vehicle: mud from below, snow on what
+ *         faces the open sky, dark where little light gets in (shadeOf);
+ *         burnt.value 0..1 turns it to scale and ash
  *   buildVehicleModel(vehicle, material, { wrecked }?) -> THREE.Group
  *         vehicle: an entry of hunt.vehicles. An unknown type is drawn as
  *         its plain collision box. userData.turret is the turret's mesh if
  *         it has one (origin on its ring), userData.wheels the meshes that
  *         turn, each with userData.radius. wrecked: the shape after a fire:
- *         no canvas, no glass, no tyres
+ *         no canvas, no glass, no tyres; userData.drop is then how far it
+ *         comes down on its rims, if the model says so. The material must
+ *         be this vehicle's own: the shade it shows is this model's
+ *
+ * NODES of a file, by the first word of the name. 'body' stays; 'wheel_x'
+ * turns about its own origin and 'tyre_x' with it; a name with 'turret' in
+ * it goes where the turret goes. A fire takes away 'tyre', 'glass',
+ * 'canvas' and 'loose' (armour bricks, hatch lids, plastic). A 'cage' is
+ * cold on the thermal picture.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -31,6 +45,7 @@
 import * as THREE from 'three';
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
 import { createKit, NOISE_GLSL } from './meshkit.js';
+import { joinPieces, model } from './models.js';
 
 const PAINT = 0x4d4f3d;
 const PAINT_DARK = 0x3f4135;
@@ -44,30 +59,61 @@ const CANVAS = 0x6c6a52;
 const WOOD = 0x584734;
 const LAMP = 0xb9bdb4;
 
+/* The part of a surface the open sky does not reach, from the vehicle's own
+ * shape: a coarse grid of what is solid, blurred twice (see shadeOf). */
+const OPEN = new THREE.Data3DTexture(new Uint8Array([0, 0, 255, 0]), 1, 1, 1);
+OPEN.needsUpdate = true;
+
 export function createVehicleMaterial() {
   const burnt = { value: 0 };
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const shade = { map: { value: OPEN }, from: { value: new THREE.Vector3() }, size: { value: new THREE.Vector3(1, 1, 1) }, cell: { value: 1 } };
+  material.userData.shade = shade;
+  material.addEventListener('dispose', () => { if (shade.map.value !== OPEN) shade.map.value.dispose(); });
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.uBurnt = burnt;
+    Object.assign(shader.uniforms, { uBurnt: burnt, uShade: shade.map, uShadeFrom: shade.from, uShadeSize: shade.size, uShadeCell: shade.cell });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aLift;\nvarying vec3 vOwn;\nvarying float vFacesUp;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOwn = position + vec3(0.0, aLift, 0.0); vFacesUp = normal.y;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aOwn;\nvarying vec3 vOwn;\nvarying vec3 vFaces;\nvarying float vStill;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOwn = position + aOwn.xyz; vFaces = normal; vStill = aOwn.w;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec3 vOwn;\nvarying float vFacesUp;\nuniform float uBurnt;\n${NOISE_GLSL}`)
+      .replace('#include <common>', `#include <common>
+varying vec3 vOwn;
+varying vec3 vFaces;
+varying float vStill;
+uniform float uBurnt;
+uniform highp sampler3D uShade;
+uniform vec3 uShadeFrom;
+uniform vec3 uShadeSize;
+uniform float uShadeCell;
+${NOISE_GLSL}
+/* How open to the light a point is, and whether the sky stands over it. */
+vec2 ownOpen(vec3 p, vec3 n) {
+  vec4 near = texture(uShade, (p + n * uShadeCell * 1.7 - uShadeFrom) / uShadeSize);
+  float far = texture(uShade, (p + n * uShadeCell * 4.2 - uShadeFrom) / uShadeSize).g;
+  return vec2(clamp(1.0 - 1.5 * near.r - 2.6 * far, 0.0, 1.0), near.b);
+}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 {
+  vec3 faces = normalize(vFaces);
   float broad = ownNoise(vOwn * 2.6);
   float fine = ownNoise(vOwn * 15.0);
-  diffuseColor.rgb *= 0.72 + 0.4 * fine + 0.16 * broad;
+  vec2 open = ownOpen(vOwn, faces);
+  diffuseColor.rgb *= 0.78 + 0.36 * fine + 0.16 * broad;
   float low = smoothstep(1.35, 0.25, vOwn.y + (broad - 0.5) * 1.1);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.135, 0.105) * (0.7 + 0.6 * fine), low * 0.55);
-  float snow = smoothstep(0.72, 0.95, vFacesUp) * smoothstep(0.42, 0.56, broad * 0.75 + fine * 0.25);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.75, 0.79), snow * 0.9 * (1.0 - uBurnt));
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.112) * (0.7 + 0.6 * fine), low * 0.5);
+  float grain = ownNoise(vOwn * 38.0);
+  float lies = smoothstep(0.7, 0.94, faces.y) * smoothstep(0.5, 0.95, open.x) * smoothstep(0.55, 0.9, open.y) * vStill * (1.0 - uBurnt);
+  float snow = smoothstep(0.52, 0.66, broad * 0.68 + fine * 0.2 + grain * 0.12);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.63, 0.67), lies * (0.1 * grain + 0.78 * snow));
   if (uBurnt > 0.0) {
-    vec3 scale = mix(vec3(0.02, 0.019, 0.018), vec3(0.12, 0.05, 0.025), smoothstep(0.45, 0.85, broad * 0.85 + fine * 0.15) * 0.8);
-    scale = mix(scale, vec3(0.24, 0.23, 0.22), smoothstep(0.35, 0.9, ownNoise(vOwn * 6.0)) * smoothstep(0.3, 0.9, vFacesUp) * 0.5);
+    float hole = smoothstep(0.004, 0.03, dot(diffuseColor.rgb, vec3(0.33)));
+    float flake = ownNoise(vOwn * 6.0) * 0.45 + fine * 0.3 + grain * 0.25;
+    vec3 scale = mix(vec3(0.026, 0.024, 0.023), vec3(0.13, 0.058, 0.03), smoothstep(0.36, 0.7, broad * 0.45 + flake * 0.55) * 0.85);
+    scale = mix(scale, vec3(0.21, 0.2, 0.19), smoothstep(0.5, 0.78, flake) * smoothstep(0.3, 0.9, faces.y) * open.x * 0.55);
+    scale *= 0.25 + 0.75 * hole;
     diffuseColor.rgb = mix(diffuseColor.rgb, scale, smoothstep(1.0 - uBurnt, 1.25 - uBurnt, broad * 0.7 + 0.3) );
   }
+  diffuseColor.rgb *= (0.4 + 0.75 * open.x) * (0.78 + 0.26 * open.y);
 }`);
   };
   return { material, burnt };
@@ -538,15 +584,169 @@ function moto(k, v, wrecked, wheels) {
 
 const BUILDERS = { truck, apc, tank, van, moto };
 
-/* Mud and snow go by height above the road, so a part with an origin of its
- * own says how high that is. */
-function finish(kit, lift) {
-  const g = kit.build();
-  g.setAttribute('aLift', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(lift), 1));
+/* Mud, snow and shade go by the place on the whole vehicle, so a part says
+ * where its own origin is. No snow stays on what turns: still 0. */
+function placed(g, { x, y, z }, still = 1) {
+  const own = new Float32Array(g.attributes.position.count * 4);
+  for (let i = 0; i < own.length; i += 4) {
+    own[i] = x;
+    own[i + 1] = y;
+    own[i + 2] = z;
+    own[i + 3] = still;
+  }
+  g.setAttribute('aOwn', new THREE.BufferAttribute(own, 4));
   return g;
 }
 
+/* Nothing here casts a shadow, and without any a hull is a paper cut-out.
+ * So the vehicle is put into a grid of cells, solid or not, with the ground
+ * under it; one blur of that says what is close to a surface, a wider one
+ * what stands round it, a third grid what has nothing above it, and the
+ * material looks them up along the surface's normal. The cage is left out: its bars are far thinner than a cell. */
+const REACH = 3;
+
+/* A running mean over 2 r + 1 cells, along x, then y, then z. */
+function blurred(cells, [nx, ny, nz], r) {
+  let from = cells;
+  let stride = 1;
+  for (const n of [nx, ny, nz]) {
+    const to = new Float32Array(from.length);
+    const span = stride * n;
+    for (let block = 0; block < from.length; block += span) {
+      for (let i = block; i < block + stride; i += 1) {
+        let sum = 0;
+        for (let j = 0; j < Math.min(r, n); j += 1) sum += from[i + j * stride];
+        for (let j = 0; j < n; j += 1) {
+          if (j + r < n) sum += from[i + (j + r) * stride];
+          if (j > r) sum -= from[i + (j - r - 1) * stride];
+          to[i + j * stride] = sum / (2 * r + 1);
+        }
+      }
+    }
+    from = to;
+    stride = span;
+  }
+  return from;
+}
+
+function shadeOf(meshes, cell) {
+  const room = new THREE.Box3();
+  const one = new THREE.Box3();
+  for (const m of meshes) {
+    m.geometry.computeBoundingBox();
+    room.union(one.copy(m.geometry.boundingBox).translate(m.position));
+  }
+  room.expandByScalar(cell * (REACH + 2));
+  const size = room.getSize(new THREE.Vector3());
+  const n = [size.x, size.y, size.z].map((d) => Math.ceil(d / cell));
+  const cells = new Float32Array(n[0] * n[1] * n[2]);
+  const ground = Math.max(0, Math.floor(-room.min.y / cell));
+  for (let z = 0; z < n[2]; z += 1) cells.fill(1, z * n[0] * n[1], z * n[0] * n[1] + ground * n[0]);
+  const [a, b, c] = [0, 1, 2].map(() => new THREE.Vector3());
+  for (const m of meshes) {
+    const at = m.geometry.attributes.position;
+    for (let i = 0; i < at.count; i += 3) {
+      a.fromBufferAttribute(at, i).add(m.position).sub(room.min).divideScalar(cell);
+      b.fromBufferAttribute(at, i + 1).add(m.position).sub(room.min).divideScalar(cell).sub(a);
+      c.fromBufferAttribute(at, i + 2).add(m.position).sub(room.min).divideScalar(cell).sub(a);
+      /* Points across the triangle, closer together than cells are wide. */
+      const steps = Math.ceil(Math.max(b.length(), c.length(), b.distanceTo(c)) / 0.7) || 1;
+      for (let u = 0; u <= steps; u += 1) {
+        for (let v = 0; v <= steps - u; v += 1) {
+          const f = u / steps;
+          const g = v / steps;
+          const x = Math.floor(a.x + b.x * f + c.x * g);
+          const y = Math.floor(a.y + b.y * f + c.y * g);
+          const z = Math.floor(a.z + b.z * f + c.z * g);
+          cells[x + n[0] * (y + n[1] * z)] = 1;
+        }
+      }
+    }
+  }
+  const sky = new Float32Array(cells.length).fill(1);
+  for (let i = cells.length - 1; i >= 0; i -= 1) {
+    if (Math.floor(i / n[0]) % n[1] < n[1] - 1) sky[i] = sky[i + n[0]] * (1 - cells[i + n[0]]);
+  }
+  const layers = [blurred(cells, n, 1), blurred(cells, n, REACH), blurred(sky, n, 1)];
+  const data = new Uint8Array(cells.length * 4);
+  layers.forEach((layer, k) => { for (let i = 0; i < layer.length; i += 1) data[i * 4 + k] = 255 * layer[i]; });
+  const map = new THREE.Data3DTexture(data, ...n);
+  map.minFilter = THREE.LinearFilter;
+  map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return { map, from: room.min, size: new THREE.Vector3(...n).multiplyScalar(cell), cell };
+}
+
+function cast(material, meshes, cell) {
+  const shade = material.userData.shade;
+  if (!shade) return;
+  if (shade.map.value !== OPEN) shade.map.value.dispose();
+  const { map, from, size } = shadeOf(meshes, cell);
+  shade.map.value = map;
+  shade.from.value.copy(from);
+  shade.size.value.copy(size);
+  shade.cell.value = cell;
+}
+
+/* ---- The models made in Blender ---- */
+
+const FILES = { apc: 'btr82a', tank: 't72b3', van: 'uaz452', moto: 'moto' };
+/* What a fire takes away, by the first word of the node's name. */
+const BURNS = new Set(['tyre', 'glass', 'canvas', 'loose']);
+/* The grid the shade is worked out in, metres. */
+const CELLS = { apc: 0.09, tank: 0.09, van: 0.07, moto: 0.04, truck: 0.1 };
+const HEAT = { turret: 0.55, cage: 0.2, wheel: 0.5 };
+
+/* Which moving part a node belongs to: 'body', 'turret', 'cage' (it goes
+ * where the turret goes, but no engine warms it) or a wheel by its name. */
+function partOf(name) {
+  if (name.startsWith('cage')) return name === 'cage_turret' ? 'cage' : name;
+  if (name.includes('turret')) return 'turret';
+  const wheel = /^(?:wheel|tyre)_(.+)$/.exec(name);
+  return wheel ? `wheel_${wheel[1]}` : 'body';
+}
+
+function fromFile({ nodes }, type, material, wrecked) {
+  const parts = new Map();
+  for (const [name, { geometry, position }] of Object.entries(nodes)) {
+    if (wrecked && BURNS.has(name.split('_')[0])) continue;
+    const part = partOf(name);
+    if (!parts.has(part)) parts.set(part, { position, pieces: [] });
+    parts.get(part).pieces.push({ geometry });
+  }
+  const group = new THREE.Group();
+  group.userData.wheels = [];
+  const meshes = {};
+  for (const [part, { position, pieces }] of parts) {
+    const mesh = new THREE.Mesh(placed(joinPieces(pieces), position, part.startsWith('wheel') ? 0 : 1), material);
+    const heat = HEAT[part.split('_')[0]];
+    if (heat !== undefined) mesh.userData.heat = heat;
+    mesh.position.copy(position);
+    meshes[part] = mesh;
+    group.add(mesh);
+    if (part.startsWith('wheel')) {
+      mesh.userData.radius = position.y;
+      group.userData.wheels.push(mesh);
+    }
+  }
+  if (wrecked && group.userData.wheels.length) {
+    group.userData.drop = Math.min(...group.userData.wheels.map((w) => {
+      w.geometry.computeBoundingBox();
+      return w.position.y + w.geometry.boundingBox.min.y;
+    }));
+  }
+  cast(material, Object.values(meshes).filter((m) => m.userData.heat !== HEAT.cage), CELLS[type]);
+  if (meshes.turret) group.userData.turret = meshes.turret;
+  if (meshes.cage) {
+    meshes.cage.position.set(0, 0, 0);
+    meshes.turret.add(meshes.cage);
+  }
+  return group;
+}
+
 export function buildVehicleModel(vehicle, material, { wrecked = false } = {}) {
+  const made = model(FILES[vehicle.type]);
+  if (made) return fromFile(made, vehicle.type, material, wrecked);
   const group = new THREE.Group();
   const body = createKit();
   const turret = createKit();
@@ -556,22 +756,25 @@ export function buildVehicleModel(vehicle, material, { wrecked = false } = {}) {
   else if (build === moto) build(body, vehicle, wrecked, wheels);
   else if (build) build(body, vehicle, wrecked);
   else box(body, METAL, [-vehicle.length / 2, vehicle.length / 2], [-vehicle.width / 2, vehicle.width / 2], [vehicle.clearance, vehicle.clearance + vehicle.height]);
-  group.add(new THREE.Mesh(finish(body, 0), material));
+  group.add(new THREE.Mesh(placed(body.build(), group.position), material));
   if (!turret.empty) {
     const lay = VEHICLE_LAYOUT[vehicle.type];
-    const mesh = new THREE.Mesh(finish(turret, lay.deck), material);
+    const mesh = new THREE.Mesh(turret.build(), material);
     mesh.position.set(0, lay.deck, -lay.turretAlong);
+    placed(mesh.geometry, mesh.position);
     group.add(mesh);
     mesh.userData.heat = 0.55;
     group.userData.turret = mesh;
   }
   group.userData.wheels = wheels.map(({ kit, along, radius }) => {
-    const mesh = new THREE.Mesh(finish(kit, radius), material);
+    const mesh = new THREE.Mesh(kit.build(), material);
     mesh.position.set(0, radius, -along);
+    placed(mesh.geometry, mesh.position, 0);
     mesh.userData.radius = radius;
     mesh.userData.heat = 0.5;
     group.add(mesh);
     return mesh;
   });
+  cast(material, group.children, CELLS[vehicle.type] ?? 0.1);
   return group;
 }

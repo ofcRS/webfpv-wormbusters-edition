@@ -4,7 +4,7 @@
  * Everything comes from the seed and the drone's motion, so the same flight
  * gives the same hunt.
  *
- *   createPeople(terrain, hunt, seed, { shout }) -> {
+ *   createPeople(terrain, hunt, seed, { shout, tuning }) -> {
  *     list,                      [person], in hunt.people's order
  *     vehicles,                  [{ stopped, verdict }], one per hunt.vehicles:
  *                                stopped once anyone has jumped off or it was
@@ -31,6 +31,9 @@
  *     capture(id) -> bool,       true if he was surrendering
  *     takeEvents() -> [event],   since the last call
  *   }
+ * tuning is the sortie's level.men (src/mission/ladder.js), whole or in
+ * part: how well they hear, run and shoot (tuning.js). Without it they are
+ * themselves. A hunt with nobody in it is allowed: the list is empty.
  *
  *   person = {
  *     id, x, y, z,     z is what he stands, sits or lies on: the ground, or
@@ -69,6 +72,7 @@ import { routePose } from './route.js';
 import { navFor } from './nav.js';
 import { setPose, isLying } from './body.js';
 import { createMind, think, crawl, panic } from './mind.js';
+import { tuningFor } from './tuning.js';
 
 /* The drone this near makes riders jump. */
 export const DISMOUNT_RADIUS = 40;
@@ -100,13 +104,14 @@ function makePerson(plan, terrain) {
   return person;
 }
 
-export function createPeople(terrain, hunt, seed, { shout = shoutWords } = {}) {
+export function createPeople(terrain, hunt, seed, { shout = shoutWords, tuning = null } = {}) {
+  const tuned = tuningFor(tuning);
   const rng = createRng(seed, 'people');
   /* A vehicle that stands is in the men's way, as a house is. */
   const hulls = [];
   const nav = navFor(terrain).withHulls(hulls);
   const list = hunt.people.map((plan) => makePerson(plan, terrain));
-  const minds = hunt.people.map((plan, i) => createMind(plan, rng.fork(`mind${i}`)));
+  const minds = hunt.people.map((plan, i) => createMind(plan, rng.fork(`mind${i}`), tuned));
   const fate = hunt.people.map((_, i) => rng.fork(`fate${i}`));
   const vehicles = hunt.vehicles.map(() => ({ stopped: false, verdict: null }));
   /* Where a vehicle is when nobody hands in its pose. */
@@ -316,7 +321,7 @@ export function createPeople(terrain, hunt, seed, { shout = shoutWords } = {}) {
         if (p.health === 'dead' || spared.has(p.id)) continue;
         const distance = p.id === direct ? 0 : reach(p, pos);
         const verdict = judgeBlast({
-          distance, direct: p.id === direct, covered: isLying(p) || dugIn(p, pos), wounded: p.health === 'wounded', rng: fate[p.id],
+          distance, direct: p.id === direct, covered: isLying(p) || dugIn(p, pos), wounded: p.health === 'wounded', scale: tuned.blastScale, rng: fate[p.id],
         });
         if (verdict) out.push(apply(p, verdict, p.id === direct ? 'direct' : 'blast', pos, distance));
       }

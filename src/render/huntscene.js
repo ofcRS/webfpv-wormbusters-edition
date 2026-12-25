@@ -3,7 +3,7 @@
  * men, their vehicle, the tracks, and what a strike leaves. Decides which
  * effect belongs to which event, so that src/main.js does not have to.
  *
- *   createHuntScene({ terrain, hunt, people, thermal }) -> {
+ *   createHuntScene({ terrain, hunt, people, thermal, target }) -> {
  *     groups,                     for view.setWorld
  *     update({ time, dt, camera, poses }),
  *                                 every frame the world goes on. time is
@@ -16,7 +16,8 @@
  *   }
  *
  * Positions are in the physics frame. thermal is createThermal's; the men
- * and the vehicle are marked hot on it here.
+ * and the vehicle are marked hot on it here. target is mission.target, the
+ * washing machine, or null: it is as cold as the field.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -25,6 +26,8 @@ import { createPeopleMeshes } from './peoplemesh.js';
 import { createVehicleMeshes } from './vehicles.js';
 import { createEffects } from './effects.js';
 import { createTracks } from './tracks.js';
+import { createLitter } from './littermesh.js';
+import { createWasherMesh } from './washermesh.js';
 
 /* How large a fire each vehicle makes. */
 const FIRE_SIZE = { moto: 0.8, van: 1.2, truck: 1.4, apc: 1.5, tank: 1.6 };
@@ -36,11 +39,14 @@ const COOLING_SECONDS = 150;
 /* A bullet that misses the drone passes this near, metres. */
 const MISS = 1.6;
 
-export function createHuntScene({ terrain, hunt, people, thermal }) {
+export function createHuntScene({ terrain, hunt, people, thermal, target = null }) {
   const men = createPeopleMeshes(people.list, { terrain, vehicles: hunt.vehicles });
   const vehicles = createVehicleMeshes(hunt.vehicles);
   const effects = createEffects(terrain);
   const tracks = createTracks(terrain, hunt);
+  const litter = createLitter(terrain, hunt);
+  const washer = target ? createWasherMesh(target, { terrain }) : null;
+  let washerGone = false;
   const engines = hunt.vehicles.map(() => ({ heat: ENGINE_HEAT, burning: false }));
   const from = {};
   const at = {};
@@ -58,7 +64,7 @@ export function createHuntScene({ terrain, hunt, people, thermal }) {
   }
 
   return {
-    groups: [vehicles.group, men.group, tracks.group, effects.group],
+    groups: [vehicles.group, men.group, tracks.group, effects.group, litter.group, ...(washer ? [washer.group] : [])],
 
     update({ time, dt, camera, poses }) {
       vehicles.update(poses, dt);
@@ -83,8 +89,13 @@ export function createHuntScene({ terrain, hunt, people, thermal }) {
     strike(contact, strike) {
       /* A bird that was shot down falls without going off. */
       if (contact.kind === 'shot') return;
-      effects.blast(contact.pos);
+      const washed = target?.destroyed && !washerGone;
+      effects.blast(contact.pos, { clears: washed });
       if (contact.kind === 'vehicle') wreck(contact.vehicle, strike.verdict);
+      if (washed) {
+        washerGone = true;
+        washer.wreck();
+      }
       for (const c of strike.casualties) {
         if (c.after === 'ok' || c.after === c.before) continue;
         const p = people.list[c.id];

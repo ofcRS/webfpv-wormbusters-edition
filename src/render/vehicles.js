@@ -126,7 +126,7 @@ export function createVehicleMeshes(vehicles) {
       shell.rotation.copy(old.rotation);
       if (car.v.type !== 'moto') {
         shell.rotation.z = 0.035;
-        shell.position.y = car.v.type === 'tank' ? -0.04 : -0.16;
+        shell.position.y = car.v.type === 'tank' ? -0.04 : -(shell.userData.drop ?? 0.16);
       }
       car.skin.remove(old);
       old.traverse((o) => { if (o.geometry) o.geometry.dispose(); });

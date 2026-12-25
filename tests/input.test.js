@@ -6,9 +6,12 @@
  */
 
 import { test, expect } from 'bun:test';
-import { normaliseCentred, normaliseThrottle, applyMapping, defaultMapping, loadMapping, saveMapping, validMapping } from '../src/input/mapping.js';
+import { normaliseCentred, normaliseThrottle, applyMapping, deadenMiddle, defaultMapping, loadMapping, saveMapping, validMapping } from '../src/input/mapping.js';
 import { createCalibration } from '../src/input/calibration.js';
-import { stepKeyboard, createKeyboard } from '../src/input/keyboard.js';
+import { stepKeyboard, createKeyboard, HOVER_THROTTLE } from '../src/input/keyboard.js';
+import { createInput } from '../src/input/input.js';
+import { createFlight, makeTelemetry } from '../src/sim/flight.js';
+import { loadTestSim } from './helpers.js';
 
 test('a centred axis maps each side by its own span', () => {
   const cal = { axis: 0, lo: -0.9, centre: 0.1, hi: 0.8 };
@@ -53,7 +56,8 @@ test('applyMapping reads each channel from its own axis', () => {
   const m = defaultMapping(false);
   const out = applyMapping([0.5, -1, -1, 1], m, {});
   expect(out.roll).toBeCloseTo(0.495, 2);
-  expect(out.pitch).toBe(-1);
+  /* Forward is raw +1, so -1 is the stick pulled back: nose up. */
+  expect(out.pitch).toBe(1);
   expect(out.throttle).toBe(0);
   expect(out.yaw).toBe(1);
   /* A standard gamepad: stick up is raw -1 and means more throttle. */
@@ -62,6 +66,34 @@ test('applyMapping reads each channel from its own axis', () => {
   expect(pad.pitch).toBe(-1);
   /* A device with too few axes flies centred with the throttle shut. */
   expect(applyMapping([0.3], m, {})).toEqual({ roll: expect.any(Number), pitch: 0, yaw: 0, throttle: 0 });
+});
+
+/* A radio nobody has calibrated, EdgeTX as a USB joystick: roll, pitch,
+ * throttle, yaw, and pushing a stick away or to the right is raw +1. */
+test('an uncalibrated radio flies the way its sticks are pushed', async () => {
+  const flight = createFlight(await loadTestSim());
+  flight.load({ size: 4000, heightAt: () => 0, roads: [], trees: [], houses: [] });
+  const fly = (axes) => {
+    const pad = { id: 'radio', connected: true, mapping: '', axes: [0, 0, -0.3, 0] };
+    const input = createInput({
+      target: { addEventListener() {} },
+      storage: { getItem: () => null, setItem() {} },
+      nav: { getGamepads: () => [pad] },
+    });
+    input.sample(0.016);
+    flight.spawn({ x: 0, y: 0, yaw: 0 }, { air: { altitude: 60 } });
+    pad.axes = axes;
+    for (let ms = 0; ms < 160; ms += 16) flight.advance(16, input.sample(0.016));
+    return flight.telemetry(makeTelemetry());
+  };
+  expect(fly([0, 0.5, -0.3, 0]).pitch).toBeLessThan(-0.05);
+  expect(fly([0, -0.5, -0.3, 0]).pitch).toBeGreaterThan(0.05);
+  expect(fly([0.5, 0, -0.3, 0]).roll).toBeGreaterThan(0.05);
+  expect(fly([-0.5, 0, -0.3, 0]).roll).toBeLessThan(-0.05);
+  /* Heading counts anticlockwise. */
+  const heading = (axes) => Math.sin(fly(axes).heading);
+  expect(heading([0, 0, -0.3, 0.5])).toBeLessThan(-0.05);
+  expect(heading([0, 0, -0.3, -0.5])).toBeGreaterThan(0.05);
 });
 
 test('mappings are stored per device id and bad data is refused', () => {
@@ -161,7 +193,7 @@ test('calibration waits: no result early, nothing from a still stick', () => {
   expect(createCalibration().update([0, 0], 5)).toBe('rest');
 });
 
-test('a pause lets go of the sticks and keeps the throttle; parking cuts it', () => {
+test('a pause centres the sticks and keeps the throttle; parking cuts it', () => {
   const on = {};
   const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
   const press = (code) => on.keydown({ code, preventDefault() {} });
@@ -172,13 +204,75 @@ test('a pause lets go of the sticks and keeps the throttle; parking cuts it', ()
   expect(throttle).toBeGreaterThan(0.3);
   kb.release();
   expect(kb.sample(0)).toEqual({ roll: 0, pitch: 0, yaw: 0, throttle });
-  /* W is up as far as the bird is concerned, and stays so. */
-  expect(kb.sample(0.5).throttle).toBe(throttle);
-  /* No time passes in a menu, whatever is held there. */
-  press('KeyW');
+  /* No time passes in a menu, whatever is held there: not even the cut. */
+  press('KeyX');
   expect(kb.sample(0).throttle).toBe(throttle);
+  on.keyup({ code: 'KeyX' });
   kb.clear();
   expect(kb.sample(0).throttle).toBe(0);
+});
+
+test('a key held through a pause or a lost bird still flies the next one', () => {
+  const on = {};
+  const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
+  const press = (code) => on.keydown({ code, preventDefault() {} });
+  press('ArrowUp');
+  press('KeyD');
+  kb.sample(0.2);
+  kb.release();
+  expect(kb.sample(0).pitch).toBe(0);
+  expect(kb.sample(0.2).pitch).toBeLessThan(0);
+  kb.release();
+  kb.clear({ air: true });
+  expect(kb.down).toBe(true);
+  expect(kb.sample(0.2).throttle).toBe(HOVER_THROTTLE);
+  expect(kb.sample(0.2).pitch).toBeLessThan(0);
+  expect(kb.sample(0.2).yaw).toBeGreaterThan(0);
+  /* Pressed in between counts as well, and letting go ends it. */
+  on.keyup({ code: 'ArrowUp' });
+  on.keyup({ code: 'KeyD' });
+  expect(kb.down).toBe(false);
+  expect(kb.sample(0.5)).toMatchObject({ pitch: 0, yaw: 0 });
+  /* So does the window losing the keyboard. */
+  press('ArrowUp');
+  on.blur();
+  expect(kb.sample(0.5).pitch).toBe(0);
+});
+
+test('touched: whether anybody has done anything with this bird', () => {
+  const on = {};
+  const pads = [];
+  const input = createInput({
+    target: { addEventListener: (type, fn) => { on[type] = fn; } },
+    storage: { getItem: () => null, setItem() {} },
+    nav: { getGamepads: () => pads },
+  });
+  input.clear({ air: true });
+  input.sample(0.016);
+  expect(input.touched).toBe(false);
+  /* Pressed and let go between two frames is a touch. */
+  on.keydown({ code: 'ArrowUp', preventDefault() {} });
+  on.keyup({ code: 'ArrowUp' });
+  input.sample(0.016);
+  expect(input.touched).toBe(true);
+  input.clear({ air: true });
+  input.sample(0.016);
+  expect(input.touched).toBe(false);
+  /* A key that is still down from the bird before is one at once. */
+  on.keydown({ code: 'ArrowUp', preventDefault() {} });
+  input.clear({ air: true });
+  input.sample(0.016);
+  expect(input.touched).toBe(true);
+  on.keyup({ code: 'ArrowUp' });
+
+  /* A radio that lies there is not; one whose stick moves is. */
+  pads.push({ id: 'radio', connected: true, mapping: '', axes: [0, 0, -1, 0] });
+  input.clear({ air: true });
+  input.sample(0.016);
+  expect([input.source, input.touched]).toEqual(['gamepad', false]);
+  pads[0].axes = [0.5, 0, -1, 0];
+  input.sample(0.016);
+  expect(input.touched).toBe(true);
 });
 
 test('keyboard sticks ease in, centre themselves, and the throttle stays', () => {
@@ -200,4 +294,112 @@ test('keyboard sticks ease in, centre themselves, and the throttle stays', () =>
   expect(sticks.throttle).toBe(throttle);
   stepKeyboard(sticks, new Set(['KeyX']), 0.016);
   expect(sticks.throttle).toBe(0);
+});
+
+test('assisted keys: W and S are held commands, and let go means hold', () => {
+  const on = {};
+  const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
+  const press = (code) => on.keydown({ code, preventDefault() {} });
+  const wait = (seconds) => { for (let t = 0; t < seconds; t += 0.016) kb.sample(0.016); return kb.sample(0); };
+  kb.setAssisted(true);
+  expect(wait(0.1).throttle).toBe(0.5);
+  press('KeyW');
+  press('ArrowUp');
+  expect(wait(0.3)).toMatchObject({ throttle: 1, pitch: -1 });
+  on.keyup({ code: 'KeyW' });
+  on.keyup({ code: 'ArrowUp' });
+  expect(wait(0.3)).toMatchObject({ throttle: 0.5, pitch: 0 });
+  press('KeyS');
+  expect(wait(0.3).throttle).toBe(0);
+  /* Neither a pause nor a new bird leaves a command behind. */
+  on.keyup({ code: 'KeyS' });
+  kb.release();
+  expect(kb.sample(0).throttle).toBe(0.5);
+  kb.clear();
+  expect(kb.sample(0).throttle).toBe(0.5);
+  /* Back to a real throttle in the air: about hover, and it stays. */
+  kb.setAssisted(false);
+  expect(wait(0.5).throttle).toBe(HOVER_THROTTLE);
+  kb.clear();
+  expect(kb.sample(0).throttle).toBe(0);
+  kb.clear({ air: true });
+  expect(kb.sample(0).throttle).toBe(HOVER_THROTTLE);
+});
+
+test('assisted radio: a dead band about the middle, full travel, no step', () => {
+  expect(deadenMiddle(0.5)).toBe(0.5);
+  expect(deadenMiddle(0.57)).toBe(0.5);
+  expect(deadenMiddle(0.43)).toBe(0.5);
+  expect(deadenMiddle(0)).toBe(0);
+  expect(deadenMiddle(1)).toBe(1);
+  expect(deadenMiddle(0.581)).toBeCloseTo(0.5, 2);
+
+  const pad = { id: 'radio', connected: true, mapping: '', axes: [0, 0, 0.1, 0] };
+  const input = createInput({
+    target: { addEventListener() {} },
+    storage: { getItem: () => null, setItem() {} },
+    nav: { getGamepads: () => [pad] },
+  });
+  expect(input.sample(0.016).throttle).toBeCloseTo(0.55, 9);
+  input.setAssisted(true);
+  expect(input.sample(0.016).throttle).toBe(0.5);
+  pad.axes = [0, 0, 1, 0];
+  expect(input.sample(0.016).throttle).toBe(1);
+});
+
+test('a bird that starts in the air: the radio flies on hover until its throttle comes up to it', () => {
+  const pad = { id: 'radio', connected: true, mapping: '', axes: [0, 0, -1, 0] };
+  const input = createInput({
+    target: { addEventListener() {} },
+    storage: { getItem: () => null, setItem() {} },
+    nav: { getGamepads: () => [pad] },
+  });
+  const throttle = (axis) => { pad.axes = [0, 0, axis, 0]; return input.sample(0.016).throttle; };
+  expect(throttle(-1)).toBe(0);
+  input.clear({ air: true });
+  expect(throttle(-1)).toBe(HOVER_THROTTLE);
+  expect(throttle(-0.6)).toBe(HOVER_THROTTLE);
+  expect(throttle(-0.2)).toBeCloseTo(0.4, 6);
+  /* They have met: from now on the stick is the throttle. */
+  expect(throttle(-0.9)).toBeCloseTo(0.05, 6);
+  /* A bird on the ground wants the real one. */
+  input.clear({ air: true });
+  input.clear();
+  expect(throttle(-1)).toBe(0);
+});
+
+test('a key tapped between two frames still counts, once', () => {
+  const on = {};
+  const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
+  const tap = (code) => { on.keydown({ code, preventDefault() {} }); on.keyup({ code }); };
+  kb.clear({ air: true });
+  tap('KeyX');
+  expect(kb.sample(0.016).throttle).toBe(0);
+  tap('KeyW');
+  const once = kb.sample(0.016).throttle;
+  expect(once).toBeGreaterThan(0);
+  expect(kb.sample(0.016).throttle).toBe(once);
+  /* Not one from a menu, nor one from before the next bird. */
+  tap('KeyW');
+  kb.sample(0);
+  expect(kb.sample(0.016).throttle).toBe(once);
+  tap('KeyX');
+  kb.clear({ air: true });
+  expect(kb.sample(0.016).throttle).toBe(HOVER_THROTTLE);
+});
+
+test('gentle throttle keys: a tap is a nudge', () => {
+  const on = {};
+  const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
+  const tap = () => {
+    kb.clear({ air: true });
+    on.keydown({ code: 'KeyW', preventDefault() {} });
+    kb.sample(0.2);
+    on.keyup({ code: 'KeyW' });
+    return kb.sample(0).throttle - HOVER_THROTTLE;
+  };
+  const plain = tap();
+  kb.setGentle(true);
+  expect(tap()).toBeLessThan(plain / 2);
+  expect(tap()).toBeGreaterThan(0);
 });

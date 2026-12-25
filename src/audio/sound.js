@@ -10,6 +10,12 @@
  *   shotTiming(distance) -> { crack, thump, gain, hz }
  *   thumpDelay(distance) -> seconds
  *   reportPlan() -> { buzz, notes, gates, start, breakAt, end }
+ *   createTicker() -> { update(metres, time) -> 'warmer' | 'colder' | null,
+ *       reset() }
+ *       the search as a sound: a tick now, or not. Closing in ticks, faster
+ *       the nearer it is; going away ticks lower and half as often; keeping
+ *       the distance is quiet. metres is null when there is nothing to find
+ *   tickGap(metres) -> s between two ticks when closing in
  *   motorPartials(), limitCurve(), driveCurve(), clipCurve(),
  *   fillNoise(array, seed), fillCrackle(array, perSecond, rate, seed)
  *
@@ -195,6 +201,52 @@ export function shotTiming(distance) {
 /* How late the bang reaches the drone that watched it happen. */
 export function thumpDelay(distance) {
   return clamp(num(distance, 330), 0, 1200) / SOUND_SPEED;
+}
+
+/* Seconds between two ticks, near and far, and the metres that go with it. */
+const TICK_FAST = 0.16;
+const TICK_SLOW = 1.5;
+const TICK_NEAR = 6;
+const TICK_FAR = 300;
+/* m/s towards or away from him that count as going somewhere. */
+const TICK_SPEED = 1.2;
+
+export function tickGap(metres) {
+  const k = Math.log(clamp(metres, TICK_NEAR, TICK_FAR) / TICK_NEAR) / Math.log(TICK_FAR / TICK_NEAR);
+  return TICK_FAST + (TICK_SLOW - TICK_FAST) * k;
+}
+
+export function createTicker() {
+  let lastMetres = null;
+  let lastTime = 0;
+  let speed = 0;            // m/s of closing, smoothed
+  let ticked = -Infinity;
+  function reset() {
+    lastMetres = null;
+    speed = 0;
+    ticked = -Infinity;
+  }
+  return {
+    reset,
+    update(metres, time) {
+      if (!Number.isFinite(metres)) {
+        reset();
+        return null;
+      }
+      const dt = time - lastTime;
+      const moved = lastMetres === null ? 0 : lastMetres - metres;
+      /* Another man, another bird or a long pause: start over. */
+      if (lastMetres === null || dt < 0 || dt > 0.5 || Math.abs(moved) > 15) speed = 0;
+      else if (dt > 0) speed += (moved / dt - speed) * (1 - Math.exp(-dt / 0.35));
+      lastMetres = metres;
+      lastTime = time;
+      if (Math.abs(speed) < TICK_SPEED) return null;
+      const warmer = speed > 0;
+      if (time - ticked < tickGap(metres) * (warmer ? 1 : 2)) return null;
+      ticked = time;
+      return warmer ? 'warmer' : 'colder';
+    },
+  };
 }
 
 /*

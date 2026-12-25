@@ -10,8 +10,15 @@
  *   const flight = createFlight(sim);
  *   flight.load(terrain, vehicles, people);   upload the world; vehicles is
  *                                             placeHunt's, people createPeople's
- *   flight.spawn({ x, y, yaw }, { keepWorld });
- *                                          a new bird, parked, disarmed. The
+ *   flight.load(terrain, vehicles, people, { target });
+ *                                          target: { type: 'washer', x, y, z,
+ *                                          heading } or null, a washing
+ *                                          machine standing at z, solid
+ *   flight.spawn({ x, y, yaw }, { keepWorld, air });
+ *                                          a new bird, parked, disarmed; or
+ *                                          with air, { altitude } in metres,
+ *                                          hanging level over that point with
+ *                                          its motors running. The
  *                                          vehicle goes back to its start;
  *                                          with keepWorld it and the men go
  *                                          on from where they are. The men
@@ -29,7 +36,8 @@
  *
  * The men are stepped every TICK_MS of world time, whether by advance or by
  * coast, and take the physics slots after the vehicles. A dead man is not
- * solid. A hunt has at most one vehicle, and stopping it stops the vehicle
+ * solid. The washing machine takes the slot after the men. A hunt has at most
+ * one vehicle, and stopping it stops the vehicle
  * clock for good.
  *
  * CONTACT EVENTS, passed to onContact(event); return true to stop stepping
@@ -37,6 +45,7 @@
  *   {
  *     type: 'contact',
  *     kind,       'ground' | 'tree' | 'house' | 'vehicle' | 'person'
+ *                 | 'washer'   the washing machine
  *                 | 'shot'     a bullet has brought the bird down
  *                 | 'trigger'  the player set it off
  *     speed,      m/s. Ground: the craft's speed before the touch. Tree or
@@ -44,7 +53,8 @@
  *                 vehicle's surface where it touched. Person: relative
  *                 to him. Shot and trigger: the craft's speed.
  *     crash,      true when speed >= CRASH_SPEED; always true for a
- *                 vehicle, a person, a shot and the trigger
+ *                 vehicle, a person, the washing machine, a shot and
+ *                 the trigger
  *     time,       seconds since spawn
  *     pos,        { x, y, z } of the craft
  *     index,      tree or house: its index in terrain.trees / .houses
@@ -74,10 +84,14 @@ const RC_EVERY = Math.round(1000 / RC_HZ);
 /* The men are stepped this often, and their boxes moved. */
 export const TICK_MS = 20;
 /* Any kind of contact that is the end whatever its speed. */
-const ALWAYS_CRASH = new Set(['vehicle', 'person', 'shot', 'trigger']);
+const ALWAYS_CRASH = new Set(['vehicle', 'person', 'washer', 'shot', 'trigger']);
 /* The slowest the module drives a vehicle. A standing one is seated at this
  * speed and its clock held, so it keeps its heading and its solid box. */
 const STANDING_SPEED = 0.1;
+/* The washing machine, metres: half its width, and its height. The box is
+ * upright and axis aligned, whatever its heading. */
+const WASHER_HALF = 0.3;
+const WASHER_HEIGHT = 0.85;
 const FLAT = { size: 0, heightAt: () => 0, roads: [], trees: [], houses: [] };
 
 export function makeTelemetry() {
@@ -87,6 +101,7 @@ export function makeTelemetry() {
     roll: 0, pitch: 0, heading: 0,
     volts: 0, amps: 0,
     pos: { x: 0, y: 0, z: 0 },
+    vel: { x: 0, y: 0, z: 0 },
   };
 }
 
@@ -102,9 +117,13 @@ export function createFlight(sim) {
   let touching = false;
   let touchingVehicle = false;
   let touchingPerson = false;
+  let touchingWasher = false;
   let throttle = 0;
   let vehicles = [];
   let people = null;
+  /* The washing machine, and the slot its box is in, or null and -1. */
+  let washer = null;
+  let washerSlot = -1;
   /* World time in steps since load, and the vehicles' clock, which stops
    * when one of them does. */
   let worldStep = 0;
@@ -135,19 +154,24 @@ export function createFlight(sim) {
     get terrain() { return terrain; },
 
     /* Upload a map and who is on it. Call spawn after. */
-    load(nextTerrain, nextVehicles = [], nextPeople = null) {
+    load(nextTerrain, nextVehicles = [], nextPeople = null, { target = null } = {}) {
       terrain = nextTerrain;
       vehicles = nextVehicles;
       people = nextPeople;
       world = uploadWorld(sim, terrain, vehicles);
       ground = createGroundAimer(sim, terrain);
+      washer = target;
+      washerSlot = target ? world.vehicles + (people ? people.list.length : 0) : -1;
+      if (target) placeWasher();
       worldStep = 0;
       clock = 0;
       standing.clear();
     },
 
-    /* Park on the terrain at (x, y) facing yaw, motors held. */
-    spawn({ x = 0, y = 0, yaw = 0 } = {}, { keepWorld = false } = {}) {
+    /* Park on the terrain at (x, y) facing yaw, motors held; or in the air
+     * over it. The module takes a pose but no velocity and starts its motors
+     * from rest, so a bird in the air sags about 0.4 m while they catch. */
+    spawn({ x = 0, y = 0, yaw = 0 } = {}, { keepWorld = false, air = null } = {}) {
       sim.reset();
       if (!keepWorld) {
         for (const slot of standing) seatVehicle(sim, slot, vehicles[slot]);
@@ -157,19 +181,20 @@ export function createFlight(sim) {
         setVehicleClock(sim, 0);
       }
       const q = quatFromYaw(yaw);
-      sim.setPose(x, y, terrain.heightAt(x, y) + PARKED_HEIGHT, q[0], q[1], q[2], q[3], true);
+      sim.setPose(x, y, terrain.heightAt(x, y) + (air ? air.altitude : PARKED_HEIGHT), q[0], q[1], q[2], q[3], true);
       ground.aim(x, y, true);
-      sim.holdMotors(true);
+      sim.holdMotors(!air);
       readContacts(sim, report);
       step = 0;
-      onGround = true;
+      onGround = !air;
       touching = false;
       touchingVehicle = false;
       touchingPerson = false;
+      touchingWasher = false;
       pulled = false;
       shotBy = null;
       throttle = 0;
-      flight.armState = 'wait-low';
+      flight.armState = air ? 'armed' : 'wait-low';
       sim.readInto(flight.curr);
       flight.prev.set(flight.curr);
       readPoses();
@@ -235,7 +260,7 @@ export function createFlight(sim) {
       throttle = sticks.throttle;
       if (flight.armState === 'wait-low' && throttle < ARM_THROTTLE_LOW) flight.armState = 'ready';
       if (flight.armState === 'ready' && throttle > ARM_THROTTLE_START) flight.arm();
-      const watchWorld = world.shapes.length > 0 || world.vehicles > 0 || people !== null;
+      const watchWorld = world.shapes.length > 0 || world.vehicles > 0 || people !== null || washer !== null;
       let taken = 0;
       while (taken < steps) {
         if (step % RC_EVERY === 0) {
@@ -283,6 +308,7 @@ export function createFlight(sim) {
       out.volts = s[ST.VOLTS];
       out.amps = s[ST.AMPS];
       out.pos.x = s[ST.X]; out.pos.y = s[ST.Y]; out.pos.z = s[ST.Z];
+      out.vel.x = s[ST.VX]; out.vel.y = s[ST.VY]; out.vel.z = s[ST.VZ];
       return out;
     },
   };
@@ -304,6 +330,13 @@ export function createFlight(sim) {
     const shooter = people.step(TICK_MS / 1000, bird, flight.vehiclePoses);
     if (shooter !== null) shotBy = shooter;
     placeMen();
+  }
+
+  function placeWasher() {
+    const { x, y, z } = washer;
+    setMover(sim, washerSlot, {
+      x0: x - WASHER_HALF, y0: y - WASHER_HALF, z0: z, x1: x + WASHER_HALF, y1: y + WASHER_HALF, z1: z + WASHER_HEIGHT,
+    });
   }
 
   function placeMen() {
@@ -350,7 +383,13 @@ export function createFlight(sim) {
         touchingVehicle = hits.length > 0;
       }
       readContacts(sim, report);
-      const struck = report.steps > 0 && report.vehicle >= world.vehicles ? report.vehicle - world.vehicles : -1;
+      const washed = washer !== null && report.steps > 0 && report.vehicle === washerSlot;
+      if (washed && !touchingWasher && onContact) {
+        const speed = Math.hypot(before[ST.VX], before[ST.VY], before[ST.VZ]);
+        stop = onContact(baseEvent('washer', speed, s)) === true || stop;
+      }
+      touchingWasher = washed;
+      const struck = !washed && report.steps > 0 && report.vehicle >= world.vehicles ? report.vehicle - world.vehicles : -1;
       if (struck >= 0 && !touchingPerson && onContact) {
         stop = onContact(personEvent(people.list[struck], before, s)) === true || stop;
       }

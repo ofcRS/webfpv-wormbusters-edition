@@ -5,12 +5,14 @@
  *
  *   createEffects(terrain?) -> {
  *     group,                  THREE.Group, for the scene
- *     blast(pos, { size, ground }?),
+ *     blast(pos, { size, ground, clears }?),
  *                             flash, thrown snow and earth, smoke that hangs
  *                             for a quarter of a minute, a scorch on the
  *                             ground. size 1 is a man's warhead; ground
  *                             false: too high up to mark the snow (default:
- *                             measured, or true without a terrain)
+ *                             measured, or true without a terrain).
+ *                             clears: the smoke is gone within a second,
+ *                             because there is something to see under it
  *     blood(pos, dir?),       red thrown along dir ({ x, y }), and a stain
  *                             that spreads for some seconds
  *     shot(from, to),         a muzzle flash and one tracer, on past `to`
@@ -71,7 +73,7 @@ export function createEffects(terrain = null) {
   return {
     group,
 
-    blast(pos, { size = 1, ground } = {}) {
+    blast(pos, { size = 1, ground, clears = false } = {}) {
       simPosToThree(pos.x, pos.y, pos.z, at);
       const floor = terrain ? terrain.heightAt(pos.x, pos.y) : pos.z;
       const low = ground ?? pos.z - floor < SCORCH_REACH;
@@ -91,20 +93,20 @@ export function createEffects(terrain = null) {
       }
       if (low) {
         /* A skirt of snow along the ground, a column of earth over it. */
-        for (let i = 0; i < 44; i += 1) {
+        for (let i = 0; i < (clears ? 18 : 44); i += 1) {
           const [vx, vz] = ring(r(4, 13) * s);
-          air.emit({ x, y: y + 0.25, z, vx, vy: r(0.3, 2.2), vz, drag: 2.6, life: r(0.9, 2.8), size: 1.1 * s, grow: r(2.4, 5) * s, colour: SNOW, alpha: r(0.15, 0.4), spin: r(-0.5, 0.5) });
+          air.emit({ x, y: y + 0.25, z, vx, vy: r(0.3, 2.2), vz, drag: 2.6, life: r(0.9, 2.8) * (clears ? 0.4 : 1), size: 1.1 * s, grow: r(2.4, 5) * s, colour: SNOW, alpha: r(0.15, 0.4), spin: r(-0.5, 0.5) });
         }
         for (let i = 0; i < 22; i += 1) {
           const [vx, vz] = ring(r(0.2, 2.6) * s);
-          air.emit({ x, y: y + 0.2, z, vx, vy: r(3, 13) * s, vz, gravity: 5, drag: 1.5, life: r(0.9, 2.4), size: 0.6 * s, grow: r(1, 2.3) * s, colour: EARTH, alpha: 0.85, spin: r(-1, 1) });
+          air.emit({ x, y: y + 0.2, z, vx, vy: r(3, 13) * s, vz, gravity: 5, drag: 1.5, life: r(0.9, 2.4) * (clears ? 0.4 : 1), size: 0.6 * s, grow: r(1, 2.3) * s, colour: EARTH, alpha: 0.85, spin: r(-1, 1) });
         }
       }
       /* The smoke that is still there when the second drone looks. */
-      for (let i = 0; i < 16; i += 1) {
+      for (let i = 0; i < (clears ? 6 : 16); i += 1) {
         const [vx, vz] = ring(r(0.4, 3.4) * s);
         const k = Math.random();
-        air.emit({ x, y: y + 0.5, z, vx: vx + WIND[0], vy: r(0.5, 3.2), vz: vz + WIND[2], gravity: -0.12, drag: 0.8, life: r(4, 13), size: 1 * s, grow: r(2, 5) * s, colour: k < 0.5 ? GREY : SOOT, alpha: r(0.2, 0.42), spin: r(-0.2, 0.2), delay: r(0, 0.12) });
+        air.emit({ x, y: y + 0.5, z, vx: vx + WIND[0], vy: r(0.5, 3.2), vz: vz + WIND[2], gravity: -0.12, drag: 0.8, life: clears ? r(0.5, 1) : r(4, 13), size: 1 * s, grow: r(2, 5) * s, colour: k < 0.5 ? GREY : SOOT, alpha: r(0.2, 0.42), spin: r(-0.2, 0.2), delay: r(0, 0.12) });
       }
       if (low) marks.add('scorch', pos, { radius: 3.4 * s });
     },

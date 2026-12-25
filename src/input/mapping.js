@@ -46,6 +46,16 @@ export function normaliseThrottle(raw, cal) {
   return clamp((raw - cal.lo) / span, 0, 1) + 0;
 }
 
+/* A throttle 0..1 with a dead band about its middle, for assisted flight,
+ * where the middle means hold this height. Both ends are kept, and the
+ * stick leaves the band without a step. */
+export function deadenMiddle(throttle, band = 0.08) {
+  const d = throttle - 0.5;
+  const a = Math.abs(d);
+  if (a <= band) return 0.5;
+  return 0.5 + (Math.sign(d) * 0.5 * (a - band)) / (0.5 - band);
+}
+
 /* axes (array of raw values) through a mapping into out. A missing axis
  * reads as centred, throttle as zero. */
 export function applyMapping(axes, mapping, out) {
@@ -67,7 +77,8 @@ export function applyMapping(axes, mapping, out) {
  * Standard gamepad: mode 2, left stick yaw and throttle, right stick roll
  * and pitch; up on a stick is raw -1.
  * Anything else is taken for a radio in USB joystick mode with the usual
- * AETR channel order: axes 0..3 are roll, pitch, throttle, yaw, up is +1.
+ * AETR channel order: axes 0..3 are roll, pitch, throttle, yaw, and up is +1.
+ * So pitch is reversed here: pushing it away is +1, and that is nose down.
  */
 export function defaultMapping(standard) {
   if (standard) {
@@ -82,7 +93,7 @@ export function defaultMapping(standard) {
   return {
     deadband: 0.01,
     roll: { axis: 0, lo: -1, centre: 0, hi: 1 },
-    pitch: { axis: 1, lo: -1, centre: 0, hi: 1 },
+    pitch: { axis: 1, lo: 1, centre: 0, hi: -1 },
     throttle: { axis: 2, lo: -1, centre: 0, hi: 1 },
     yaw: { axis: 3, lo: -1, centre: 0, hi: 1 },
   };

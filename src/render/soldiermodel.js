@@ -29,7 +29,7 @@ import { buildSoldierParts, SIZE } from './soldierparts.js';
 import { createStance, setStance, blendStance, BLEND_SECONDS, FALL_SECONDS } from './soldierpose.js';
 
 /* Where the two hands hold the rifle, in its own frame. */
-const GRIP_RIGHT = new THREE.Vector3(0, -0.01, 0.07);
+const GRIP_RIGHT = new THREE.Vector3(0, -0.035, 0.032);
 const GRIP_LEFT = new THREE.Vector3(0, 0.0, -0.27);
 const MUZZLE = new THREE.Vector3(0, 0.055, -0.68);
 /* Beyond this many metres the eyes are a pixel nobody will miss. */

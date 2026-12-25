@@ -3,7 +3,9 @@
 The map of the modules and the rules between them. Every file repeats its
 own interface in its header comment, in more detail; where the two disagree,
 the header is right and this page is a bug. The game design is in
-`docs/superpowers/specs/2026-12-24-hunt-design.md`.
+`docs/superpowers/specs/2026-12-24-hunt-design.md` and, for the ladder, help
+and pace, `2026-12-25-gentle-start-design.md`; `docs/design-notes.md` says why
+and what of it is not built.
 
 ## Rules
 
@@ -30,15 +32,19 @@ the header is right and this page is a bug. The game design is in
 
 ## The data flow
 
-    seed
+    once: loadModels()                             the Blender models
+
+    level = levelById(id), or openLevel(heat, seed, { pace })
+    seed  = level.seed
       generateTerrain(seed)                        -> terrain
-      placeHunt(terrain, seed, { kind })           -> hunt { kind, vehicles, people }
-      createPeople(terrain, hunt, seed)            -> people, alive
-      createMission({ seed, terrain, hunt, people }) -> mission
-      createHuntScene({ terrain, hunt, people, thermal }) -> what moves
+      placeHunt(terrain, seed, { kind, level })    -> hunt { kind, vehicles, people, target? }
+      createPeople(terrain, hunt, seed, { tuning: level.men }) -> people, alive
+      createMission({ seed, terrain, hunt, people, pace, level }) -> mission
+      createGuide({ level, setting, failures, terrain, area }) -> guide
+      createHuntScene({ terrain, hunt, people, thermal, target: mission.target }) -> what moves
       buildTerrainMeshes(terrain)                  -> what does not
-      flight.load(terrain, hunt.vehicles, people)  the solid world
-      flight.spawn(mission.launch)                 parks the first bird
+      flight.load(terrain, hunt.vehicles, people, { target: hunt.target })  the solid world
+      flight.spawn(mission.launch, { air: mission.launch.air })  the first bird
 
     every frame, in main.js
       flight.advance(steps, sticks, onContact)     while flying
@@ -46,13 +52,21 @@ the header is right and this page is a bug. The game design is in
       people.takeEvents()                          -> notices, shots, sound
       mission.dispatch({ type: 'frame', time, telemetry })
       the screen follows mission.state
-      camera: poseFpvCamera, or poseSpotter for the second drone
-      huntScene.update, osd.update, audio.update, videoLook.render
+      camera: poseFpvCamera with telemetry.cameraTilt, or poseSpotter for the second drone
+      huntScene.update, osd.update, audio.update
+      guide.update -> cue; coach.update, guideLayer.update(cue)   while flying
+      videoLook.render
 
-`startMission(seed, { kind })` runs the top block. A retry calls it with the
-same seed, a new hunt with another. The next bird of the same hunt calls
-only `flight.spawn(mission.launch, { keepWorld: true })`: the men and the
-vehicle go on from where they are.
+`startSortie(level, { kind })` runs the top block. A retry calls it with the
+same level, which gives the same men in the same places. The next bird calls
+only `flight.spawn(mission.launch, { keepWorld: true, air })`: the men and the
+vehicle go on from where they are. `main.js` does that whenever the mission
+says `flying` with a bird that has not been put out yet, so quick pace, where
+the mission goes on by itself, and real pace are the same rule.
+
+With `level.waits` (the first two sorties) such a bird hangs where it is, and
+no time passes for the men, the guide or the mission, until `input.touched` or
+F. The picture's noise and the notices run on a clock of their own meanwhile.
 
 `flight` steps the men itself, every 20 ms of world time, so they are solid
 where they are drawn. Nobody else calls `people.step`.
@@ -67,22 +81,69 @@ the spotter's view opens on the blast.
 | Key | Where | Does |
 |---|---|---|
 | Enter | briefing, next | launch |
+| Enter, R, N | result | whatever is printed on the button: next, retry, skip (`resultScreen.press`), but not in the report's first 0.6 s. Enter also waits 0.4 s on the order that follows a report |
+| flight keys, Enter, Space, a click | spotter | on to the next bird, quick pace only |
 | F | flying | sets the warhead off |
 | E | flying | accepts the surrender of the nearest man with his hands up |
 | T | flying, spotter, next | thermal picture |
-| M | flying, paused | Acro or Angle |
-| Space | flying | arm, disarm |
+| M | flying, paused | the next flight mode, through `settings` |
+| Space | flying | arm, disarm; nothing for a bird that started in the air |
 | R | flying, paused | gives this bird up |
 | R | next | ends the hunt |
-| R, N | result | retry, new hunt |
 | Esc | flying, paused, calibrate | pause and back |
 
 The flight keys are in `src/input/keyboard.js`. They count only while
-`flying`; the keyboard throttle keeps its place through a pause and is cut
-when a bird is parked. In the browser console
-`window.game` has `sim`, `flight`, `telemetry`, `view`, `audio`, `thermal`,
-`mission`, `terrain`, `hunt`, `people`, `screen`, `seed` and
-`startMission(seed, { kind })`. `scripts/browser-check.js` uses it.
+`flying`, but one held down through a pause or a lost bird goes on counting
+afterwards; the keyboard throttle keeps its place through a pause, is cut when a
+bird is parked and set to hover when one starts in the air. In the browser
+console `window.game` has `sim`, `flight`, `telemetry`, `view`, `audio`,
+`thermal`, `settings`, `progress`, `level`, `cue`, `waiting`, `mission`, `terrain`,
+`hunt`, `people`, `screen`, `seed`, `startLevel(id)` and
+`startMission(seed, { kind })`, which is an open hunt.
+`scripts/browser-check.js` uses it.
+
+## The ladder: `src/mission/ladder.js`
+
+    LEVELS, levelById(id), openLevel(heat, seed, { pace }), helpedLevel(level, failures)
+    level = { id, title, order, adds, seed, kind, target, who, launch: { min, max, glide? },
+              waits, area, birds, help, pointAt, lock, men, light }
+    createProgress(storage) -> { current, heat, done, best, record, failures, offersSkip,
+                                 next, select, skip, reset }
+
+Ten sorties with fixed seeds, then the open hunt, whose `heat` (0 to 5) rises
+with every one cleared and falls by two after a failure. `men` is a
+`MEN_TUNING` (`src/targets/tuning.js`): how far they hear, how long they stare,
+how well they shoot, how fast they run, how far the warhead reaches, and how
+near, how slow and for how long a drone has to be before a meek one gives up
+(`meek`). An
+open hunt at real pace has `men: null` and is the hunt with nothing turned.
+`birds` may be Infinity. `launch.glide`: every bird starts at just the height
+from which the up arrow alone comes down on the target (`plan.js`). An open hunt from `?seed=` does not touch `current`.
+`lock` is for a flight mode that does not exist yet; main.js hands the guide 0.
+
+## Help: `src/mission/guide.js`, `src/ui/guide.js`, `src/ui/coach.js`
+
+    guide.update({ time, telemetry, targets, trail, dt }) -> cue
+    guide.setSetting('auto' | 'always' | 'off'), guide.help
+    listTargets({ hunt, people, mission, poses }) -> targets
+    cue = { arrow: { bearing, distance, x, y, z }, bracket: { id, locked, x, y, z, height, width },
+            area: { x, y, radius }, line }        // each may be null; bearing + to the left
+
+One guide lasts one sortie, through all its birds. It decides how much is
+given away; `createGuideLayer(osd).update(cue, view)` draws it, with
+`createProjector(camera, guideLayer.toWindow)` (`src/render/project.js`) to
+say where a point of the world is in the window, lens and 4:3 frame included.
+`src/targets/sight.js` answers what can be seen from where.
+
+`createCoach(osd).update(now, dt)` shows one key prompt at a time and remembers
+what has been done. One voice at a time: `busy`, a notice being up, holds the
+lessons back, except the key that sets the warhead off, and `view.quiet` keeps
+the operator's line away while a prompt or a notice is up. `now` also carries
+`waiting`, `lost` (birds so far), `bearing` of the arrow, `astray`, `last` and
+`approach`, which is `approachOf(telemetry, target)`: when and by how much the
+bird will pass him if nobody touches anything. Height is taught only when it
+is the height that is wrong, turning only when he is not ahead. Both layers and the
+display need `setPicture(videoLook.picture)` whenever it changes.
 
 ## Terrain: `src/world/terrain.js`
 
@@ -191,6 +252,7 @@ swaps in a new hunt, disposes the old one and sets the sky.
 
     placeHunt(terrain, seed, { kind }) -> {
       kind,
+      target,      // only in a 'washer' hunt, with nobody in it: { type, x, y, z, heading }
       vehicles: [{ type, road, startDistance, speed, length, width, height,
                    clearance, primary, crew }],       // none or one
       people:   [{ id, x, y, heading, path, trail, vehicle, seat, armed,
@@ -213,7 +275,7 @@ the men's way.
 
 ## The men: `src/targets/people.js`
 
-    createPeople(terrain, hunt, seed, { shout }) -> {
+    createPeople(terrain, hunt, seed, { shout, tuning }) -> {
       list, vehicles,
       step(seconds, drone, poses), ride(poses),       // called by flight.js
       blast(pos, { direct }), wreck(slot, verdict, pos),   // called by the mission
@@ -244,12 +306,15 @@ and the same flight give the same hunt.
 ## Flight: `src/sim/flight.js`
 
     createFlight(sim) -> {
-      load(terrain, vehicles, people),
-      spawn({ x, y, yaw }, { keepWorld }),
+      load(terrain, vehicles, people, { target }),
+      spawn({ x, y, yaw }, { keepWorld, air: { altitude } }),
       advance(steps, sticks, onContact), coast(ms),
       trigger(), arm(), disarm(), setAngleMode(on), stopVehicle(slot),
       telemetry(out), prev, curr, vehiclePoses, armed, armState, angleMode,
     }
+
+With `air` the bird hangs level over the point, armed, motors running, and
+sags about 0.4 m while they catch; without it, it is parked and disarmed.
 
 `trigger()` returns false with the motors off: the charge is not live yet.
 Otherwise the next `advance` reports a contact of kind `trigger`.
@@ -264,9 +329,9 @@ Contact events, passed to `onContact`; return true to stop stepping:
 
     {
       type: 'contact',
-      kind,      // 'ground' | 'tree' | 'house' | 'vehicle' | 'person' | 'shot' | 'trigger'
+      kind,      // 'ground' | 'tree' | 'house' | 'vehicle' | 'person' | 'washer' | 'shot' | 'trigger'
       speed,     // m/s, relative to what was touched
-      crash,     // speed >= CRASH_SPEED (5 m/s); always true for the last four
+      crash,     // speed >= CRASH_SPEED (5 m/s); always true for the last five
       time, pos, // seconds since spawn; { x, y, z } of the drone
       index,     // tree / house: index in the terrain array
       person,    // person: whom it struck; shot: who fired
@@ -283,13 +348,15 @@ it goes. It feeds the picture, the display and the sound, never the sticks.
 
 ## Mission: `src/mission/mission.js`
 
-    createMission({ seed, terrain, hunt, people, words }) -> {
+    createMission({ seed, terrain, hunt, people, words, pace, level }) -> {
       state,        // 'briefing' | 'flying' | 'impact' | 'spotter' | 'next' | 'result'
-      launch,       // { x, y, yaw }, where every bird is parked
+      launch,       // { x, y, yaw, air? }, where the next bird starts; air in quick pace only
+      target,       // the washing machine and whether it is `destroyed`, or null
       targetArea,   // { x, y, radius }, the circle on the map
       brief,        // { kind, count, distance, bearing, intel }
-      birds,        // { total: 3, used, left }
+      birds,        // { total, used, left }; three without a level, Infinity where there is no limit
       focus,        // { x, y, z } of the last detonation, or null
+      astray,       // the bird is so high or so far off that R is the way back; quick pace only
       lastStrike,   // how the last bird ended, or null
       result,       // null until 'result'
       dispatch(event) -> state,
@@ -302,6 +369,7 @@ it goes. It feeds the picture, the display and the sound, never the sticks.
 | `{ type: 'contact', ... }` | from the physics |
 | `{ type: 'capture', id }` | the player accepts his surrender |
 | `{ type: 'abandon' }` | from `flying` the bird is lost; from `next` the hunt is over |
+| `{ type: 'skip' }` | ends `spotter` |
 
 Any hard contact, or the trigger, sets the warhead off there and then; the
 men are struck inside the same `dispatch`. A bird that is shot down falls
@@ -309,9 +377,16 @@ without going off. Then `impact` for 1 s, `spotter` for 6 s, and `next` if a
 man is left and a bird is, else `result`. When the last man dies or is
 captured while a bird is up or waiting, the hunt ends at once.
 
+In quick pace there is no `next`: `impact` (0.25 s), `spotter` (2.5 s after a
+hit on somebody, 0.9 s after a miss), and `flying` again by itself, with
+`mission.launch` already the new one. The washing machine goes when it is
+struck or the warhead goes off within 6 m of it, which is where the F prompt
+comes up. A bird more than 150 m up, or more than 100 m past the map edge, for
+3 s has flown off: it is lost without a bang, and the next one is up.
+
     strike = { bird, kind, impactSpeed, casualties, where, verdict, cause, nearest }
-             // kind: a contact kind, or 'left' for a bird given up
-    result = { outcome, kind, vehicle, birdsUsed, flightTime, distance, people, strikes, ledger, line }
+             // kind: a contact kind, 'left' for a bird given up, or 'strayed'
+    result = { outcome, kind, vehicle, birdsUsed, birdsTotal, target?, flightTime, distance, people, strikes, ledger, line }
              // outcome: 'cleared' | 'partial' | 'nothing' | 'abandoned'
              // people: [{ id, fate, surrendered, how, bird, file }]
              // fate: 'dead' | 'wounded' | 'captured' | 'escaped'
@@ -321,7 +396,11 @@ captured while a bird is up or waiting, the hunt ends at once.
 - `damage.js` and `hitlocation.js` turn a point on a vehicle into words and a
   verdict: `destroyed`, `disabled` or `damaged`.
 - `plan.js` picks the launch point, 600 to 1300 m from every man, and the
-  circle, which holds them but is not centred on them.
+  circle, which holds them but is not centred on them. In quick pace the level
+  says how far, and `nextLaunch` puts a later bird 95 to 140 m from the nearest
+  man, facing him roughly, or exactly where the help is full. `glideDrop` is
+  how much height the up arrow alone costs; `tests/plan.test.js` holds it
+  against the physics.
 - `dossier.js` writes every word about a man: `makeFile`, `closing`,
   `intelLine`, `shout`, `lostNote`, `nextLine`. It is handed to the mission as
   `words`, so tests can pass their own.
@@ -331,7 +410,7 @@ whole ones on the map in `tests/fixtures/terrain.js`.
 
 ## What moves in the picture: `src/render/huntscene.js`
 
-    createHuntScene({ terrain, hunt, people, thermal }) -> {
+    createHuntScene({ terrain, hunt, people, thermal, target }) -> {
       groups,                                // for view.setWorld
       update({ time, dt, camera, poses }),   // every frame the world goes on
       shot(event, drone),                    // a person event of type 'shot'
@@ -346,14 +425,23 @@ It decides which effect belongs to which event and puts together:
 | `peoplemesh.js` | `createPeopleMeshes(list, { terrain, vehicles })` -> `{ group, figures, update(list, time, camera, vehiclePoses), muzzle(id, out) }` |
 | `soldiermodel.js`, `soldierparts.js`, `soldierpose.js` | one jointed man, his shapes, his poses as plain numbers |
 | `vehicles.js`, `vehiclemodels.js` | `createVehicleMeshes(vehicles)` -> `{ group, models, update(poses, dt), wreck(slot, verdict), firePoint(slot, out) }` |
+| `washermesh.js` | `createWasherMesh(target, { terrain })` -> `{ group, wreck() }` |
+| `littermesh.js` | `createLitter(terrain, hunt)` -> `{ group }`: what the men have put down where they start |
+| `models.js` | `loadModels()` once at boot; `model(name)` -> `{ nodes }` or null; `joinPieces` |
 | `tracks.js` | `createTracks(terrain, hunt)` -> `{ group, update(list, vehiclePoses) }` |
 | `effects.js` | `createEffects(terrain)` -> `{ group, blast, blood, shot, burn, setThermal, update(dt, camera) }`, made of `particles.js` and `marks.js` |
 | `meshkit.js` | the tool the men and the vehicles are built with |
 
+The models are `assets/models/*.glb`, made by `branding/models/*.py` in
+Blender: geometry and base colours only. `MODEL_NAMES` must list exactly the
+files there. `model` is synchronous, and whoever builds a mesh from it has a
+shape in code for null, so a file that does not load costs only looks. The
+truck exists only in code.
+
 `src/render/spottercam.js`: `poseSpotter(camera, focus, t)` looks down on a
 point; `focus.view` is how many metres of ground it closes in to.
 `createSpotterAim()` chooses both: the body, close, with whoever is beside
-it; with nobody dead, or once the slip for the next bird is out, the hole
+it; the washing machine, from nearer and from low; with nobody dead, or once the slip for the next bird is out, the hole
 drawn towards the nearest man who can still move. The slip covers the lower
 part of the picture, so everything is then held higher in it.
 
@@ -387,25 +475,32 @@ does it.
 
 ## Sound: `src/audio/audio.js`
 
-    createAudio() -> { unlock(), update(telemetry, people, screen), play(name, opts), setMuted(on), muted }
+    createAudio() -> { unlock(), update(telemetry, people, screen), play(name, opts), near(metres), setMuted(on), muted }
 
 All synthesised. Browsers start sound only from a key or a click, so `unlock`
 is called on every one; before it nothing exists and every call does
 nothing. `play` names: `arm`, `blast`, `spotterBlast`, `shot`, `droneHit`,
-`surrender`, `notice`, `report`. The `result` screen starts `report` by
-itself. `sound.js` is the arithmetic, tested under Bun.
+`surrender`, `notice`, `lock`, `cleared`, `report`. The `result` screen starts
+`report` by itself. `near` is called every frame while flying with the metres
+to the target, for the ticks of the search, or null for silence. `sound.js` is the arithmetic, tested under Bun.
 
 ## Display: `src/ui/osd.js`
 
     createOsd(container) -> { update(telemetry), setVisible(on), setPicture({ barrel, letterbox }) }
 
 What it says is decided in `osdformat.js` and `horizon.js` (pure, tested).
-What is shouted goes under the crosshair, and to the bottom edge on the
-spotter's view. The font (`osdfont.js`) has Latin and Cyrillic capitals. A hidden `.readout`
+What is shouted goes under the crosshair in acro and to the bottom edge on the
+spotter's view. Where the drone levels itself it goes into the half of the
+picture he is not in: `shoutLow`, which `shoutLowAt` decides. The horizon line
+gives way to words. The font (`osdfont.js`) has Latin and Cyrillic capitals. A hidden `.readout`
 element mirrors the text for `scripts/browser-check.js`. Which single warning
 is up comes from `src/ui/notices.js`:
 
     createNotices() -> { push(event, time), current(time, waiting), clear() }
+
+A surrender is two steps: his words for 1.4 s, then the choice of keys for as
+long as he stands there. Besides the men's events, `main.js` pushes
+`captured`, `stopped` (the washing machine) and `strayed`.
 
 Telemetry is one reused object; do not keep references to it:
 
@@ -416,34 +511,68 @@ Telemetry is one reused object; do not keep references to it:
 | `mode` | `'ACRO'` or `'ANGLE'` |
 | `throttle` | 0..1, the stick |
 | `speed`, `climb` | m/s |
+| `vel` | `{ x, y, z }`, m/s |
 | `altitude` | metres above the ground under the drone, 0 parked |
 | `roll`, `pitch`, `heading` | radians; + right wing down, + nose up, heading 0 = north, counter-clockwise (compass degrees = `-heading`) |
 | `volts`, `amps` | pack, 6S: 25.2 V full; it does not run down |
 | `pos` | `{ x, y, z }` |
 | `source`, `device`, `calibrated` | `'gamepad'` or `'keyboard'`, device name or `''`, false on a guessed mapping |
-| `cameraTilt` | radians |
+| `cameraTilt` | radians, as the camera is posed: in angle mode, for a bird that started in the air, `levelTilt` (`src/sim/attitude.js`) looks up to 12 degrees lower in a hover than the setting |
 | `lastContact` | latest contact event or null |
 | `bird`, `birds` | this bird's number and how many there are |
 | `link` | 0..1, `linkQuality` |
 | `thermal`, `spotter` | the white-hot picture; the second drone's display instead of this one's |
 | `notice` | `{ text, sub }` or null: the warning, and what was shouted |
+| `shoutLow` | the shouted words go to the foot of the picture |
 
-## Paper: briefing, next bird, report
+## Paper: start, order, next bird, report
 
-    createBriefing(container) -> { show({ mission, terrain, seed, onLaunch }), hide() }
+    createStart(container, settings) -> { show({ mission, terrain, seed, level, levels, progress, onLaunch, onPick }), hide() }
     createNextBird(container) -> { show({ mission, people, seed, onLaunch, onAbandon }), hide() }
-    createResult(container)   -> { show({ result, seed, onRetry, onNewSeed }), hide() }
+    createResult(container)   -> { show({ result, seed, level, next, offerSkip, heat, done, again, onNext, onRetry, onSkip }), press(code), hide() }
+    createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings) -> { show({ device, pace }), hide() }
 
 `container` is `#screens`. `dom.js` has `el` and `makeScreen`; the look is in
-`styles.css`. The briefing reads only `mission.launch`, `targetArea`,
-`brief` and `birds`, never the hunt, so it cannot give anyone away. The
+`styles.css`. A ladder sortie in quick pace gets a slip beside the live
+picture; the open hunt, and any sortie at real pace, gets the whole order with
+its map (`briefing.js`), which reads only `mission.launch`, `targetArea`,
+`brief` and `birds`, never the hunt, so it cannot give anyone away.
+`coupons.js` is the strip of sorties. `choices.js` is the three settings with a
+pencil ring round what holds, and `createForm` the same for other settings;
+the pause menu is a sheet with both. After a failure `done` (this sortie was
+cleared before) puts NEXT beside RETRY, and `again` (how often this report has
+been read) turns the washing machine's file to another page. The
 report shows one file per man with a photograph from `assets/pockets`
 (`phone`, `drawing`, `icon`, `keys`, `tag`, `gift`, `.jpg`); a photograph
 that does not load is replaced by the words "No photograph".
 
-The pause menu's settings (`settings.js`, kept in `localStorage`: video look,
-fill or 4:3, camera tilt, sound) reach the modules through one
-`settings.subscribe` block in `main.js`.
+## Settings: `src/ui/settings.js`
+
+    createSettings(storage) -> { values, set(patch), subscribe(fn), radio(calibrated) }
+    values = { videoLook, letterbox, cameraTiltDeg, sound,
+               flight: 'angle' | 'acro', help: 'auto' | 'always' | 'off', pace: 'quick' | 'real' }
+
+They reach the modules through one `settings.subscribe` block in `main.js`.
+Flight and help change in the air; the pace of a sortie is fixed when it is
+built, so a change counts from the next one, or at once while the order is on
+the table. `radio(true)` makes `acro` the mode of a player who never chose.
+`main.js` calls it for whatever is flying this bird, radio or keyboard, and no
+more once the bird's controls have been touched: a radio that only lies on the
+desk changes nothing, and nothing changes in the air.
+
+## Input: `src/input/input.js`
+
+    createInput() -> { sample(dt), source, touched, device, rawAxes(), setMapping(m), release(),
+                       clear({ air }), setGentle(on), setAssisted(on) }
+
+`touched`: a flight key or a stick has been used since the last `clear`. A key
+still held down counts. `release()` and `clear()` centre the keyboard sticks
+but do not forget which keys are down.
+
+`setGentle` slows the throttle and yaw keys and is on in `angle`. After
+`clear({ air: true })` the throttle is at hover, and a radio's stick takes over
+once it has come up to meet it. `setAssisted` turns the throttle into a climb
+command; no flight mode reads it that way yet, and nothing calls it.
 
 ## Physics, for anyone who needs more
 

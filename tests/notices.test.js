@@ -6,7 +6,7 @@
  */
 
 import { test, expect } from 'bun:test';
-import { createNotices, NOTICE_SECONDS } from '../src/ui/notices.js';
+import { createNotices, NOTICE_SECONDS, HANDS_SECONDS } from '../src/ui/notices.js';
 
 const line = (en) => ({ ru: en, en });
 
@@ -45,7 +45,10 @@ test('hands up stays for as long as he does, and only then', () => {
   const n = createNotices();
   n.push({ type: 'surrender', id: 0, line: line('do not') }, 0);
   expect(n.current(0.1, false)).toBe(null);
-  expect(n.current(60, true).text).toContain('[E] TAKE HIM');
+  /* First what he says, then what can be done about it, never both. */
+  expect(n.current(0.1, true)).toEqual({ text: 'HANDS UP', sub: expect.stringContaining('do not') });
+  expect(n.current(HANDS_SECONDS + 0.1, true)).toEqual({ text: 'HANDS UP  [E] PRISONER  [F] SET IT OFF', sub: '' });
+  expect(n.current(60, true).text).toContain('[E] PRISONER');
   n.push({ type: 'captured' }, 61);
   expect(n.current(61, false).text).toBe('HE WILL WAIT');
   expect(n.current(70, false)).toBe(null);

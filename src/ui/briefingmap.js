@@ -155,6 +155,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   const { launch, targetArea } = mission;
   const lx = px(launch);
   const ly = py(launch);
+  let caption = null;         // how far down the circle's label lies
 
   if (targetArea) {
     const tx = px(targetArea);
@@ -173,7 +174,8 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     ctx.setLineDash([]);
     pencilCircle(ctx, tx, ty, r, unit);
     const above = ty - r - 14 * unit > 12 * unit;
-    label(ctx, 'IN HERE, ROUGHLY', tx, above ? ty - r - 14 * unit : ty + r + 16 * unit, RED, 'center');
+    caption = above ? ty - r - 14 * unit : ty + r + 16 * unit;
+    label(ctx, 'IN HERE, ROUGHLY', tx, caption, RED, 'center');
   }
 
   /* Launch point: a ring and an arrowhead along the drone's heading. */
@@ -195,7 +197,11 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   /* Beside the ring, away from the arrow; above it near the bottom edge,
    * where the scale bar is. */
   const low = ly > size - 60 * unit;
-  label(ctx, 'YOU', lx + (right ? 12 : -12) * unit, ly + (low ? -24 : hy < 0 ? 14 : -14) * unit, PEN, right ? 'left' : 'right');
+  let up = low ? -24 : hy < 0 ? 14 : -14;
+  /* The circle close by has a label of its own: this one goes to the side of
+   * the ring that is further from it. */
+  if (targetArea && caption !== null && Math.abs(caption - (ly + up * unit)) < 22 * unit) up = caption < ly ? 20 : -24;
+  label(ctx, 'YOU', lx + (right ? 12 : -12) * unit, ly + up * unit, PEN, right ? 'left' : 'right');
 
   /* North arrow, top right. */
   const nx = size - 24 * unit;

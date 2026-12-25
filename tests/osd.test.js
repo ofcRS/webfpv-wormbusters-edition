@@ -1,7 +1,7 @@
 /*
  * osd.test.js: what the on-screen display says: number formats, the compass
  * from the telemetry heading sign, home distance, warnings and notices, the
- * spotter's display, and that every character it can produce exists in the
+ * spotter's display, where the arrow and the brackets go, and that every character it can produce exists in the
  * font, the shouts in Russian included.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -11,10 +11,14 @@ import { test, expect } from 'bun:test';
 import {
   formatTime, formatVolts, formatCellVolts, formatAmps, formatThrottle, formatSpeed, formatAltitude,
   compassDegrees, formatHeading, homeDistance, formatDistance, createHomeTracker, warnings, osdItems, ICON,
-  formatLink, wrapText, noticeFor,
+  formatLink, wrapText, noticeFor, shoutLowAt, SURRENDER_CHOICE,
 } from '../src/ui/osdformat.js';
 import { MATERIAL } from '../src/mission/dossier.js';
-import { CHARS, glyphRows } from '../src/ui/osdfont.js';
+import { CHARS, glyphRows, DOT, CELL_H } from '../src/ui/osdfont.js';
+import { placeArrow, bracketBox, ndcToWindow, groundPoint, metresLabel } from '../src/ui/guideplace.js';
+import { gridCell } from '../src/ui/osdink.js';
+import { createNotices } from '../src/ui/notices.js';
+import { BARREL } from '../src/render/lens.js';
 import { makeTelemetry } from '../src/sim/flight.js';
 
 const RAD = Math.PI / 180;
@@ -129,7 +133,7 @@ test('the link figure stops at 99 and blinks when it is weak', () => {
 });
 
 test('long text is cut into lines, whole parts first', () => {
-  expect(wrapText('HANDS UP  [E] TAKE HIM  [F] DONT')).toEqual(['HANDS UP', '[E] TAKE HIM  [F] DONT']);
+  expect(wrapText(SURRENDER_CHOICE)).toEqual(['HANDS UP', '[E] PRISONER  [F] SET IT OFF']);
   expect(wrapText('he hears you')).toEqual(['HE HEARS YOU']);
   expect(wrapText('Беги.\nRun.')).toEqual(['БЕГИ.', 'RUN.']);
   expect(wrapText('one two three four five six seven eight')).toEqual(['ONE TWO THREE FOUR FIVE SIX', 'SEVEN EIGHT']);
@@ -189,13 +193,13 @@ function boxes(items, columns) {
   });
 }
 
-test('every item fits a 30 column grid and uses only glyphs the font has', () => {
+for (const mode of ['ANGLE', 'ASSISTED']) for (const shoutLow of [false, true]) test(`every item fits a 30 column grid and uses only glyphs the font has: ${mode}, words ${shoutLow ? 'low' : 'high'}`, () => {
   const worst = telemetry({
-    time: 5999, heading: 1, speed: 99, altitude: 99.9, volts: 25.2, amps: 199.9, throttle: 1, mode: 'ANGLE',
+    time: 5999, heading: 1, speed: 99, altitude: 99.9, volts: 25.2, amps: 199.9, throttle: 1, mode,
     armState: 'ready', source: 'gamepad', device: 'Radio', calibrated: false,
     lastContact: { kind: 'vehicle', crash: true, time: 5998, speed: 30 },
-    bird: 3, birds: 3, link: 1, thermal: true,
-    notice: { text: 'HANDS UP  [E] TAKE HIM  [F] DONT', sub: 'Мне неделя осталась.\nI\'ve got a week left.' },
+    bird: 3, birds: 3, link: 1, thermal: true, shoutLow,
+    notice: { text: SURRENDER_CHOICE, sub: 'Мне неделя осталась.\nI\'ve got a week left.' },
   });
   const drawn = boxes(osdItems(worst, 99999), 30);
   for (const a of drawn) {
@@ -232,4 +236,112 @@ test('font glyphs are all 5 by 7', () => {
     for (const row of rows) expect(row).toMatch(/^[#.]{5}$/);
   }
   expect(glyphRows('~')).toBe(null);
+});
+
+test('assisted flight: the machine\'s own numbers go, and the foot of the picture is clear', () => {
+  const items = osdItems(telemetry({ mode: 'ASSISTED', bird: 4, birds: Infinity }), 10);
+  const text = items.map((i) => i.text);
+  expect(text).toContain('ASSIST');
+  expect(text).toContain('BIRD 4');
+  expect(text).toContain('BLINK 10 ARMED');
+  expect(text.join()).not.toMatch(/THR|INFINITY/i);
+  expect(items.filter((i) => i.ax === 'c' && i.ay === 'b')).toEqual([]);
+});
+
+test('what he shouts keeps out of the half of the picture he is in', () => {
+  const rows = (shoutLow) => boxes(osdItems(telemetry({ mode: 'ANGLE', shoutLow, notice: { text: 'he hears you', sub: 'Слезай.\nOff, get off.' } }), 0), 30)
+    .filter((b) => /СЛЕЗАЙ|GET OFF/.test(b.text)).map((b) => [b.y0, b.y1]);
+  for (const [, y1] of rows(false)) expect(y1).toBeLessThan(6.5);
+  for (const [y0] of rows(true)) expect(y0).toBeGreaterThan(9.5);
+  /* He is above the middle: low; below it: high; on the line: as it was. */
+  expect([shoutLowAt(0.3), shoutLowAt(0.8, true), shoutLowAt(0.5, true), shoutLowAt(0.5, false), shoutLowAt(null, true)]).toEqual([true, false, true, false, true]);
+});
+
+test('both at once is one notice for both; the washing machine has its own', () => {
+  const n = createNotices();
+  n.push({ type: 'died', id: 0, line: null }, 1);
+  expect(n.current(1).text).toBe('HE STOPPED');
+  n.push({ type: 'died', id: 1, line: null }, 1);
+  expect(n.current(1).text).toBe('THEY STOPPED');
+  n.clear();
+  n.push({ type: 'stopped' }, 9);
+  expect(n.current(9).text).toBe('IT STOPPED');
+});
+
+/* ---- Help over the picture (src/ui/guideplace.js). ---- */
+
+const RECT = { x: 160, y: 0, width: 960, height: 720 };
+const CELL = gridCell(RECT);
+const seen = (x, y) => ({ x, y, visible: true, behind: false });
+
+test('the lens keeps the middle and the corners, and knows what is out of the picture', () => {
+  const p = (nx, ny, behind = false) => ndcToWindow(nx, ny, behind, RECT, BARREL);
+  expect(p(0, 0)).toEqual({ x: 640, y: 360, behind: false, visible: true });
+  const corner = p(0.9999, 0.9999);
+  expect(corner.x).toBeCloseTo(1120, 0);
+  expect(corner.y).toBeCloseTo(0, 0);
+  /* A wide lens magnifies the middle. */
+  expect(p(0.3, 0).x).toBeGreaterThan(640 + 0.3 * 480);
+  expect(p(1.3, 0).visible).toBe(false);
+  expect(p(0, 0, true).visible).toBe(false);
+});
+
+test('an arrow hangs over him, or lies at the edge and points out', () => {
+  const over = placeArrow(seen(700, 500), 0, RECT, CELL);
+  expect(over.over).toBe(true);
+  expect(over.x).toBe(700);
+  expect(over.y).toBeLessThan(500);
+  expect(over.angle).toBeCloseTo(Math.PI / 2);
+  /* He is in the picture, but the arrow would hang half out of it. */
+  expect(placeArrow(seen(RECT.x + 3, 400), 0, RECT, CELL)).toMatchObject({ over: false, angle: Math.PI });
+  const off = (x, y) => placeArrow({ x, y, visible: false, behind: false }, 0, RECT, CELL);
+  expect(off(3000, 600)).toMatchObject({ over: false, angle: 0 });
+  expect(off(-3000, 600).angle).toBe(Math.PI);
+  expect(off(650, 4000).angle).toBeCloseTo(Math.PI / 2);
+  expect(off(650, -4000).angle).toBeCloseTo(-Math.PI / 2);
+  /* Always inside the picture, wherever he is. */
+  for (let a = 0; a < 2 * Math.PI; a += 0.1) {
+    const p = off(640 + 2000 * Math.cos(a), 360 + 2000 * Math.sin(a));
+    expect(p.x).toBeGreaterThanOrEqual(RECT.x);
+    expect(p.x).toBeLessThanOrEqual(RECT.x + RECT.width);
+    expect(p.y).toBeGreaterThan(RECT.y + 4 * CELL.cellH);
+    expect(p.y).toBeLessThan(RECT.y + RECT.height - 4 * CELL.cellH);
+  }
+});
+
+test('behind him, the arrow says which way to turn: + is left', () => {
+  const back = { x: 900, y: 100, visible: false, behind: true };
+  const left = placeArrow(back, 2.5, RECT, CELL, {});
+  const right = placeArrow(back, -2.5, RECT, CELL, {});
+  expect(left.angle).toBe(Math.PI);
+  expect(left.x).toBeLessThan(640);
+  expect(right.angle).toBe(0);
+  /* Under the name of the flight mode, all of its 7 fat dots. */
+  const mode = boxes(osdItems(telemetry({ mode: 'ANGLE' }), 0), 30).find((b) => b.text === 'ANGL');
+  const halfArrow = (7 * 2 * DOT) / 2;
+  expect(left.y - halfArrow * (CELL.cellH / CELL_H) - RECT.y).toBeGreaterThan(mode.y1 * CELL.cellH);
+  expect(right.x).toBeGreaterThan(640);
+});
+
+test('brackets go round him with air, and are never too small to see', () => {
+  const near = bracketBox(seen(640, 600), seen(640, 400), 0.5, CELL);
+  expect(near.ok).toBe(true);
+  expect(near.y).toBeLessThan(400);
+  expect(near.y + near.height).toBeGreaterThan(600);
+  expect(near.x + near.width / 2).toBeCloseTo(640);
+  const far = bracketBox(seen(640, 500), seen(640, 497), 0.5, CELL);
+  expect(far.height).toBeGreaterThan(CELL.cellH);
+  const gone = { x: 0, y: 0, visible: false, behind: true };
+  expect(bracketBox(gone, gone, 0.5, CELL).ok).toBe(false);
+});
+
+test('a bearing and a distance end where they should; metres are steady', () => {
+  const p = groundPoint({ x: 10, y: 20, z: 30 }, Math.PI / 2, 0, 100, () => 7);
+  expect(p.x).toBeCloseTo(10);
+  expect(p.y).toBeCloseTo(120);
+  expect(p.z).toBe(7);
+  expect(metresLabel(89.6)).toBe('90M');
+  expect(metresLabel(103)).toBe('105M');
+  expect(metresLabel(1240)).toBe('1.2KM');
+  expect(metresLabel(-3)).toBe('0M');
 });
