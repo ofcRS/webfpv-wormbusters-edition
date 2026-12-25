@@ -1,8 +1,9 @@
 /*
  * briefingmap.js: the top-down map on the briefing screen, drawn on a 2D
  * canvas straight from the terrain data. North (+x) is up and west (+y) is
- * left, like a paper map. It shows the ground, the launch point and the
- * rough target area, and never a vehicle: finding it is the mission.
+ * left, like a paper map. A printed winter sheet that somebody has drawn on:
+ * the launch point in ink, the circle in red pencil, twice, because the
+ * first one was not round. It never shows a man or a vehicle.
  *
  *   drawBriefingMap(canvas, { terrain, mission })
  *
@@ -11,11 +12,13 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-const INK = '#d9d6c4';
-const AMBER = '#d8b84a';
-const RED = '#e0603c';
-/* Muted field tones; a kind the map does not know gets one by its name. */
-const FIELD_TONES = ['#3d4230', '#4a4632', '#38402f', '#514a36', '#434a37', '#3a3b2c'];
+const INK = '#23262b';
+const PEN = '#27356e';
+const RED = '#b3281e';
+const PAPER = 'rgba(222,225,221,0.88)';
+/* Snow in slightly different greys; a kind the map does not know gets one by
+ * its name. */
+const FIELD_TONES = ['#d9dcd8', '#cfd1ca', '#dfe2df', '#d6d3c6', '#d2d6d2', '#cbccc2'];
 const FIELD_KINDS = { stubble: 3, plough: 1, plowed: 1, grass: 2, pasture: 2, fallow: 0, crop: 4, wheat: 3, meadow: 4, scrub: 5 };
 
 function tone(kind) {
@@ -43,16 +46,35 @@ function relief(ctx, terrain, size, cells) {
       const sy = (terrain.heightAt(x, y + step) - terrain.heightAt(x, y - step)) / (2 * step);
       const shade = Math.max(-1, Math.min(1, (sx + sy) * -9));
       if (Math.abs(shade) < 0.03) continue;
-      ctx.fillStyle = shade > 0 ? `rgba(255,250,225,${0.16 * shade})` : `rgba(0,0,0,${-0.3 * shade})`;
+      ctx.fillStyle = shade > 0 ? `rgba(255,255,255,${0.45 * shade})` : `rgba(40,48,62,${-0.24 * shade})`;
       ctx.fillRect(j * cell, i * cell, cell + 0.5, cell + 0.5);
     }
   }
 }
 
+/* Once and a half round, never quite the same circle. The wobble comes from
+ * the circle's own place, so a redraw gives the same hand. */
+function pencilCircle(ctx, x, y, r, unit) {
+  ctx.strokeStyle = RED;
+  ctx.lineWidth = 2.2 * unit;
+  ctx.globalAlpha = 0.82;
+  ctx.beginPath();
+  const start = -2.1 + (x % 7) * 0.05;
+  for (let a = 0; a <= Math.PI * 3.1; a += 0.05) {
+    const wobble = 1 + 0.022 * Math.sin(a * 1.45 + y) + 0.012 * Math.sin(a * 3.7 + x) + a * 0.003;
+    const px = x + r * wobble * Math.cos(start + a);
+    const py = y + r * wobble * 0.985 * Math.sin(start + a);
+    if (a === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+}
+
 function label(ctx, text, x, y, color, align = 'left') {
   ctx.textAlign = align;
   ctx.lineWidth = 3;
-  ctx.strokeStyle = 'rgba(12,14,12,0.85)';
+  ctx.strokeStyle = PAPER;
   ctx.strokeText(text, x, y);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
@@ -72,20 +94,20 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   ctx.font = `${Math.round(11 * unit)}px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
   ctx.textBaseline = 'middle';
 
-  ctx.fillStyle = '#343a2c';
+  ctx.fillStyle = '#d5d8d4';
   ctx.fillRect(0, 0, size, size);
   for (const f of terrain.fields ?? []) {
     path(ctx, f.polygon, px, py, true);
     ctx.fillStyle = tone(f.kind);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(20,22,18,0.35)';
+    ctx.strokeStyle = 'rgba(60,66,70,0.3)';
     ctx.lineWidth = 0.6 * unit;
     ctx.stroke();
   }
   relief(ctx, terrain, size, 72);
 
   /* Grid: a line every 500 m. */
-  ctx.strokeStyle = 'rgba(217,214,196,0.13)';
+  ctx.strokeStyle = 'rgba(58,88,120,0.22)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let g = 500; g < terrain.size; g += 500) {
@@ -95,7 +117,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   }
   ctx.stroke();
 
-  ctx.fillStyle = '#16180f';
+  ctx.fillStyle = '#6d6a62';
   for (const c of terrain.craters ?? []) {
     ctx.beginPath();
     ctx.arc(px(c), py(c), Math.max(1.2 * unit, c.radius * k), 0, Math.PI * 2);
@@ -103,13 +125,13 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   }
   for (const t of terrain.trenches ?? []) {
     path(ctx, t.points, px, py, false);
-    ctx.strokeStyle = '#14160e';
+    ctx.strokeStyle = '#3a342c';
     ctx.lineWidth = Math.max(1.6 * unit, t.width * k);
     ctx.stroke();
   }
 
   /* Roads: a dark casing under a pale dirt line, so they read on any field. */
-  for (const pass of [{ color: 'rgba(18,19,14,0.7)', extra: 2 * unit }, { color: '#b9a981', extra: 0 }]) {
+  for (const pass of [{ color: '#55524a', extra: 1.6 * unit }, { color: '#f3f2ec', extra: 0 }]) {
     for (const road of terrain.roads ?? []) {
       path(ctx, road.points, px, py, road.closed);
       ctx.strokeStyle = pass.color;
@@ -118,12 +140,12 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     }
   }
 
-  ctx.fillStyle = '#232d1c';
+  ctx.fillStyle = '#4a5149';
   for (const t of terrain.trees ?? []) {
     const r = Math.max(0.9 * unit, t.radius * k);
     ctx.fillRect(px(t) - r, py(t) - r, 2 * r, 2 * r);
   }
-  ctx.fillStyle = '#a39a86';
+  ctx.fillStyle = '#37302c';
   for (const h of terrain.houses ?? []) {
     const w = Math.max(2.5 * unit, h.sy * k);
     const d = Math.max(2.5 * unit, h.sx * k);
@@ -140,7 +162,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     const r = targetArea.radius * k;
     /* The line of flight, stopping at the circle. */
     const d = Math.hypot(tx - lx, ty - ly) || 1;
-    ctx.strokeStyle = 'rgba(216,184,74,0.55)';
+    ctx.strokeStyle = 'rgba(39,53,110,0.6)';
     ctx.lineWidth = 1 * unit;
     ctx.setLineDash([2 * unit, 5 * unit]);
     ctx.beginPath();
@@ -148,24 +170,17 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     ctx.lineTo(tx - ((tx - lx) / d) * Math.min(r, d), ty - ((ty - ly) / d) * Math.min(r, d));
     ctx.stroke();
 
-    ctx.beginPath();
-    ctx.arc(tx, ty, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(224,96,60,0.09)';
-    ctx.fill();
-    ctx.strokeStyle = RED;
-    ctx.lineWidth = 1.6 * unit;
-    ctx.setLineDash([9 * unit, 6 * unit]);
-    ctx.stroke();
     ctx.setLineDash([]);
-    const above = ty - r - 9 * unit > 12 * unit;
-    label(ctx, 'TARGET AREA', tx, above ? ty - r - 9 * unit : ty + r + 11 * unit, RED, 'center');
+    pencilCircle(ctx, tx, ty, r, unit);
+    const above = ty - r - 14 * unit > 12 * unit;
+    label(ctx, 'IN HERE, ROUGHLY', tx, above ? ty - r - 14 * unit : ty + r + 16 * unit, RED, 'center');
   }
 
   /* Launch point: a ring and an arrowhead along the drone's heading. */
   const hx = -Math.sin(launch.yaw);
   const hy = -Math.cos(launch.yaw);
-  ctx.strokeStyle = AMBER;
-  ctx.fillStyle = AMBER;
+  ctx.strokeStyle = PEN;
+  ctx.fillStyle = PEN;
   ctx.lineWidth = 1.6 * unit;
   ctx.beginPath();
   ctx.arc(lx, ly, 6 * unit, 0, Math.PI * 2);
@@ -180,12 +195,12 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   /* Beside the ring, away from the arrow; above it near the bottom edge,
    * where the scale bar is. */
   const low = ly > size - 60 * unit;
-  label(ctx, 'LAUNCH', lx + (right ? 12 : -12) * unit, ly + (low ? -24 : hy < 0 ? 14 : -14) * unit, AMBER, right ? 'left' : 'right');
+  label(ctx, 'YOU', lx + (right ? 12 : -12) * unit, ly + (low ? -24 : hy < 0 ? 14 : -14) * unit, PEN, right ? 'left' : 'right');
 
   /* North arrow, top right. */
   const nx = size - 24 * unit;
   const ny = 40 * unit;
-  ctx.fillStyle = 'rgba(14,16,13,0.6)';
+  ctx.fillStyle = PAPER;
   ctx.fillRect(nx - 14 * unit, ny - 30 * unit, 28 * unit, 52 * unit);
   ctx.fillStyle = INK;
   ctx.beginPath();
@@ -202,7 +217,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   const bar = 1000 * k;
   const bx = 16 * unit;
   const by = size - 18 * unit;
-  ctx.fillStyle = 'rgba(14,16,13,0.6)';
+  ctx.fillStyle = PAPER;
   ctx.fillRect(bx - 8 * unit, by - 20 * unit, bar + 16 * unit, 30 * unit);
   ctx.fillStyle = INK;
   ctx.fillRect(bx, by, bar / 2, 3 * unit);

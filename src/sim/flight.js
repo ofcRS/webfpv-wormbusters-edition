@@ -3,26 +3,53 @@
  * must happen per physics step: feeding sticks at the radio rate, re-aiming
  * the ground plane, stepping, keeping the two states the renderer
  * interpolates between, and turning what the craft touched into contact
- * events. Pure: no DOM, no Three.js, so missions can be tested under Bun.
+ * events. The men and the vehicle go on in the same steps, so they are
+ * solid where they are drawn. Pure: no DOM, no Three.js, so missions can be
+ * tested under Bun.
  *
  *   const flight = createFlight(sim);
- *   flight.load(terrain, vehicles);        upload the world
- *   flight.spawn({ x, y, yaw });           parked on the ground, disarmed
+ *   flight.load(terrain, vehicles, people);   upload the world; vehicles is
+ *                                             placeHunt's, people createPeople's
+ *   flight.spawn({ x, y, yaw }, { keepWorld });
+ *                                          a new bird, parked, disarmed. The
+ *                                          vehicle goes back to its start;
+ *                                          with keepWorld it and the men go
+ *                                          on from where they are. The men
+ *                                          are never rewound: a retry makes
+ *                                          new ones and loads again.
  *   flight.advance(steps, sticks, onContact);
+ *   flight.coast(ms);                      the world goes on with no bird up
+ *   flight.trigger();                      the player's own detonation: the
+ *                                          next advance reports it and stops
+ *                                          being asked. False with the motors
+ *                                          off, the charge is not live yet
+ *   flight.stopVehicle(slot);              it stands where it is from now on.
+ *                                          Done here by itself when a man
+ *                                          jumps off or it is struck
+ *
+ * The men are stepped every TICK_MS of world time, whether by advance or by
+ * coast, and take the physics slots after the vehicles. A dead man is not
+ * solid. A hunt has at most one vehicle, and stopping it stops the vehicle
+ * clock for good.
  *
  * CONTACT EVENTS, passed to onContact(event); return true to stop stepping
  * at once (the rest of the frame's steps are dropped):
  *   {
  *     type: 'contact',
- *     kind,       'ground' | 'tree' | 'house' | 'vehicle'
+ *     kind,       'ground' | 'tree' | 'house' | 'vehicle' | 'person'
+ *                 | 'shot'     a bullet has brought the bird down
+ *                 | 'trigger'  the player set it off
  *     speed,      m/s. Ground: the craft's speed before the touch. Tree or
  *                 house: closing speed. Vehicle: speed relative to the
- *                 vehicle's surface where it touched.
- *     crash,      true when speed >= CRASH_SPEED (vehicles: always true)
+ *                 vehicle's surface where it touched. Person: relative
+ *                 to him. Shot and trigger: the craft's speed.
+ *     crash,      true when speed >= CRASH_SPEED; always true for a
+ *                 vehicle, a person, a shot and the trigger
  *     time,       seconds since spawn
  *     pos,        { x, y, z } of the craft
  *     index,      tree or house: its index in terrain.trees / .houses
- *     vehicle,    vehicle: its slot (index in the targets array)
+ *     person,     person: whom it struck; shot: who fired
+ *     vehicle,    vehicle: its slot (index in the hunt's vehicles)
  *     part,       vehicle: 0 hull, 1 camera lens, 2 propeller
  *     point,      vehicle: { x, y, z } world contact point
  *     local,      vehicle: { along, across, up } the point in the vehicle's
@@ -35,13 +62,22 @@
  */
 
 import { STATE_DOUBLES, ST } from './sim.js';
-import { makeVehiclePoses, readVehiclePoses, readContacts, makeContactReport, readVehicleContacts, setVehicleClock } from './world.js';
-import { uploadWorld } from './upload.js';
+import { makeVehiclePoses, readVehiclePoses, readContacts, makeContactReport, readVehicleContacts, setVehicleClock, setMover, clearSlot } from './world.js';
+import { uploadWorld, seatVehicle } from './upload.js';
 import { createGroundAimer } from './ground.js';
 import { eulerFromQuat, quatFromYaw } from './attitude.js';
+import { bodyBox } from '../targets/body.js';
+import { VEHICLE_LAYOUT } from '../targets/layout.js';
 import { GRAVITY_SCALE, AIR_SCALE, RC_HZ, PARKED_HEIGHT, CRASH_SPEED, ARM_THROTTLE_LOW, ARM_THROTTLE_START } from '../config/flight.js';
 
 const RC_EVERY = Math.round(1000 / RC_HZ);
+/* The men are stepped this often, and their boxes moved. */
+export const TICK_MS = 20;
+/* Any kind of contact that is the end whatever its speed. */
+const ALWAYS_CRASH = new Set(['vehicle', 'person', 'shot', 'trigger']);
+/* The slowest the module drives a vehicle. A standing one is seated at this
+ * speed and its clock held, so it keeps its heading and its solid box. */
+const STANDING_SPEED = 0.1;
 const FLAT = { size: 0, heightAt: () => 0, roads: [], trees: [], houses: [] };
 
 export function makeTelemetry() {
@@ -65,7 +101,19 @@ export function createFlight(sim) {
   let onGround = true;
   let touching = false;
   let touchingVehicle = false;
+  let touchingPerson = false;
   let throttle = 0;
+  let vehicles = [];
+  let people = null;
+  /* World time in steps since load, and the vehicles' clock, which stops
+   * when one of them does. */
+  let worldStep = 0;
+  let clock = 0;
+  const standing = new Set();
+  let pulled = false;
+  let shotBy = null;
+  const drone = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, armed: false };
+  const box = {};
   let angleMode = false;
   const report = makeContactReport();
   const euler = { roll: 0, pitch: 0, heading: 0 };
@@ -75,7 +123,8 @@ export function createFlight(sim) {
      * (offsets in sim.js ST). The renderer interpolates prev -> curr. */
     prev: new Float64Array(STATE_DOUBLES),
     curr: new Float64Array(STATE_DOUBLES),
-    /* Slot i is vehicle i. Refreshed by advance and spawn. */
+    /* Slot i is vehicle i. Refreshed by advance, coast and spawn. A
+     * vehicle that stands has speed 0. */
     vehiclePoses: makeVehiclePoses(),
     /* 'wait-low': throttle must come down first. 'ready': raise throttle or
      * call arm(). 'armed': motors live. */
@@ -85,18 +134,28 @@ export function createFlight(sim) {
     get angleMode() { return angleMode; },
     get terrain() { return terrain; },
 
-    /* Upload a map and its vehicles (placeTargets' array). Call spawn after. */
-    load(nextTerrain, vehicles = []) {
+    /* Upload a map and who is on it. Call spawn after. */
+    load(nextTerrain, nextVehicles = [], nextPeople = null) {
       terrain = nextTerrain;
+      vehicles = nextVehicles;
+      people = nextPeople;
       world = uploadWorld(sim, terrain, vehicles);
       ground = createGroundAimer(sim, terrain);
+      worldStep = 0;
+      clock = 0;
+      standing.clear();
     },
 
-    /* Reset, park on the terrain at (x, y) facing yaw, motors held, vehicle
-     * clock back to zero. The same spawn always gives the same run. */
-    spawn({ x = 0, y = 0, yaw = 0 } = {}) {
+    /* Park on the terrain at (x, y) facing yaw, motors held. */
+    spawn({ x = 0, y = 0, yaw = 0 } = {}, { keepWorld = false } = {}) {
       sim.reset();
-      setVehicleClock(sim, 0);
+      if (!keepWorld) {
+        for (const slot of standing) seatVehicle(sim, slot, vehicles[slot]);
+        standing.clear();
+        worldStep = 0;
+        clock = 0;
+        setVehicleClock(sim, 0);
+      }
       const q = quatFromYaw(yaw);
       sim.setPose(x, y, terrain.heightAt(x, y) + PARKED_HEIGHT, q[0], q[1], q[2], q[3], true);
       ground.aim(x, y, true);
@@ -106,11 +165,15 @@ export function createFlight(sim) {
       onGround = true;
       touching = false;
       touchingVehicle = false;
+      touchingPerson = false;
+      pulled = false;
+      shotBy = null;
       throttle = 0;
       flight.armState = 'wait-low';
       sim.readInto(flight.curr);
       flight.prev.set(flight.curr);
-      readVehiclePoses(sim, flight.vehiclePoses);
+      readPoses();
+      placeMen();
     },
 
     /* Start the motors now. Refused (false) unless the throttle is low. */
@@ -127,6 +190,38 @@ export function createFlight(sim) {
       sim.holdMotors(true);
     },
 
+    trigger() {
+      if (!flight.armed) return false;
+      pulled = true;
+      return true;
+    },
+
+    stopVehicle(slot) {
+      if (standing.has(slot) || !vehicles[slot]) return;
+      readVehiclePoses(sim, flight.vehiclePoses);
+      seatVehicle(sim, slot, vehicles[slot], flight.vehiclePoses[slot].distance, STANDING_SPEED);
+      standing.add(slot);
+      clock = 0;
+      setVehicleClock(sim, 0);
+      readPoses();
+    },
+
+    coast(ms) {
+      for (let left = ms; left > 0;) {
+        const step = Math.min(left, TICK_MS - (worldStep % TICK_MS));
+        worldStep += step;
+        if (standing.size === 0) clock += step;
+        left -= step;
+        if (worldStep % TICK_MS === 0) {
+          setVehicleClock(sim, clock);
+          tick(null);
+        }
+      }
+      setVehicleClock(sim, clock);
+      readPoses();
+      if (people) people.ride(flight.vehiclePoses);
+    },
+
     setAngleMode(on) {
       angleMode = Boolean(on);
       sim.setAngleMode(angleMode);
@@ -140,7 +235,7 @@ export function createFlight(sim) {
       throttle = sticks.throttle;
       if (flight.armState === 'wait-low' && throttle < ARM_THROTTLE_LOW) flight.armState = 'ready';
       if (flight.armState === 'ready' && throttle > ARM_THROTTLE_START) flight.arm();
-      const watchWorld = world.shapes.length > 0 || world.vehicles > 0;
+      const watchWorld = world.shapes.length > 0 || world.vehicles > 0 || people !== null;
       let taken = 0;
       while (taken < steps) {
         if (step % RC_EVERY === 0) {
@@ -154,9 +249,18 @@ export function createFlight(sim) {
         sim.readInto(curr);
         step += 1;
         taken += 1;
+        worldStep += 1;
+        if (standing.size === 0) clock += 1;
+        if (worldStep % TICK_MS === 0) {
+          drone.x = curr[ST.X]; drone.y = curr[ST.Y]; drone.z = curr[ST.Z];
+          drone.vx = curr[ST.VX]; drone.vy = curr[ST.VY]; drone.vz = curr[ST.VZ];
+          drone.armed = flight.armed;
+          tick(drone);
+        }
         if (detectContacts(curr, watchWorld, onContact)) break;
       }
-      if (world.vehicles > 0) readVehiclePoses(sim, flight.vehiclePoses);
+      readPoses();
+      if (people) people.ride(flight.vehiclePoses);
       return taken;
     },
 
@@ -183,9 +287,42 @@ export function createFlight(sim) {
     },
   };
 
+  function readPoses() {
+    if (world.vehicles === 0) return;
+    readVehiclePoses(sim, flight.vehiclePoses);
+    for (const slot of standing) {
+      const pose = flight.vehiclePoses[slot];
+      pose.speed = 0; pose.vx = 0; pose.vy = 0; pose.vz = 0; pose.yawRate = 0;
+    }
+  }
+
+  /* TICK_MS of the men's lives, then their boxes. */
+  function tick(bird) {
+    if (standing.size > 0) setVehicleClock(sim, 0);
+    if (!people) return;
+    readPoses();
+    const shooter = people.step(TICK_MS / 1000, bird, flight.vehiclePoses);
+    if (shooter !== null) shotBy = shooter;
+    placeMen();
+  }
+
+  function placeMen() {
+    if (!people) return;
+    people.vehicles.forEach((v, slot) => {
+      if (v.stopped) flight.stopVehicle(slot);
+    });
+    people.list.forEach((p) => {
+      const slot = world.vehicles + p.id;
+      /* A man inside a vehicle's own box has none of his own. */
+      const inside = p.vehicle !== null && !VEHICLE_LAYOUT[vehicles[p.vehicle].type].open;
+      if (p.health === 'dead' || inside) clearSlot(sim, slot);
+      else setMover(sim, slot, bodyBox(p, box), p.speed * Math.cos(p.heading), p.speed * Math.sin(p.heading));
+    });
+  }
+
   function baseEvent(kind, speed, s) {
     return {
-      type: 'contact', kind, speed, crash: kind === 'vehicle' || speed >= CRASH_SPEED,
+      type: 'contact', kind, speed, crash: ALWAYS_CRASH.has(kind) || speed >= CRASH_SPEED,
       time: s[ST.T], pos: { x: s[ST.X], y: s[ST.Y], z: s[ST.Z] },
     };
   }
@@ -197,6 +334,13 @@ export function createFlight(sim) {
     let roofKind = null;
     let roofIndex = -1;
 
+    if (pulled || shotBy !== null) {
+      const event = baseEvent(pulled ? 'trigger' : 'shot', Math.hypot(s[ST.VX], s[ST.VY], s[ST.VZ]), s);
+      if (!pulled) event.person = shotBy;
+      pulled = false;
+      shotBy = null;
+      if (onContact && onContact(event) === true) return true;
+    }
     if (watchWorld) {
       if (world.vehicles > 0) {
         const hits = readVehicleContacts(sim);
@@ -206,6 +350,11 @@ export function createFlight(sim) {
         touchingVehicle = hits.length > 0;
       }
       readContacts(sim, report);
+      const struck = report.steps > 0 && report.vehicle >= world.vehicles ? report.vehicle - world.vehicles : -1;
+      if (struck >= 0 && !touchingPerson && onContact) {
+        stop = onContact(personEvent(people.list[struck], before, s)) === true || stop;
+      }
+      touchingPerson = struck >= 0;
       if (report.steps > 0 && report.shape >= 0) {
         const shape = world.shapes[report.shape];
         if (!touching && onContact) {
@@ -235,9 +384,19 @@ export function createFlight(sim) {
     return stop;
   }
 
+  function personEvent(p, before, s) {
+    const vx = p.speed * Math.cos(p.heading);
+    const vy = p.speed * Math.sin(p.heading);
+    const event = baseEvent('person', Math.hypot(before[ST.VX] - vx, before[ST.VY] - vy, before[ST.VZ]), s);
+    event.person = p.id;
+    return event;
+  }
+
   function vehicleEvent(hit, before, s) {
-    const pose = readVehiclePoses(sim, flight.vehiclePoses)[hit.slot];
-    const speed = Math.hypot(before[ST.VX] - hit.vx, before[ST.VY] - hit.vy, before[ST.VZ] - hit.vz);
+    readPoses();
+    const pose = flight.vehiclePoses[hit.slot];
+    const stands = standing.has(hit.slot);
+    const speed = Math.hypot(before[ST.VX] - (stands ? 0 : hit.vx), before[ST.VY] - (stands ? 0 : hit.vy), before[ST.VZ] - (stands ? 0 : hit.vz));
     const event = baseEvent('vehicle', speed, s);
     const dx = hit.x - pose.x;
     const dy = hit.y - pose.y;

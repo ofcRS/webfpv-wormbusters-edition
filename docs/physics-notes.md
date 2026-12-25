@@ -162,8 +162,9 @@ so the craft rotates exactly as before. Measured hover throttle, free air:
 - The body is an upright box on the road point under its centre. It takes the
   road's height but does not pitch or roll with the slope.
 - The clock is advanced by `sim_step`, also while the drone is held on the
-  ground, and is **not** reset by `sim_reset`. `flight.spawn` sets it to 0, so
-  a retry replays the same traffic.
+  ground, and is **not** reset by `sim_reset`. `flight.spawn` sets it to 0,
+  except with `keepWorld`, when the vehicle goes on from where it is. A
+  vehicle that has stopped is seated where it stands with its clock held.
 - Poses read after a step are the poses the next step's contacts use: what
   is drawn is what is hit.
 

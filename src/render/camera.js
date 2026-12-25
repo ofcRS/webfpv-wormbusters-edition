@@ -1,7 +1,8 @@
 /*
  * camera.js: put the FPV camera on the drone. Interpolates between the two
  * latest physics states so the picture is smooth at any frame rate, then
- * tilts the camera up from the airframe.
+ * tilts the camera up from the airframe. Also sets the field of view, which
+ * the spotter's camera (spottercam.js) changes.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -9,6 +10,7 @@
 import * as THREE from 'three';
 import { simPosToThree, simQuatToThree } from './frame.js';
 import { ST } from '../sim/sim.js';
+import { CAMERA_FOV_DEG } from '../config/flight.js';
 
 /* The lens sits this far above the centre of gravity, metres, so a parked
  * drone looks over the ground and not into it. */
@@ -48,4 +50,8 @@ export function poseFpvCamera(camera, prev, curr, alpha, tiltRad) {
   camera.position.add(up.set(0, LENS_UP, 0).applyQuaternion(body));
   /* The camera looks along -z; turning about its own +x raises the view. */
   camera.quaternion.copy(body).multiply(tilt.setFromAxisAngle(X_AXIS, tiltRad));
+  if (camera.fov !== CAMERA_FOV_DEG) {
+    camera.fov = CAMERA_FOV_DEG;
+    camera.updateProjectionMatrix();
+  }
 }

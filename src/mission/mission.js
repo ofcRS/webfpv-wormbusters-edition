@@ -1,183 +1,250 @@
 /*
- * mission.js: the mission as a pure state machine. No DOM, no Three.js, no
- * clock of its own, no Math.random(): it only sees the events it is handed.
+ * mission.js: the hunt as a pure state machine. No DOM, no Three.js, no
+ * clock of its own, no Math.random(): it only sees the events it is handed,
+ * and what they do to the men it does through `people`.
  *
- * INTERFACE (docs/interfaces.md, "Mission")
- *
- *   createMission({ seed, terrain, targets }) -> {
- *     state,        'briefing' | 'flying' | 'impact' | 'result'
- *     launch,       { x, y, yaw } where the drone is parked, physics frame,
- *                   yaw in radians counter-clockwise from +x
- *     targetArea,   { x, y, radius } for the briefing map, or null
- *     brief,        { count, types, distance, bearing, heading } for the
- *                   mission text (src/mission/plan.js), or null when the
- *                   map has no target
- *     result,       null until 'result', then the object described at
- *                   buildResult below
+ *   createMission({ seed, terrain, hunt, people, words }) -> {
+ *     state,        'briefing' | 'flying' | 'impact' | 'spotter' | 'next' |
+ *                   'result'
+ *     launch,       { x, y, yaw } where every bird is parked, physics frame
+ *     targetArea,   { x, y, radius } for the map
+ *     brief,        { kind, count, distance, bearing, intel }
+ *     birds,        { total, used, left }; used counts the one in the air
+ *     focus,        { x, y, z } the last detonation, for the spotter camera,
+ *                   or null
+ *     lastStrike,   how the last bird ended (buildStrike below), or null
+ *     result,       null until 'result' (buildResult below)
  *     dispatch(event) -> state
  *   }
+ * hunt is placeHunt's, people createPeople's. words is dossier.js
+ * ({ makeFile, closing, intelLine }); tests hand in their own.
  *
- * Events main.js sends:
- *   { type: 'launch' }            the player accepted the briefing
- *   { type: 'frame', time, telemetry, vehicles }
- *                                 once per rendered frame while 'flying' or
- *                                 'impact'. time is seconds of unpaused game
- *                                 time, so timers here need no clock.
- *                                 vehicles is flight.vehiclePoses (optional:
- *                                 without it a miss distance is estimated).
- *   { type: 'contact', ... }      from src/sim/flight.js, see there. Sent
- *                                 only while 'flying'.
- *   { type: 'abandon' }           the player gave the flight up (R)
+ * Events:
+ *   { type: 'launch' }       the next bird goes up: from 'briefing' and 'next'
+ *   { type: 'frame', time, telemetry }
+ *                            once per rendered frame in every state after the
+ *                            briefing. time is seconds of unpaused game time;
+ *                            telemetry matters only while 'flying'
+ *   { type: 'contact', ... } from src/sim/flight.js, see there
+ *   { type: 'capture', id }  the player accepts his surrender
+ *   { type: 'abandon' }      from 'flying' the bird is lost, on to 'next' or
+ *                            'result'; from 'next' the hunt is over
+ * Any other pairing of event and state changes nothing.
  *
- * THE RULES. One drone, one attempt. Touching a vehicle is a hit. Any other
- * contact the physics calls a crash is a miss. Lighter touches are ignored:
- * the drone may land, bounce and brush a branch. Giving up is a miss. A hit
- * or a crash holds 'impact' for IMPACT_SECONDS of static, then 'result';
- * giving up goes straight there, since nothing was struck.
- *
- * main.js stops the physics and shows static while state is 'impact', and
- * shows the result screen in 'result'. Retry and new seed build a new
- * mission; they are not events.
+ * THE RULES. Any hard contact, or the trigger, sets the warhead off there
+ * and then: the men are struck in the same call. A bird that is shot down
+ * falls without going off. Then IMPACT_SECONDS of 'impact' (static) and
+ * SPOTTER_SECONDS of 'spotter'; the world should go on through the second,
+ * and may through 'next' (flight.coast). Then 'next' if anyone is left and a
+ * bird is, else 'result'. The hunt is over when every man is dead or captured: a wounded
+ * man counts as alive until he has bled out, and if the last one does so
+ * while a bird is waiting or in the air, that ends it too.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { planMission } from './plan.js';
 import { describeHit } from './hitlocation.js';
-import { routePose } from '../targets/route.js';
+import * as dossier from './dossier.js';
 
-export const MISSION_STATES = Object.freeze(['briefing', 'flying', 'impact', 'result']);
-
-/* How long the static holds between the ending contact and the result. */
+export const BIRDS = 3;
 export const IMPACT_SECONDS = 1.0;
+export const SPOTTER_SECONDS = 6.0;
 
-/* Distance from a point to a vehicle's body box, metres; 0 inside it. */
-function distanceToBody(pos, pose, v) {
-  const dx = pos.x - pose.x;
-  const dy = pos.y - pose.y;
-  const along = Math.max(0, Math.abs(dx * pose.hx + dy * pose.hy) - v.length / 2);
-  const across = Math.max(0, Math.abs(dy * pose.hx - dx * pose.hy) - v.width / 2);
-  const up = pos.z - pose.z;
-  const vertical = Math.max(0, v.clearance - up, up - v.clearance - v.height);
-  return Math.hypot(along, across, vertical);
-}
+const SCENERY = new Set(['ground', 'tree', 'house']);
 
-export function createMission({ seed, terrain, targets }) {
-  const plan = planMission({ seed, terrain, targets });
-  const hasPrimary = targets.some((t) => t.primary);
+export function createMission({ seed, terrain, hunt, people, words = dossier }) {
+  const plan = planMission({ seed, terrain, hunt });
 
-  /* Flight log, kept from frame events. */
-  let armTime = null;       // sim seconds when the motors first ran
+  /* The whole hunt's log. */
+  let flightTime = 0;
+  let distance = 0;
+  let abandoned = false;
+  const strikes = [];
+  /* Which bird did it to him: person id -> bird number. */
+  const doneBy = new Map();
+  /* This bird's. */
+  let armTime = null;       // sim seconds when its motors first ran
   let lastTime = 0;         // sim seconds at the latest frame
-  let lastPos = null;       // drone position at the latest frame
-  let flown = 0;            // metres since launch (a parked drone adds none)
-  let poses = null;         // latest flight.vehiclePoses
-  let ending = null;        // the contact that ended the flight
-  let impactStart = null;   // game time of the first frame in 'impact'
+  let lastPos = null;
+  let stateSince = null;    // game time of the first frame in this state
 
   function track(pos) {
-    if (lastPos) flown += Math.hypot(pos.x - lastPos.x, pos.y - lastPos.y, pos.z - lastPos.z);
-    if (!lastPos) lastPos = { x: 0, y: 0, z: 0 };
-    lastPos.x = pos.x; lastPos.y = pos.y; lastPos.z = pos.z;
+    if (lastPos) distance += Math.hypot(pos.x - lastPos.x, pos.y - lastPos.y, pos.z - lastPos.z);
+    lastPos = { x: pos.x, y: pos.y, z: pos.z };
   }
 
-  /* The target nearest to where the flight ended: the briefed group if
-   * there is one, otherwise any vehicle. */
-  function nearestTarget(pos, time) {
+  const atLarge = (p) => p.health !== 'dead' && !p.captured;
+  const over = () => !people.list.some(atLarge);
+
+  function enter(state) {
+    mission.state = state;
+    stateSince = null;
+    if (state === 'result') mission.result = buildResult();
+  }
+
+  function launch() {
+    mission.birds.used += 1;
+    mission.birds.left -= 1;
+    armTime = null;
+    lastTime = 0;
+    lastPos = null;
+    enter('flying');
+  }
+
+  function endFlight(time) {
+    flightTime += armTime === null ? 0 : Math.max(0, time - armTime);
+  }
+
+  /* Metres from a point to the nearest man still at large, or null. */
+  function nearest(pos) {
     let best = null;
-    const estimate = {};
-    targets.forEach((v, slot) => {
-      if (hasPrimary && !v.primary) return;
-      let pose = poses && poses[slot] && poses[slot].on ? poses[slot] : null;
-      /* No poses handed in: where it would be at a steady top speed. */
-      if (!pose && terrain.roads[v.road]) pose = routePose(terrain.roads[v.road], v.startDistance + v.speed * time, estimate);
-      if (!pose) return;
-      const distance = distanceToBody(pos, pose, v);
-      if (!best || distance < best.distance) best = { distance, vehicle: slot, type: v.type };
-    });
+    for (const p of people.list) {
+      if (!atLarge(p)) continue;
+      const d = Math.hypot(p.x - pos.x, p.y - pos.y, p.z + p.height / 2 - pos.z);
+      if (best === null || d < best) best = d;
+    }
     return best;
   }
 
   /*
-   * The result object:
-   *   hit            true when a vehicle was struck
-   *   outcome        'hit' | 'miss' | 'abandoned'
-   *   vehicle, type  the struck vehicle's slot and type, else null
-   *   primary        true when it belongs to the briefed group
-   *   where          words for the place struck ('engine deck'), else null
-   *   verdict        'destroyed' | 'disabled' | 'damaged', else null
-   *   local, part    the contact point in the vehicle's frame and the part
-   *                  of the drone that touched (flight.js), else null
-   *   cause          a miss: 'ground' | 'tree' | 'house'; else null
-   *   nearest        a miss or abandon: { distance, vehicle, type } of the
-   *                  closest target's body, or null with no targets
-   *   impactSpeed    m/s at the ending contact (relative to the vehicle
-   *                  for a hit); 0 when abandoned
-   *   flightTime     seconds from the motors starting to the end
-   *   distance       metres flown
-   *   freeFlight     true when the map had no targets at all
+   * One bird's end:
+   *   bird          1, 2, 3
+   *   kind          'person' | 'vehicle' | 'ground' | 'tree' | 'house' |
+   *                 'trigger' | 'shot' | 'left' (abandoned)
+   *   impactSpeed   m/s; relative to what it struck
+   *   casualties    what people.wreck and people.blast returned: everyone
+   *                 near enough to notice, unhurt ones with after 'ok'
+   *   where, verdict   vehicle: the place struck and the damage, else null
+   *   cause         'ground' | 'tree' | 'house' when it struck that, else null
+   *   nearest       metres to the nearest man at large just before it went
+   *                 off, or null when there was none
    */
-  function buildResult(contact) {
-    const endTime = contact ? contact.time : lastTime;
-    const endPos = contact ? contact.pos : lastPos;
-    if (contact && contact.pos) track(contact.pos);
-    const result = {
-      hit: false, outcome: contact ? 'miss' : 'abandoned',
-      vehicle: null, type: null, primary: false, where: null, verdict: null, local: null, part: null,
-      cause: null, nearest: null,
-      impactSpeed: contact ? contact.speed : 0,
-      flightTime: Math.max(0, endTime - (armTime ?? (contact ? 0 : endTime))),
-      distance: flown,
-      freeFlight: targets.length === 0,
+  function buildStrike(contact) {
+    const strike = {
+      bird: mission.birds.used, kind: contact?.kind ?? 'left', impactSpeed: contact?.speed ?? 0,
+      casualties: [], where: null, verdict: null,
+      cause: contact && SCENERY.has(contact.kind) ? contact.kind : null, nearest: null,
     };
-    const struck = contact && contact.kind === 'vehicle' ? targets[contact.vehicle] : null;
-    if (struck) {
-      const hit = describeHit(struck, contact.local);
-      Object.assign(result, {
-        hit: true, outcome: 'hit', vehicle: contact.vehicle, type: struck.type,
-        primary: struck.primary === true || !hasPrimary,
-        where: hit.where, verdict: hit.verdict, local: { ...contact.local }, part: contact.part ?? null,
-      });
-    } else {
-      if (contact) result.cause = contact.kind;
-      if (endPos) result.nearest = nearestTarget(endPos, endTime);
+    const pos = contact?.pos ?? lastPos;
+    if (pos) strike.nearest = nearest(pos);
+    if (!contact || contact.kind === 'shot') return strike;
+    if (contact.kind === 'vehicle') {
+      const hit = describeHit(hunt.vehicles[contact.vehicle], contact.local);
+      strike.where = hit.where;
+      strike.verdict = hit.verdict;
+      strike.casualties.push(...people.wreck(contact.vehicle, hit.verdict, contact.point ?? pos));
     }
-    return result;
+    strike.casualties.push(...people.blast(pos, { direct: contact.kind === 'person' ? contact.person : null }));
+    for (const c of strike.casualties) if (c.after !== c.before) doneBy.set(c.id, strike.bird);
+    return strike;
+  }
+
+  function finishBird(contact) {
+    endFlight(contact ? contact.time : lastTime);
+    if (contact) {
+      track(contact.pos);
+      /* A bird that was shot down falls. */
+      const down = contact.kind === 'shot' ? terrain.heightAt(contact.pos.x, contact.pos.y) : contact.pos.z;
+      mission.focus = { x: contact.pos.x, y: contact.pos.y, z: down };
+    }
+    mission.lastStrike = buildStrike(contact);
+    strikes.push(mission.lastStrike);
+  }
+
+  const afterBird = () => enter(over() || mission.birds.left === 0 ? 'result' : 'next');
+
+  /*
+   *   outcome      'cleared'    every man dead or captured
+   *                'partial'    somebody dead, captured or wounded
+   *                'abandoned'  nobody touched, and the player walked away
+   *                'nothing'    nobody touched
+   *   kind, vehicle (its type, or null), birdsUsed, flightTime (s, motors
+   *   on, all birds), distance (m)
+   *   people       [{ id, fate, surrendered, how, bird, file }]
+   *                fate 'dead' | 'wounded' | 'captured' | 'escaped'; how
+   *                'direct' | 'blast' | 'vehicle' | 'bled' | null; bird the
+   *                one that did it, also to a man who bled out later
+   *   strikes      one per bird, in order
+   *   ledger, line from words.closing
+   */
+  function buildResult() {
+    const men = people.list.map((p) => ({
+      id: p.id,
+      fate: p.health === 'dead' ? 'dead' : p.captured ? 'captured' : p.health === 'wounded' ? 'wounded' : 'escaped',
+      surrendered: p.surrendered,
+      how: p.how,
+      bird: doneBy.get(p.id) ?? null,
+      file: words.makeFile(seed, p.id),
+    }));
+    let outcome = 'nothing';
+    if (over()) outcome = 'cleared';
+    else if (men.some((m) => m.fate !== 'escaped')) outcome = 'partial';
+    else if (abandoned) outcome = 'abandoned';
+    const result = { outcome, kind: hunt.kind, vehicle: hunt.vehicles[0]?.type ?? null, birdsUsed: mission.birds.used, flightTime, distance, people: men, strikes };
+    const { ledger, line } = words.closing(result, seed);
+    return { ...result, ledger, line };
+  }
+
+  function onFrame({ time, telemetry }) {
+    const { state } = mission;
+    stateSince ??= time;
+    if (state === 'flying') {
+      if (telemetry) {
+        if (armTime === null && telemetry.armed) armTime = telemetry.time;
+        lastTime = telemetry.time;
+        track(telemetry.pos);
+      }
+      if (over()) {
+        endFlight(lastTime);
+        enter('result');
+      }
+    } else if (state === 'impact') {
+      if (time - stateSince >= IMPACT_SECONDS) enter('spotter');
+    } else if (state === 'spotter') {
+      if (time - stateSince >= SPOTTER_SECONDS) afterBird();
+    } else if (state === 'next' && over()) {
+      enter('result');
+    }
   }
 
   const mission = {
     state: 'briefing',
     launch: plan.launch,
     targetArea: plan.targetArea,
-    brief: plan.brief,
+    brief: { ...plan.brief, intel: words.intelLine(hunt.kind, hunt.people.length, seed, hunt.vehicles[0]?.type ?? null) },
+    birds: { total: BIRDS, used: 0, left: BIRDS },
+    focus: null,
+    lastStrike: null,
     result: null,
+
     dispatch(event) {
       const { state } = mission;
-      if (event.type === 'launch') {
-        if (state === 'briefing') mission.state = 'flying';
-      } else if (event.type === 'frame') {
-        if (event.vehicles) poses = event.vehicles;
-        if (state === 'flying' && event.telemetry) {
-          const t = event.telemetry;
-          if (armTime === null && t.armed) armTime = t.time;
-          lastTime = t.time;
-          track(t.pos);
-        } else if (state === 'impact') {
-          if (impactStart === null) impactStart = event.time;
-          if (event.time - impactStart >= IMPACT_SECONDS) {
-            mission.result = buildResult(ending);
-            mission.state = 'result';
-          }
-        }
+      if (event.type === 'frame') {
+        onFrame(event);
+      } else if (event.type === 'launch') {
+        if (state === 'briefing' || state === 'next') launch();
       } else if (event.type === 'contact') {
-        if (state === 'flying' && (event.kind === 'vehicle' || event.crash)) {
-          ending = event;
-          mission.state = 'impact';
+        if (state === 'flying' && event.crash) {
+          finishBird(event);
+          enter('impact');
+        }
+      } else if (event.type === 'capture') {
+        if (state === 'flying' && people.capture(event.id)) {
+          doneBy.set(event.id, mission.birds.used);
+          if (over()) {
+            endFlight(lastTime);
+            enter('result');
+          }
         }
       } else if (event.type === 'abandon') {
         if (state === 'flying') {
-          mission.result = buildResult(null);
-          mission.state = 'result';
+          abandoned = true;
+          finishBird(null);
+          afterBird();
+        } else if (state === 'next') {
+          abandoned = true;
+          enter('result');
         }
       }
       return mission.state;

@@ -35,11 +35,6 @@ export function roadLength(road) {
   return table(road).length;
 }
 
-/* Length of the whole route: there and back on an open road. */
-export function routeLength(road) {
-  return road.closed ? roadLength(road) : 2 * roadLength(road);
-}
-
 /*
  * The pose at `distance` metres along the route:
  *   { x, y, z, hx, hy, back }

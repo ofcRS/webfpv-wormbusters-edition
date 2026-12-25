@@ -1,5 +1,7 @@
 /*
  * upload.js: hand a generated map and its vehicles to the physics module.
+ * The men on foot move every tick, so src/sim/flight.js puts them in the
+ * slots after the vehicles itself.
  * The one place that decides which collision shape each map object becomes.
  * Pure: no Three.js, runs under Bun.
  *
@@ -9,6 +11,8 @@
  *     roads,      number of roads uploaded (road i is terrain.roads[i])
  *     vehicles,   number of vehicles (vehicle i is in slot i)
  *   }
+ *   seatVehicle(sim, slot, vehicle, distance, speed)   put one vehicle at a
+ *                 distance along its route at vehicle clock 0
  *
  * Throws if the module refuses anything: a world the physics does not have
  * is one the drone flies through.
@@ -21,6 +25,12 @@ import { clearWorld, addBox, addCapsule, buildWorld, addRoad, addVehicle, setVeh
 /* How far a house box reaches below its ground height, so a house on a
  * slope leaves no gap under its downhill wall. */
 const HOUSE_FOOTING = 1.5;
+
+export function seatVehicle(sim, slot, v, distance = v.startDistance, speed = v.speed) {
+  addVehicle(sim, slot, v.road, {
+    offset: distance, speed, length: v.length, width: v.width, height: v.height, clearance: v.clearance,
+  });
+}
 
 export function uploadWorld(sim, terrain, vehicles = []) {
   if (terrain.roads.length > MAX_ROADS) throw new Error(`terrain has ${terrain.roads.length} roads, the module holds ${MAX_ROADS}`);
@@ -40,12 +50,7 @@ export function uploadWorld(sim, terrain, vehicles = []) {
   });
   buildWorld(sim);
   terrain.roads.forEach((road) => addRoad(sim, road.points, Boolean(road.closed)));
-  vehicles.forEach((v, slot) => {
-    addVehicle(sim, slot, v.road, {
-      offset: v.startDistance, speed: v.speed,
-      length: v.length, width: v.width, height: v.height, clearance: v.clearance,
-    });
-  });
+  vehicles.forEach((v, slot) => seatVehicle(sim, slot, v));
   setVehicleClock(sim, 0);
   return { shapes, roads: terrain.roads.length, vehicles: vehicles.length };
 }

@@ -1,0 +1,82 @@
+{
+  "tool": "codex image_gen via gpt-images",
+  "assets": [
+    {
+      "file": "phone.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one cheap smartphone with a cracked screen lying face up on a stained grey cloth, screen lit with blurred blank chat bubbles, a bent cigarette beside it. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97c-1f32-7271-aeee-4b84c99ed0d5",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 763136
+    },
+    {
+      "file": "drawing.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one folded and water-stained child's crayon drawing of a small house, a sun and three stick figures, unfolded on a stained grey cloth, one plain unmarked bank card beside it. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no real people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97c-1f32-7133-adb5-52a7f36dc6d3",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 753227
+    },
+    {
+      "file": "icon.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one small laminated paper saint icon with worn edges, one crushed cigarette packet with no markings and one plastic lighter, lying on a stained grey cloth. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97c-1f32-7812-9f5a-0c31ad317b41",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 810832
+    },
+    {
+      "file": "keys.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one ring with two flat keys and a car key fob, on top of a folded paper form with illegible grey lines, on a stained grey cloth. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97c-a393-7163-9d14-9d76318b4334",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 786514
+    },
+    {
+      "file": "tag.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one blank oval metal military tag on a cord, half a chocolate bar in torn plain foil and one spent rifle cartridge, on a stained grey cloth. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97c-b25b-72e2-832d-72597ebaade2",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 834802
+    },
+    {
+      "file": "gift.png",
+      "prompt": "Create one production-ready photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: an official gift to a bereaved family on a worn kitchen table with an oilcloth: one new boxed hand-cranked meat grinder with a blank box, one net sack of potatoes, one blank certificate in a cheap gold frame. Nobody in the room. Style: flash snapshot, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97d-03ea-7530-b885-29182a60e2cb",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "900x506 alpha=no",
+      "bytes": 802650
+    },
+    {
+      "file": "hero.png",
+      "prompt": "Create one production-ready README banner for a bleak anti-war FPV drone game. Landscape 1536x1024, opaque, full bleed. Subject: the view from an FPV drone a few metres up over a wide snow-covered steppe field with dead stubble poking through; exactly one lone soldier in a winter coat and rucksack stands small in the middle distance, seen from behind, his head turned to look back over his shoulder toward the camera, a single line of his footprints leading from the bottom of the frame to him; bare tree line on the horizon. Style: gritty painted illustration with analog video character: soft focus, film grain, slight purple and green chroma noise, faint scan lines, wide-angle curvature. Palette: dirty white, cold grey, khaki. Mood: quiet, tense, lonely. Constraints: no words or letters, no display overlay, no blood, no flags, no insignia, no logos, no recognisable face, no second person.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2a97d-50e3-7572-b017-f6ec4c1c25a2",
+      "generated_at": "2026-12-24T19:18:53.704Z",
+      "pixels": "1536x1024 alpha=no",
+      "bytes": 2770489
+    }
+  ]
+}

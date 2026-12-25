@@ -82,6 +82,29 @@ test('tank: the roof, the engine deck and the rear kill it, the front does not',
   ]);
 });
 
+test('motorcycle: there is nothing on it that is not the riders', () => {
+  check('moto', ({ top, nose, side }) => [
+    [[0.1, 0.1, top], 'the riders', 'destroyed'],
+    [[nose, 0.0, 0.7], 'front wheel', 'destroyed'],
+    [[-nose, 0.0, 1.0], 'pillion', 'destroyed'],
+    [[0.6, side, 0.9], 'fuel tank, left side', 'destroyed'],
+    [[-0.2, -side, 0.5], 'engine, right side', 'destroyed'],
+    [[-0.2, -side, 1.2], 'the riders, right side', 'destroyed'],
+  ]);
+});
+
+test('van: thin everywhere, only the wheels just stop it', () => {
+  check('van', ({ top, nose, side }) => [
+    [[1.2, 0.2, top], 'cab roof', 'destroyed'],
+    [[-0.8, 0.2, top], 'cabin roof', 'destroyed'],
+    [[nose, 0.0, 1.4], 'windscreen', 'destroyed'],
+    [[-nose, 0.0, 1.4], 'back doors', 'destroyed'],
+    [[1.2, side, 1.4], 'left door', 'destroyed'],
+    [[-0.8, -side, 1.4], 'cabin, right side', 'destroyed'],
+    [[0.5, side, 0.6], 'wheels, left side', 'disabled'],
+  ]);
+});
+
 test('every rule names a place and a known verdict, and every face has a catch-all', () => {
   for (const [type, rules] of Object.entries(DAMAGE_RULES)) {
     expect(VEHICLE_TYPES[type]).toBeDefined();

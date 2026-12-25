@@ -23,29 +23,29 @@ const throwing = {
   setItem() { throw new Error('QuotaExceededError'); },
 };
 
-test('defaults: analog look on, fill the window, the configured tilt', () => {
-  expect(DEFAULTS).toEqual({ videoLook: true, letterbox: false, cameraTiltDeg: CAMERA_TILT_DEG });
+test('defaults: analog look on, a 4:3 frame, the configured tilt, sound', () => {
+  expect(DEFAULTS).toEqual({ videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true });
   expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);
 });
 
 test('changes are stored and read back by the next session', () => {
   const storage = memoryStorage();
   const a = createSettings(storage);
-  a.set({ videoLook: false, cameraTiltDeg: 40 });
+  a.set({ videoLook: false, cameraTiltDeg: 40, sound: false });
   expect(Object.keys(storage.data).length).toBe(1);
   const b = createSettings(storage);
-  expect(b.values).toEqual({ videoLook: false, letterbox: false, cameraTiltDeg: 40 });
+  expect(b.values).toEqual({ videoLook: false, letterbox: true, cameraTiltDeg: 40, sound: false });
 });
 
 test('subscribers hear the current values at once and every change after', () => {
   const s = createSettings(memoryStorage());
   const seen = [];
   s.subscribe((v) => seen.push(v));
-  s.set({ letterbox: true });
-  expect(seen).toEqual([DEFAULTS, { ...DEFAULTS, letterbox: true }]);
+  s.set({ letterbox: false });
+  expect(seen).toEqual([DEFAULTS, { ...DEFAULTS, letterbox: false }]);
   /* What a subscriber gets is its own copy. */
-  seen[1].letterbox = false;
-  expect(s.values.letterbox).toBe(true);
+  seen[1].letterbox = true;
+  expect(s.values.letterbox).toBe(false);
 });
 
 test('storage that throws on every call: defaults, and changes still apply', () => {
@@ -85,8 +85,8 @@ test('stored rubbish is repaired field by field', () => {
   expect(loadSettings(memoryStorage({ [key]: '{not json' }))).toEqual(DEFAULTS);
   expect(loadSettings(memoryStorage({ [key]: '"a string"' }))).toEqual(DEFAULTS);
   expect(loadSettings(memoryStorage({ [key]: 'null' }))).toEqual(DEFAULTS);
-  expect(sanitize({ videoLook: 'no', letterbox: true, cameraTiltDeg: '45', extra: 1 }))
-    .toEqual({ videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG });
+  expect(sanitize({ videoLook: 'no', letterbox: false, cameraTiltDeg: '45', sound: 0, extra: 1 }))
+    .toEqual({ videoLook: true, letterbox: false, cameraTiltDeg: CAMERA_TILT_DEG, sound: true });
   expect(sanitize({ cameraTiltDeg: 500 }).cameraTiltDeg).toBe(TILT_MAX_DEG);
   expect(sanitize({ cameraTiltDeg: -5 }).cameraTiltDeg).toBe(TILT_MIN_DEG);
   expect(sanitize({ cameraTiltDeg: NaN }).cameraTiltDeg).toBe(CAMERA_TILT_DEG);

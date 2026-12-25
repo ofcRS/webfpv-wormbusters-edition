@@ -4,7 +4,7 @@
  * INTERFACE (docs/interfaces.md, "Briefing and result screens")
  *
  *   createBriefing(container) -> {
- *     show({ mission, terrain, targets, seed, onLaunch }),
+ *     show({ mission, terrain, seed, onLaunch }),
  *     hide(),
  *   }
  *
@@ -12,37 +12,29 @@
  * accepts; main.js then sends the mission { type: 'launch' }. main.js also
  * calls onLaunch on Enter. container is the #screens element.
  *
- * Everything shown comes from mission.launch, mission.targetArea and
- * mission.brief; the targets array is not read, so the screen cannot give
- * a vehicle's position away.
+ * Everything shown comes from mission.launch, mission.targetArea,
+ * mission.brief and mission.birds. The hunt itself is never read, so the
+ * screen cannot give anyone's position away.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { el, makeScreen } from './dom.js';
 import { drawBriefingMap } from './briefingmap.js';
-import { TYPE_WORDS, compassPoint, pad } from './words.js';
+import { whoWords, numberWord, compassPoint, metres, pad } from './words.js';
 
 const CONTROLS = [
-  ['RADIO', 'throttle down, then raise it to arm'],
-  ['W / S', 'throttle'],
-  ['A / D', 'yaw'],
-  ['ARROWS', 'pitch and roll'],
+  ['W S', 'throttle'],
+  ['A D', 'yaw'],
+  ['ARROWS', 'pitch, roll'],
   ['SPACE', 'arm, disarm'],
-  ['M', 'acro / angle'],
-  ['ESC', 'pause, calibrate sticks'],
-  ['R', 'abandon the flight'],
+  ['F', 'set it off'],
+  ['T', 'thermal camera'],
+  ['E', 'take a man who gives up'],
+  ['M', 'acro, angle'],
+  ['R', 'give the bird up'],
+  ['ESC', 'pause, radio sticks'],
 ];
-
-/* 'tank, 2 APCs' from ['tank', 'apc', 'apc']. */
-function composition(types) {
-  const counts = new Map();
-  for (const t of types) counts.set(t, (counts.get(t) ?? 0) + 1);
-  return [...counts].map(([type, n]) => {
-    const words = TYPE_WORDS[type] ?? { one: type, many: `${type}s` };
-    return n === 1 ? words.one : `${n} ${words.many}`;
-  }).join(', ');
-}
 
 function rows(list, pairs) {
   list.replaceChildren(...pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
@@ -50,22 +42,21 @@ function rows(list, pairs) {
 
 export function createBriefing(container) {
   const canvas = el('canvas', { className: 'brief-map' });
-  const stamp = el('p', { className: 'stamp' });
-  const order = el('dl', { className: 'facts' });
-  const text = el('p', { className: 'order-text' });
-  const controls = el('dl', { className: 'facts keys' });
+  const number = el('p', { className: 'form-no' });
+  const intel = el('p', { className: 'intel' });
+  const order = el('dl', { className: 'form' });
+  const controls = el('dl', { className: 'form keys' });
   rows(controls, CONTROLS);
   const launch = el('button', { className: 'go' }, 'LAUNCH', el('kbd', {}, 'ENTER'));
   const screen = makeScreen(
-    container, 'Strike order',
-    el('div', { className: 'sheet-body' },
-      el('div', { className: 'map-frame' }, canvas),
-      el('div', { className: 'orders' },
-        stamp, order, text,
-        el('h2', {}, 'Controls'), controls,
-        launch)),
+    container, 'Order',
+    el('div', { className: 'paper map-sheet' }, canvas),
+    el('div', { className: 'paper order-sheet' },
+      number, intel, order,
+      el('h2', {}, 'If nobody showed you'), controls,
+      launch),
   );
-  screen.panel.classList.add('sheet');
+  screen.panel.classList.add('desk', 'briefing');
   screen.panel.parentElement.classList.add('opaque');
 
   let shown = null;
@@ -80,28 +71,15 @@ export function createBriefing(container) {
 
   return {
     show({ mission, terrain, seed, onLaunch }) {
-      const { brief, targetArea, launch: lp } = mission;
-      stamp.textContent = `MISSION ${pad(seed, 6)} / ONE DRONE / ONE ATTEMPT`;
-      const from = `${Math.abs(Math.round(lp.x))} m ${lp.x >= 0 ? 'N' : 'S'}, ${Math.abs(Math.round(lp.y))} m ${lp.y > 0 ? 'W' : 'E'} of map centre`;
-      if (brief) {
-        const many = brief.count > 1;
-        rows(order, [
-          ['TARGET', many ? `Convoy of ${brief.count}: ${composition(brief.types)}` : `Single ${composition(brief.types)}`],
-          ['MOVING', `${compassPoint(brief.heading)} by road`],
-          ['AREA', `${(brief.distance / 1000).toFixed(1)} km, bearing ${pad(Math.round(brief.bearing) % 360, 3)}`],
-          ['RADIUS', `${targetArea.radius} m`],
-          ['LAUNCH', `${from}, facing the area`],
-        ]);
-        text.textContent = `${many ? 'A convoy was' : 'A vehicle was'} reported on the road inside the marked area. `
-          + `It will not be where the circle is centred. Find it, pick your angle, dive. `
-          + `Any contact with a vehicle counts. Hitting the ground, a tree or a house ends the flight.`;
-      } else {
-        rows(order, [
-          ['TARGET', 'None reported'],
-          ['LAUNCH', from],
-        ]);
-        text.textContent = 'No roads, no traffic: nothing to strike on this map. Free flight. A crash still ends it.';
-      }
+      const { brief, targetArea, birds } = mission;
+      number.textContent = `Hunt ${pad(seed, 6)}`;
+      intel.textContent = brief.intel;
+      rows(order, [
+        ['Who', whoWords(brief.kind, brief.count)],
+        ['Where', `${metres(brief.distance)} ${compassPoint(brief.bearing)}, bearing ${pad(Math.round(brief.bearing) % 360, 3)}`],
+        ['Circle', `${targetArea.radius} m, drawn by hand`],
+        ['Birds', numberWord(birds?.total ?? 3)],
+      ]);
       launch.onclick = () => onLaunch();
       screen.show();
       shown = { terrain, mission };

@@ -12,6 +12,8 @@
  *   buildWorld(sim)                 files the shapes; nothing collides before
  *   addRoad ...                     after clearWorld, any time
  *   addVehicle ...                  onto an uploaded road
+ *   setMover                        a plain moving box, set again each time
+ *                                   it moves
  * then, each step or frame:
  *   readVehiclePoses, readContacts, readVehicleContacts
  *
@@ -160,8 +162,19 @@ export function addVehicle(sim, slot, road, v) {
   if (code !== 0) throw new Error(`sim_world_vehicle refused slot ${slot} on road ${road}: ${code}`);
 }
 
-/* Take the vehicle in a slot away. */
-export function removeVehicle(sim, slot) {
+/*
+ * A solid box that is put where the caller says, in one of the same 64
+ * slots: a man on foot. box is { x0, y0, z0, x1, y1, z1 }, axis aligned;
+ * vx, vy its velocity, which a contact reads. It shows up in readContacts as
+ * `vehicle: slot`, not in readVehicleContacts or readVehiclePoses.
+ */
+export function setMover(sim, slot, box, vx = 0, vy = 0, e = 0.05, mu = 0.8) {
+  const code = sim.e.sim_world_mover(slot, box.x0, box.y0, box.z0, box.x1, box.y1, box.z1, vx, vy, 0, e, mu);
+  if (code !== 0) throw new Error(`sim_world_mover refused slot ${slot}: ${code}`);
+}
+
+/* Empty a slot, vehicle or box. */
+export function clearSlot(sim, slot) {
   sim.e.sim_world_mover(slot, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 }
 
@@ -225,13 +238,13 @@ export function makeContactReport() {
 
 /*
  * What the craft touched since the last call, then cleared in the module.
- * Covers boxes, capsules and vehicles, NOT the ground plane (see
+ * Covers boxes, capsules, vehicles and movers, NOT the ground plane (see
  * sim.groundContacts).
  *   steps         steps with any obstacle contact (0: nothing touched)
  *   closingSpeed  largest closing speed, m/s
  *   deltaV        largest CG velocity change in one step, m/s
  *   shape         shape index of that hit, or -1
- *   vehicle       vehicle slot of that hit, or -1
+ *   vehicle       vehicle or mover slot of that hit, or -1
  *   nx, ny, nz    its normal, out of the solid
  *   propSteps, frameSteps   steps with a prop / frame or lens contact
  *   depth         deepest penetration, m

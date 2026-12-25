@@ -49,6 +49,12 @@ export const CRASH_SPEED = 5.0;
 export const ARM_THROTTLE_LOW = 0.05;
 export const ARM_THROTTLE_START = 0.08;
 
-/* FPV camera: uptilt in degrees and vertical field of view in degrees. */
-export const CAMERA_TILT_DEG = 30;
-export const CAMERA_FOV_DEG = 110;
+/*
+ * FPV camera: uptilt and vertical field of view, degrees. A racer's lens
+ * (110) leaves a man a speck until the last second; the published footage
+ * is shot through something narrower. The narrower the lens, the less uptilt
+ * keeps the ground in the picture: at these two the horizon of a hovering
+ * drone lies half way down the lower half, where 30 and 110 had it.
+ */
+export const CAMERA_TILT_DEG = 20;
+export const CAMERA_FOV_DEG = 88;

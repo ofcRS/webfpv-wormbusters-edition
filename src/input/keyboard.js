@@ -54,10 +54,16 @@ export function createKeyboard(target) {
     sample(dt) {
       return stepKeyboard(sticks, held, dt);
     },
-    /* Centre everything and cut the throttle (on reset, pause, blur). */
-    clear() {
+    /* Hands off: centre the sticks. The throttle stays where it was left,
+     * so a bird paused in the air is still in the air after. */
+    release() {
       held.clear();
-      sticks.roll = 0; sticks.pitch = 0; sticks.yaw = 0; sticks.throttle = 0;
+      sticks.roll = 0; sticks.pitch = 0; sticks.yaw = 0;
+    },
+    /* The same, and the throttle cut: for a bird that is parked. */
+    clear() {
+      kb.release();
+      sticks.throttle = 0;
     },
   };
   target.addEventListener('keydown', (ev) => {

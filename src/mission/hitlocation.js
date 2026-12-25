@@ -35,7 +35,7 @@ function inside(range, value) {
 
 /*
  * describeHit(vehicle, local) -> { where, verdict, face }
- * vehicle: an entry of placeTargets' array (type and body box).
+ * vehicle: an entry of placeHunt's `vehicles` (type and body box).
  */
 export function describeHit(vehicle, local) {
   const face = hitFace(local, vehicle);

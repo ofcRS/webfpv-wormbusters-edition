@@ -1,11 +1,15 @@
 /*
- * groundtexture.js: the three textures the ground is drawn with, painted on
+ * groundtexture.js: the textures the ground is drawn with, painted on
  * canvases from the map data. Nothing is downloaded.
  *
- *   paintGroundMap(terrain)   colour of the whole map at about 1 m a texel:
- *                             the field patchwork, tramlines, belts, yards,
- *                             roads, trench spoil and crater scars. What the
- *                             land looks like from 30 m up and above.
+ *   paintGroundMap(terrain)   colour of the whole map at about 1 m a texel,
+ *                             as it would be without snow: the field
+ *                             patchwork, tramlines, belts, yards, roads,
+ *                             trench spoil and crater scars.
+ *   paintCover(terrain)       what lies on it (data, not colour), at 2 m a
+ *                             texel: R how much snow, G how thick the dead
+ *                             weeds stand, B how tall (full: scrub too). The shader breaks the
+ *                             snow into patches, weedmesh.js plants by G, B.
  *   paintGroundMask(terrain)  what kind of close-up detail each place gets
  *                             (data, not colour): R furrows running along
  *                             map x, G furrows along map y, B how rough.
@@ -26,6 +30,7 @@ import { hash2 } from '../world/noise.js';
 
 const MAP_PIXELS = 4096;
 const MASK_PIXELS = 1024;
+const COVER_PIXELS = 2048;
 const DETAIL_PIXELS = 512;
 
 const v = new THREE.Vector3();
@@ -87,7 +92,7 @@ function bounds(polygon) {
 /* Lighter (amount > 0) or darker: towards dry straw, or towards black. */
 function shade(hex, amount) {
   const c = new THREE.Color(hex);
-  const out = amount >= 0 ? c.lerp(new THREE.Color(0xc9b88f), amount) : c.lerp(new THREE.Color(0x000000), -amount);
+  const out = amount >= 0 ? c.lerp(new THREE.Color(0xa8966c), amount) : c.lerp(new THREE.Color(0x000000), -amount);
   return `#${out.getHexString()}`;
 }
 
@@ -131,13 +136,13 @@ function paintFieldLines(ctx, field, rng) {
   if (field.kind === 'ploughed') {
     const pass = rng.range(9, 14);
     lines(pass, pass / 2, '#000000', 0.07);
-    lines(pass * 3.7, 1.6, '#6b5d4c', 0.25);
+    lines(pass * 3.7, 1.6, '#5a4b3b', 0.3);
   } else if (field.kind === 'stubble') {
-    lines(rng.range(18, 24), 1.3, '#5f553c', 0.35);
-    lines(rng.range(5, 7), 2.2, '#b5a77c', 0.12);
+    lines(rng.range(18, 24), 1.3, '#463c2a', 0.4);
+    lines(rng.range(5, 7), 2.2, '#a08f66', 0.15);
   } else if (field.kind === 'unharvested') {
     lines(rng.range(5, 7), 2.4, '#2e261c', 0.18);
-    lines(rng.range(28, 40), 2, '#8a7b5c', 0.22);
+    lines(rng.range(28, 40), 2, '#6f6044', 0.25);
   }
   /* Uneven growth, wet hollows, patches the drill missed. */
   const patches = field.kind === 'fallow' ? 40 : field.kind === 'unharvested' ? 22 : 10;
@@ -146,7 +151,7 @@ function paintFieldLines(ctx, field, rng) {
     const z = rng.range(b.z0, b.z1);
     const r = rng.range(8, 45);
     const g = ctx.createRadialGradient(x, z, 0, x, z, r);
-    const tint = rng.chance(0.5) ? '0,0,0' : '190,175,130';
+    const tint = rng.chance(0.5) ? '0,0,0' : '150,132,92';
     g.addColorStop(0, `rgba(${tint},${rng.range(0.06, 0.16).toFixed(3)})`);
     g.addColorStop(1, `rgba(${tint},0)`);
     ctx.fillStyle = g;
@@ -220,7 +225,8 @@ export function paintGroundMap(terrain) {
     traceLine(ctx, road.points, 4);
     stroke(ctx, GROUND.roadVerge, road.width + 5, 0.55);
     stroke(ctx, GROUND.road, road.width + 0.5);
-    stroke(ctx, GROUND.roadCrown, road.width * 0.28, 0.6);
+    stroke(ctx, GROUND.roadRut, road.width * 0.62, 0.8);
+    stroke(ctx, GROUND.roadCrown, road.width * 0.28, 0.8);
   }
 
   for (const trench of terrain.trenches) {
@@ -237,8 +243,8 @@ export function paintGroundMap(terrain) {
     g.addColorStop(0, GROUND.scorch);
     g.addColorStop(0.3, GROUND.scorch);
     g.addColorStop(0.42, GROUND.ejecta);
-    g.addColorStop(0.62, 'rgba(90,77,63,0.55)');
-    g.addColorStop(1, 'rgba(90,77,63,0)');
+    g.addColorStop(0.62, 'rgba(53,43,34,0.7)');
+    g.addColorStop(1, 'rgba(53,43,34,0)');
     ctx.fillStyle = g;
     ctx.fillRect(v.x - reach, v.z - reach, 2 * reach, 2 * reach);
   }
@@ -302,6 +308,124 @@ export function paintGroundMask(terrain) {
   return texture;
 }
 
+/* The wind that laid the snow: from the west-north-west on every map, as a
+ * Three.js x, z unit vector pointing downwind. */
+export const WIND = { x: 0.9, z: 0.436 };
+
+/* Per field kind: snow cover, weed density, weed height, all 0..255. */
+const COVER = {
+  fallow: [152, 170, 120],
+  ploughed: [112, 22, 70],
+  stubble: [168, 205, 45],
+  unharvested: [134, 240, 215],
+};
+
+export function paintCover(terrain) {
+  const size = terrain.size;
+  const half = size / 2;
+  const rng = createRng(terrain.seed, 'snow-cover');
+  const { canvas, ctx } = mapCanvas(COVER_PIXELS, size);
+  const rgb = ([r, g, b]) => `rgb(${r},${g},${b})`;
+  ctx.fillStyle = rgb(COVER.fallow);
+  ctx.fillRect(-half, -half, size, size);
+  for (const field of terrain.fields) {
+    const [snow, density, height] = COVER[field.kind] ?? COVER.fallow;
+    tracePolygon(ctx, field.polygon);
+    ctx.fillStyle = rgb([Math.round(snow + ((field.tone ?? 0.5) - 0.5) * 40), density, height]);
+    ctx.fill();
+    stroke(ctx, ctx.fillStyle, 1.5);
+  }
+
+  /* Where the wind scoured and where it laid down, across everything, long
+   * downwind. Lightens and darkens the snow channel only. */
+  ctx.save();
+  for (let i = 0; i < 1500; i += 1) {
+    const x = rng.range(-half, half);
+    const z = rng.range(-half, half);
+    const r = rng.range(6, 40);
+    const more = rng.chance(0.5);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, r);
+    const a = rng.range(0.1, 0.34).toFixed(3);
+    ctx.globalCompositeOperation = more ? 'lighter' : 'multiply';
+    g.addColorStop(0, more ? `rgba(90,0,0,${a})` : `rgba(110,255,255,${a})`);
+    g.addColorStop(1, more ? 'rgba(90,0,0,0)' : 'rgba(110,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.save();
+    ctx.translate(x, z);
+    ctx.rotate(Math.atan2(WIND.z, WIND.x));
+    ctx.scale(rng.range(1.6, 3.2), 0.8);
+    ctx.fillRect(-r, -r, 2 * r, 2 * r);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  /* A stroke shifted downwind and upwind of the thing that made it. */
+  const beside = (points, off, style, width, alpha) => {
+    ctx.save();
+    ctx.translate(WIND.x * off, WIND.z * off);
+    traceLine(ctx, points);
+    stroke(ctx, style, width, alpha);
+    ctx.restore();
+  };
+  for (const line of terrain.treeLines ?? []) {
+    /* Drifts in the lee, and a ragged weedy strip under the trees. */
+    beside(line.points, line.width * 0.75 + 5, 'rgb(236,120,90)', 9, 0.4);
+    beside(line.points, line.width * 0.75 + 3, 'rgb(250,120,90)', 5, 0.5);
+    traceLine(ctx, line.points);
+    stroke(ctx, 'rgb(136,235,190)', line.width + 1);
+    stroke(ctx, 'rgb(112,235,255)', line.width * 0.75);
+  }
+  for (const village of terrain.villages ?? []) {
+    for (const yard of village.yards) {
+      tracePolygon(ctx, yard);
+      ctx.fillStyle = 'rgb(172,95,85)';
+      ctx.fill();
+    }
+  }
+  for (const h of terrain.houses) {
+    simPosToThree(h.x, h.y, 0, v);
+    ctx.fillStyle = 'rgb(240,20,60)';
+    ctx.globalAlpha = 0.85;
+    ctx.fillRect(v.x - h.sy / 2 + WIND.x * 3.5, v.z - h.sx / 2 + WIND.z * 3.5, h.sy, h.sx);
+    ctx.globalAlpha = 0.5;
+    ctx.fillStyle = 'rgb(86,20,40)';
+    ctx.fillRect(v.x - h.sy / 2 - 2.2, v.z - h.sx / 2 - 2.2, h.sy + 3.4, h.sx + 3.4);
+    ctx.globalAlpha = 1;
+  }
+
+  for (const road of terrain.roads) {
+    traceLine(ctx, road.points, 4);
+    stroke(ctx, 'rgb(150,200,130)', road.width + 7, 0.8);
+    stroke(ctx, 'rgb(196,0,0)', road.width + 2.5);
+    stroke(ctx, 'rgb(150,0,0)', road.width * 0.7);
+  }
+  for (const trench of terrain.trenches) {
+    traceLine(ctx, trench.points);
+    stroke(ctx, 'rgb(112,40,50)', trench.width + 6, 0.75);
+    stroke(ctx, 'rgb(104,0,0)', trench.width + 3);
+  }
+  for (const c of terrain.craters) {
+    simPosToThree(c.x, c.y, 0, v);
+    /* Dirt thrown over the snow, further than the hole is wide. */
+    const reach = c.radius * 3.4;
+    const g = ctx.createRadialGradient(v.x, v.z, 0, v.x, v.z, reach);
+    g.addColorStop(0, 'rgba(20,0,0,1)');
+    g.addColorStop(0.3, 'rgba(24,0,0,1)');
+    g.addColorStop(0.5, 'rgba(76,20,30,0.7)');
+    g.addColorStop(1, 'rgba(110,80,60,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(v.x - reach, v.z - reach, 2 * reach, 2 * reach);
+  }
+  ctx.strokeStyle = rgb(COVER.fallow);
+  ctx.lineWidth = 24;
+  ctx.lineJoin = 'miter';
+  ctx.strokeRect(-half, -half, size, size);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.NoColorSpace;
+  return texture;
+}
+
 /* Value noise that repeats every `period` lattice cells. */
 function tileNoise(seed, x, y, period) {
   const fx = Math.floor(x);
@@ -335,7 +459,9 @@ export function paintDetail(seed) {
       /* B: scattered clods and stones, a hand across. */
       const clod = tileNoise(s2 + 11, x / 8, y / 8, n / 8) * (0.7 + 0.3 * speck);
       data[i + 2] = Math.round(255 * Math.min(1, Math.max(0, (clod - 0.66) / 0.1)));
-      data[i + 3] = 255;
+      /* A: tufts, sharper than R, for weeds through the snow. */
+      const tuft = 0.6 * tileNoise(s1 + 31, x / 5, y / 5, Math.round(n / 5)) + 0.4 * tileNoise(s1 + 37, x / 32, y / 32, n / 32);
+      data[i + 3] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + (tuft - 0.5) * 2)));
     }
   }
   const texture = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);

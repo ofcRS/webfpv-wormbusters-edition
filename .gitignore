@@ -2,3 +2,7 @@
 node_modules/
 .DS_Store
 .worktrees/
+
+# Image-model originals: the shipped copies are in assets/ and docs/media/
+branding/hunt/*.png
+branding/hunt/preview.html

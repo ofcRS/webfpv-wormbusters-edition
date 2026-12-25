@@ -1,14 +1,17 @@
 # Module interfaces
 
-One page for everyone building on stage 1. Each stub file repeats its own
-interface in its header; this page is the map and the rules between them.
+The map of the modules and the rules between them. Every file repeats its
+own interface in its header comment, in more detail; where the two disagree,
+the header is right and this page is a bug. The game design is in
+`docs/superpowers/specs/2026-12-24-hunt-design.md`.
 
 ## Rules
 
-- **Physics frame everywhere except `src/render`**: right-handed, Z up,
-  metres, seconds, radians. +x is north (the drone's forward at yaw 0), +y is
-  west (left). The map is the square `[-size/2, +size/2]` in x and y, centred
-  on the origin.
+- **Physics frame everywhere except inside `src/render`**: right-handed, Z
+  up, metres, seconds, radians. +x is north (the drone's forward at yaw 0),
+  +y is west (left). The map is the square `[-size/2, +size/2]` in x and y,
+  centred on the origin. The render modules take and give positions in the
+  physics frame too, unless their header says otherwise (`particles.js`).
 - **`src/render/frame.js` is the only conversion to Three.js.** Use
   `simPosToThree`, `simDirToThree`, `simSizeToThree`, `simQuatToThree`,
   `simHeadingToThree`. Never write `-y, z, -x` anywhere else.
@@ -16,48 +19,70 @@ interface in its header; this page is the map and the rules between them.
   module is vendored (r170, `vendor/three/three.module.min.js`); there is no
   `examples/jsm`.
 - `src/world`, `src/targets`, `src/mission`, `src/sim`, `src/util`,
-  `src/config` and the pure parts of `src/input` run under `bun test` with no
-  browser. No `Math.random()` in world, targets or mission: use
-  `createRng(seed, label)` from `src/util/rng.js`.
-- `main.js` wires modules and owns the screen state machine. Replace a stub
-  behind its interface and `main.js` does not change. Places a later stage
-  may still need are marked `HOOK` in it.
-
-## Who owns what
-
-| Stage | Files to replace | May add |
-|---|---|---|
-| Terrain | `src/world/terrain.js`, `src/render/terrainmesh.js` | more files in `src/world`, `src/render` |
-| Targets and mission | `src/targets/targets.js`, `src/mission/mission.js`, `src/render/vehicles.js`, `src/ui/briefing.js`, `src/ui/result.js` | more files in `src/targets`, `src/mission`; `src/render/vehiclemodels.js`, `src/ui/briefingmap.js`, `src/ui/words.js` |
-| Video look and display | `src/render/videolook.js`, `src/ui/osd.js`, sky/fog/light in `src/render/scene.js`, picture settings in `src/ui/pause.js` | shaders under `src/render`, helpers under `src/ui`, `osd.css` |
-
-Stage 1 code that all three call and none should need to edit: `src/sim/*`,
-`src/util/rng.js`, `src/render/frame.js`, `src/render/camera.js`,
-`src/input/*`, `src/config/*`, `src/main.js`. If one of these is wrong for
-you, say so rather than working around it.
+  `src/config`, `src/audio/sound.js` and the pure parts of `src/input` and
+  `src/ui` run under `bun test` with no browser. No `Math.random()` in
+  world, targets or mission: use `createRng(seed, label)` from
+  `src/util/rng.js`.
+- `main.js` wires modules, owns the screen and the clock, and holds no game
+  rules.
+- **Every person is invented.** No real names, faces, units or insignia, in
+  words, models or images.
 
 ## The data flow
 
     seed
-      generateTerrain(seed)            -> terrain          src/world/terrain.js
-      placeTargets(terrain, seed)      -> targets          src/targets/targets.js
-      createMission({seed, terrain, targets}) -> mission   src/mission/mission.js
-      buildTerrainMeshes(terrain)      -> THREE.Group      src/render/terrainmesh.js
-      createVehicleMeshes(targets)     -> {group, update}  src/render/vehicles.js
-      flight.load(terrain, targets)    uploads the solid world to the physics
-      flight.spawn(mission.launch)     parks the drone
+      generateTerrain(seed)                        -> terrain
+      placeHunt(terrain, seed, { kind })           -> hunt { kind, vehicles, people }
+      createPeople(terrain, hunt, seed)            -> people, alive
+      createMission({ seed, terrain, hunt, people }) -> mission
+      createHuntScene({ terrain, hunt, people, thermal }) -> what moves
+      buildTerrainMeshes(terrain)                  -> what does not
+      flight.load(terrain, hunt.vehicles, people)  the solid world
+      flight.spawn(mission.launch)                 parks the first bird
 
     every frame, in main.js
-      sticks = input.sample(dt)
-      flight.advance(steps, sticks, onContact)   -> contact events -> mission.dispatch
-      mission.dispatch({type: 'frame', time, telemetry, vehicles})
-      screen follows mission.state
-      vehicleMeshes.update(flight.vehiclePoses)
-      osd.update(telemetry)
-      videoLook.render(scene, camera, gameTime)
+      flight.advance(steps, sticks, onContact)     while flying
+      flight.coast(steps)                          in 'spotter' and 'next'
+      people.takeEvents()                          -> notices, shots, sound
+      mission.dispatch({ type: 'frame', time, telemetry })
+      the screen follows mission.state
+      camera: poseFpvCamera, or poseSpotter for the second drone
+      huntScene.update, osd.update, audio.update, videoLook.render
 
-`startMission(seed)` in `main.js` runs the top block. Retry calls it with the
-same seed, a new map with another.
+`startMission(seed, { kind })` runs the top block. A retry calls it with the
+same seed, a new hunt with another. The next bird of the same hunt calls
+only `flight.spawn(mission.launch, { keepWorld: true })`: the men and the
+vehicle go on from where they are.
+
+`flight` steps the men itself, every 20 ms of world time, so they are solid
+where they are drawn. Nobody else calls `people.step`.
+
+## Screens and keys: `src/main.js`
+
+Screens are the mission's states (`briefing`, `flying`, `impact`, `spotter`,
+`next`, `result`) plus `loading`, `paused` and `calibrate`. The world goes on
+in `flying`, `spotter` and `next`; it stands still during `impact`, so that
+the spotter's view opens on the blast.
+
+| Key | Where | Does |
+|---|---|---|
+| Enter | briefing, next | launch |
+| F | flying | sets the warhead off |
+| E | flying | accepts the surrender of the nearest man with his hands up |
+| T | flying, spotter, next | thermal picture |
+| M | flying, paused | Acro or Angle |
+| Space | flying | arm, disarm |
+| R | flying, paused | gives this bird up |
+| R | next | ends the hunt |
+| R, N | result | retry, new hunt |
+| Esc | flying, paused, calibrate | pause and back |
+
+The flight keys are in `src/input/keyboard.js`. They count only while
+`flying`; the keyboard throttle keeps its place through a pause and is cut
+when a bird is parked. In the browser console
+`window.game` has `sim`, `flight`, `telemetry`, `view`, `audio`, `thermal`,
+`mission`, `terrain`, `hunt`, `people`, `screen`, `seed` and
+`startMission(seed, { kind })`. `scripts/browser-check.js` uses it.
 
 ## Terrain: `src/world/terrain.js`
 
@@ -127,222 +152,262 @@ craters, carve, launch).
 - `detail`: which 16 m cells hold a road, crater or trench
   (`src/world/carve.js`); the ground mesh puts its triangles there.
 - `trees.length + houses.length` under 49152.
-- `src/sim/upload.js` (`uploadWorld`) is what turns these into shapes. If the
-  terrain stage needs another solid kind (a wall, a wreck), add it there and
-  give it a `kind`; contact events carry that kind through.
+- `src/sim/upload.js` (`uploadWorld`) is what turns these into shapes. A new
+  solid kind (a wall, a wreck) is added there with a `kind` of its own;
+  contact events carry it through.
 
 ## Terrain meshes: `src/render/terrainmesh.js`
 
-    buildTerrainMeshes(terrain) -> THREE.Group
+    buildTerrainMeshes(terrain) -> THREE.Group      // userData.seed is set
 
-Static. Added to the scene as returned; geometries, materials and
-`material.map` are disposed when the mission is replaced (the ground's two
-extra textures and the instance buffers are released with their material
-and geometry). About 32 draw calls and 1.1 million triangles: the ground in
-5 x 5 chunks plus an apron beyond the map edge, one road ribbon, three
-instanced tree meshes, two for houses. The ground is one Lambert material
-with detail added in its shader (`src/render/groundmaterial.js`); the road
-ribbon is transparent with a polygon offset and does not write depth.
+Static: nothing has to call into it per frame. Trees swap between geometry
+and cards and weeds are planted round the camera from a hook that runs when
+the group is drawn. Geometries, materials and `material.map` are disposed
+when the mission is replaced; everything else is released with them. At most
+47 draw calls: 26 for the ground, one road ribbon, up to 12 for trees, 3 for
+weeds, up to 5 for houses.
 
-Sky, fog and
-lights live in `src/render/scene.js`, which exports `SKY` (haze and horizon
-colour), `SKY_ZENITH`, `FOG_DENSITY`, `FOG_NEAR` and `FOG_FAR`. The fog is
-`THREE.FogExp2`: an object keeps `exp(-(FOG_DENSITY * d)^2)` of its own
-colour at distance d; `FOG_NEAR` (about 280 m) and `FOG_FAR` (about 2700 m)
-are where 5 % and 99 % of it is gone. Built-in materials pick the fog up by
-themselves; a custom `ShaderMaterial` needs `fog: true` and the fog chunks.
-The light is a strong hemisphere fill and a weak sun, no shadows. The sky is
-a dome that follows the camera, so nothing needs to be drawn beyond the map
-edge. The camera's far plane is 7000 m and its near plane 0.03 m.
+The ground is one Lambert material. Two painted maps feed it: the colour of
+the land as it would be without snow, and `paintCover`, which says how much
+snow lies on each place and how thick and tall the dead weeds stand there.
+The shader breaks the snow into patches; `weedmesh.js` plants by the same
+map. Weeds are not solid. Trees are drawn as wood that fills their collision
+capsule (`treeshape.js`).
 
-## Targets: `src/targets/targets.js`
+Sky, fog and light belong to `src/render/scene.js` and `src/render/sky.js`.
+`pickSky(seed)` chooses flat white, dark lead or a low yellow evening. The
+fog is `THREE.FogExp2`: an object keeps `exp(-(FOG_DENSITY * d)^2)` of its
+own colour at distance d. `FOG_DENSITY` is 0.001, so `FOG_NEAR` (5 % gone)
+is about 230 m and `FOG_FAR` (99 % gone) about 2150 m. A custom
+`ShaderMaterial` needs `fog: true` and the fog chunks.
 
-    VEHICLE_TYPES = { truck, apc, tank }     // { length, width, height, clearance, speed, name }
+    view.setWorld(terrainGroup, movers, { seed })   // movers: one group or an array
 
-    placeTargets(terrain, seed) -> [{
-      type,                 // key of VEHICLE_TYPES
-      road,                 // index into terrain.roads
-      startDistance,        // metres along the ROUTE at time 0
-      speed,                // top speed, m/s, 0.1..100
-      length, width, height, clearance,     // metres
-      primary,              // true: the mission's target group; false: traffic
-    }]
+swaps in a new hunt, disposes the old one and sets the sky.
 
-Array index = physics vehicle slot, at most 64. The primary group comes
-first: one vehicle, or a convoy of two to four on one of the longer roads,
-slot 0 its lead. Up to two unrelated vehicles follow, on other roads. A map
-with no road of 260 m or more gets an empty array, and the mission is then a
-free flight.
+## The hunt: `src/targets/hunt.js`
 
-`startDistance` is a distance along the vehicle's route, which on an open
-road is out and back: a value past the road's length is a vehicle on its way
-back, facing the other way. `src/targets/route.js` turns it into a position
-without the physics (`startPose(terrain, vehicle)`, `routePose(road,
-distance)`, `roadLength(road)`).
+    HUNT_KINDS = { field, treeline, trench, moto, van, armour }   // shares
 
-The physics drives them, out and back along an open road, slowing for bends
-and stopping at each end to turn round. All vehicles on a road follow the
-same speed table shifted in time, so a convoy keeps its spacing only while
-all of it is on one leg and clear of the ends; after the turn the lead
-drives back through the rest. `placeTargets` starts a group in the first
-half of a leg, so that happens only minutes into a mission. Positions come
-back each frame in `flight.vehiclePoses[i]`:
-
-    { on, x, y, z, hx, hy, speed, distance, vx, vy, vz, yawRate }
-
-`x, y, z` is the road point under the body's centre, `hx, hy` the unit
-heading. The body box is `length` along the heading, `width` across,
-`height` tall, starting `clearance` above that point, always upright.
-
-To know where a vehicle is before any physics runs, use
-`src/targets/route.js`; `roadInfo(sim, i)` in `src/sim/world.js` gives the
-module's own road length. `src/targets/layout.js` says where the cab, the
-turret and the engine sit inside each type's box; the drawn models and the
-hit naming both read it.
-
-## Vehicle meshes: `src/render/vehicles.js`
-
-    createVehicleMeshes(vehicles) -> { group, update(poses) }
-
-`update(flight.vehiclePoses)` every frame. Build each model nose along
-Three.js -z, standing on y = 0, and place it with `simPosToThree(pose.x,
-pose.y, pose.z, mesh.position)` and `simHeadingToThree(pose.hx, pose.hy,
-mesh.quaternion)`. The models are in `src/render/vehiclemodels.js`: they
-fill the collision box, only wheels and tracks reach below it, and the
-tank's gun reaches out of it and is not solid.
-
-## Mission: `src/mission/mission.js`
-
-    createMission({ seed, terrain, targets }) -> {
-      state,          // 'briefing' | 'flying' | 'impact' | 'result'
-      launch,         // { x, y, yaw }   yaw radians, counter-clockwise from +x
-      targetArea,     // { x, y, radius } | null
-      brief,          // { count, types, distance, bearing, heading } | null
-      result,         // null, then the object below
-      dispatch(event) -> state,
+    placeHunt(terrain, seed, { kind }) -> {
+      kind,
+      vehicles: [{ type, road, startDistance, speed, length, width, height,
+                   clearance, primary, crew }],       // none or one
+      people:   [{ id, x, y, heading, path, trail, vehicle, seat, armed,
+                   nerve, cloak, kit }],              // one or two
     }
 
-`launch` is an open, flat spot near a map edge, 1 to 3 km from where the
-primary target starts, facing the target area. `targetArea` is a circle that
-holds the lead vehicle's first minute and a half of driving and is pushed
-off centre, so its middle is not the target. `brief` is for the mission
-text: how many vehicles and their types (lead first), distance and compass
-bearing from the launch point to the area's centre, and the compass heading
-the group drives at the start. With no targets, `targetArea` and `brief` are
-null and the launch point is any open spot by an edge.
+Array index = physics vehicle slot, and `people[i].id === i`. `kind` forces a
+kind; a map that cannot hold it gets a `field` hunt instead, so read
+`hunt.kind` back. `trail` is where a man came from, 80 to 250 m, which is
+what the footprints are laid from. `nerve` near 0 gives up, near 1 shoots.
+`cloak` is a thermal poncho.
 
-    result = {
-      hit,            // a vehicle was struck
-      outcome,        // 'hit' | 'miss' | 'abandoned'
-      vehicle, type,  // struck slot and type, else null
-      primary,        // it was one of the briefed group
-      where,          // 'engine deck', 'cab, left door', ... else null
-      verdict,        // 'destroyed' | 'disabled' | 'damaged', else null
-      local, part,    // the contact point and drone part, else null
-      cause,          // a miss: 'ground' | 'tree' | 'house', else null
-      nearest,        // miss or abandon: { distance, vehicle, type } | null
-      impactSpeed,    // m/s; relative to the vehicle for a hit
-      flightTime,     // seconds from the motors starting
-      distance,       // metres flown
-      freeFlight,     // the map had no targets
+`VEHICLE_TYPES` (`targets.js`) has `truck`, `apc`, `tank`, `moto` and `van`.
+`layout.js` says where the cab, the turret, the engine and the seats are
+inside each type's box; the drawn models, the riders and the hit naming all
+read it. `route.js` turns a distance along a road into a position without
+the physics. `nav.js` answers what is underfoot: free ground, trunks, holes;
+`navFor(terrain).withHulls(hulls)` is the same map with standing vehicles in
+the men's way.
+
+## The men: `src/targets/people.js`
+
+    createPeople(terrain, hunt, seed, { shout }) -> {
+      list, vehicles,
+      step(seconds, drone, poses), ride(poses),       // called by flight.js
+      blast(pos, { direct }), wreck(slot, verdict, pos),   // called by the mission
+      givingUp(pos), capture(id), takeEvents(),
     }
 
-`where` and `verdict` come from the rule table in `src/mission/damage.js`.
+The header lists every field of a person and every event. In short:
 
-Events:
+- `pose`: walk, run, crouch, prone, aim, handsup, crawl, dead, ride, sit,
+  flail. `health`: ok, wounded, dead. `how`: direct, blast, vehicle, bled.
+- `heat` 0..1 is how warm he looks: low under a poncho, falling in a dead man.
+- `givingUp(pos)` is the id of the nearest man with his hands up within
+  `TAKE_RADIUS` (60 m), or null. The E key and the notice both ask it.
+- `takeEvents()` empties the queue: `spotted`, `shot` (with `hit`),
+  `droneHit`, `surrender`, `died`, `dismount`, `shout`, each with `id` and
+  the shouted `line` `{ ru, en }` or null. A man killed outright, or after
+  he had surrendered, says nothing.
+- A vehicle that stands is an obstacle to the men, as a house is. A rider who
+  jumps off nearer the map edge than men may walk stays where he landed and
+  comes back in.
+- `blast` and `wreck` return `[{ id, before, after, distance, surrendered,
+  how }]` for everyone near enough to notice, unhurt men included.
 
-| Event | When |
-|---|---|
-| `{ type: 'launch' }` | the player accepted the briefing |
-| `{ type: 'frame', time, telemetry, vehicles }` | every rendered frame in `flying` and `impact`; `time` is unpaused seconds; `vehicles` is `flight.vehiclePoses` (optional: without it a miss distance is estimated) |
-| `{ type: 'contact', ... }` | from the physics, only in `flying` |
-| `{ type: 'abandon' }` | the player gave the flight up (R, or the pause menu's reset) |
+He hears a drone with running motors within about 130 m. What he does then is
+`mind.js`; how much room he takes up in each pose is `body.js`. The same seed
+and the same flight give the same hunt.
 
-What `main.js` does per state: `briefing` shows `src/ui/briefing.js`;
-`flying` runs the physics; `impact` stops the physics (the step that made
-the contact is the last one) and calls `videoLook.setStatic(1)`; `result`
-shows `src/ui/result.js`. The mission holds `impact` for one second of
-`frame` time (`IMPACT_SECONDS`), then moves to `result`.
+## Flight: `src/sim/flight.js`
 
-One drone, one attempt: `R` while flying or paused does not respawn. It
-sends `abandon`, the mission goes straight to `result` as a miss, and the
-retry there starts the same seed again from its briefing.
+    createFlight(sim) -> {
+      load(terrain, vehicles, people),
+      spawn({ x, y, yaw }, { keepWorld }),
+      advance(steps, sticks, onContact), coast(ms),
+      trigger(), arm(), disarm(), setAngleMode(on), stopVehicle(slot),
+      telemetry(out), prev, curr, vehiclePoses, armed, armState, angleMode,
+    }
 
-Contact event (`src/sim/flight.js` has the full comment):
+`trigger()` returns false with the motors off: the charge is not live yet.
+Otherwise the next `advance` reports a contact of kind `trigger`.
+
+`vehiclePoses[i]` is `{ on, x, y, z, hx, hy, speed, distance, vx, vy, vz,
+yawRate }`: `x, y, z` the road point under the body's centre, `hx, hy` the
+unit heading. The body box is `length` along the heading, `width` across,
+`height` tall, starting `clearance` above that point, always upright. A
+vehicle stops for good when a man jumps off it or when it is struck.
+
+Contact events, passed to `onContact`; return true to stop stepping:
 
     {
       type: 'contact',
-      kind,        // 'ground' | 'tree' | 'house' | 'vehicle'
-      speed,       // m/s; for a vehicle, relative to its surface
-      crash,       // speed >= CRASH_SPEED (5 m/s); always true for a vehicle
-      time,        // seconds since spawn
-      pos,         // { x, y, z } of the drone
-      index,       // tree / house: index in the terrain array
-      vehicle,     // vehicle: slot = index in targets
-      part,        // vehicle: 0 hull, 1 lens, 2 prop
-      point,       // vehicle: { x, y, z } world
-      local,       // vehicle: { along, across, up } metres in its own frame
+      kind,      // 'ground' | 'tree' | 'house' | 'vehicle' | 'person' | 'shot' | 'trigger'
+      speed,     // m/s, relative to what was touched
+      crash,     // speed >= CRASH_SPEED (5 m/s); always true for the last four
+      time, pos, // seconds since spawn; { x, y, z } of the drone
+      index,     // tree / house: index in the terrain array
+      person,    // person: whom it struck; shot: who fired
+      vehicle, part, point, local,   // vehicle; see the header
     }
 
-It fires when a contact begins. The spec's rule maps to: `kind === 'vehicle'`
-is a hit; any other event with `crash` true is a miss; the rest are touches
-to ignore. `tests/missionflight.test.js` flies whole missions this way on
-the fixture map in `tests/fixtures/terrain.js`.
+An event fires when a contact begins. An event with `crash` false is a touch,
+and nothing happens.
 
-A mission test needs no browser:
+`src/sim/link.js`: `linkQuality({ distance, altitude, outside })` is 0..1. It
+falls with distance and more for a drone flying low far out. On the map it
+never drops below `LINK_FLOOR` (0.45), so the men can be seen; past the edge
+it goes. It feeds the picture, the display and the sound, never the sticks.
 
-    const flight = createFlight(await loadTestSim());   // tests/helpers.js
-    flight.load(terrain, targets);
-    flight.spawn(mission.launch);
-    flight.advance(steps, sticks, (ev) => mission.dispatch(ev) !== 'flying');
+## Mission: `src/mission/mission.js`
 
-## Briefing and result screens: `src/ui/briefing.js`, `src/ui/result.js`
+    createMission({ seed, terrain, hunt, people, words }) -> {
+      state,        // 'briefing' | 'flying' | 'impact' | 'spotter' | 'next' | 'result'
+      launch,       // { x, y, yaw }, where every bird is parked
+      targetArea,   // { x, y, radius }, the circle on the map
+      brief,        // { kind, count, distance, bearing, intel }
+      birds,        // { total: 3, used, left }
+      focus,        // { x, y, z } of the last detonation, or null
+      lastStrike,   // how the last bird ended, or null
+      result,       // null until 'result'
+      dispatch(event) -> state,
+    }
 
-    createBriefing(container) -> { show({ mission, terrain, targets, seed, onLaunch }), hide() }
-    createResult(container)   -> { show({ result, seed, onRetry, onNewSeed }), hide() }
+| Event | When |
+|---|---|
+| `{ type: 'launch' }` | from `briefing` and `next` |
+| `{ type: 'frame', time, telemetry }` | every frame after the briefing; `time` is unpaused seconds |
+| `{ type: 'contact', ... }` | from the physics |
+| `{ type: 'capture', id }` | the player accepts his surrender |
+| `{ type: 'abandon' }` | from `flying` the bird is lost; from `next` the hunt is over |
 
-`container` is `#screens`. `src/ui/dom.js` has `el` and `makeScreen`;
-`styles.css` has the `.screen` / `.panel` look, and `.sheet` for these two.
-`main.js` also binds Enter (launch), R (retry) and N (new seed). The
-briefing reads only `mission.launch`, `mission.targetArea` and
-`mission.brief`, never the targets, and draws its map from the terrain data
-(`src/ui/briefingmap.js`): fields by `kind`, roads, trees, houses, trenches,
-craters, and relief from `heightAt`.
+Any hard contact, or the trigger, sets the warhead off there and then; the
+men are struck inside the same `dispatch`. A bird that is shot down falls
+without going off. Then `impact` for 1 s, `spotter` for 6 s, and `next` if a
+man is left and a bird is, else `result`. When the last man dies or is
+captured while a bird is up or waiting, the hunt ends at once.
+
+    strike = { bird, kind, impactSpeed, casualties, where, verdict, cause, nearest }
+             // kind: a contact kind, or 'left' for a bird given up
+    result = { outcome, kind, vehicle, birdsUsed, flightTime, distance, people, strikes, ledger, line }
+             // outcome: 'cleared' | 'partial' | 'nothing' | 'abandoned'
+             // people: [{ id, fate, surrendered, how, bird, file }]
+             // fate: 'dead' | 'wounded' | 'captured' | 'escaped'
+
+- `blast.js` holds the radii: dead within 2.5 m, dead or wounded within 6 m,
+  shaken within 12 m; lying down or in a hole brings that down to two thirds.
+- `damage.js` and `hitlocation.js` turn a point on a vehicle into words and a
+  verdict: `destroyed`, `disabled` or `damaged`.
+- `plan.js` picks the launch point, 600 to 1300 m from every man, and the
+  circle, which holds them but is not centred on them.
+- `dossier.js` writes every word about a man: `makeFile`, `closing`,
+  `intelLine`, `shout`, `lostNote`, `nextLine`. It is handed to the mission as
+  `words`, so tests can pass their own.
+
+A hunt needs no browser to be played; `tests/missionflight.test.js` flies
+whole ones on the map in `tests/fixtures/terrain.js`.
+
+## What moves in the picture: `src/render/huntscene.js`
+
+    createHuntScene({ terrain, hunt, people, thermal }) -> {
+      groups,                                // for view.setWorld
+      update({ time, dt, camera, poses }),   // every frame the world goes on
+      shot(event, drone),                    // a person event of type 'shot'
+      strike(contact, strike),               // the contact and mission.lastStrike
+      setThermal(on),
+    }
+
+It decides which effect belongs to which event and puts together:
+
+| Module | Gives |
+|---|---|
+| `peoplemesh.js` | `createPeopleMeshes(list, { terrain, vehicles })` -> `{ group, figures, update(list, time, camera, vehiclePoses), muzzle(id, out) }` |
+| `soldiermodel.js`, `soldierparts.js`, `soldierpose.js` | one jointed man, his shapes, his poses as plain numbers |
+| `vehicles.js`, `vehiclemodels.js` | `createVehicleMeshes(vehicles)` -> `{ group, models, update(poses, dt), wreck(slot, verdict), firePoint(slot, out) }` |
+| `tracks.js` | `createTracks(terrain, hunt)` -> `{ group, update(list, vehiclePoses) }` |
+| `effects.js` | `createEffects(terrain)` -> `{ group, blast, blood, shot, burn, setThermal, update(dt, camera) }`, made of `particles.js` and `marks.js` |
+| `meshkit.js` | the tool the men and the vehicles are built with |
+
+`src/render/spottercam.js`: `poseSpotter(camera, focus, t)` looks down on a
+point; `focus.view` is how many metres of ground it closes in to.
+`createSpotterAim()` chooses both: the body, close, with whoever is beside
+it; with nobody dead, or once the slip for the next bird is out, the hole
+drawn towards the nearest man who can still move. The slip covers the lower
+part of the picture, so everything is then held higher in it.
+
+## Thermal: `src/render/thermal.js`
+
+    createThermal(scene) -> { setOn(on), on, markHot(object3d, heatFn), clear() }
+
+Everything under a marked object is drawn with a heat material while thermal
+is on, in values far above daylight; the video pass knows hot from cold by
+that alone. A mesh may carry `userData.heat`, a factor on `heatFn`'s answer.
+`thermal.setOn`, `videoLook.setThermal`, `huntScene.setThermal` and
+`osd.setPicture` have to be called together; `toggleThermal` in `main.js`
+does it.
 
 ## Video look: `src/render/videolook.js`
 
     createVideoLook(renderer) -> {
       render(scene, camera, timeSeconds),
-      setStatic(amount),        // 0..1
-      setSize(width, height),   // CSS pixels; the renderer's pixel ratio is min(dpr, 2)
-      setEnabled(on),           // false: clean full-resolution render
-      setLetterbox(on),         // true: the analog picture is a centred 4:3 frame
+      setStatic(amount),        // 0..1; 1 is snow
+      setLink(quality),         // 1 strong .. 0 about to go; always short of static
+      setThermal(on),           // white-hot; drawn through the look even if it is off
+      setSize(width, height),   // CSS pixels
+      setEnabled(on),           // false: a clean picture; static at 1 is still drawn
+      setLetterbox(on),         // true: a centred 4:3 frame
       picture,                  // { barrel, letterbox } as drawn now, for osd.setPicture
     }
 
-`main.js` calls `render` once per frame and nothing else draws. `render`
-sets `camera.aspect` to the shape of the picture it draws. `setStatic`
-degrades the picture progressively: noise and tearing first, then colour
-and vertical hold go, and at 1 it is snow over the last frame (the scene is
-not rendered again). The look's constants are `LOOK` in
-`src/render/videoshader.js`; the lens model shared with the OSD is
-`src/render/lens.js`.
+`main.js` calls `render` once a frame and nothing else draws. `render` sets
+`camera.aspect` to the shape of the picture. The constants are `LOOK` in
+`videoshader.js`; the lens model shared with the display is `lens.js`.
 
-The pause menu's picture settings (`src/ui/settings.js`, kept in
-`localStorage`: video look on or off, fill or 4:3, camera tilt) reach the
-modules through one `settings.subscribe` block in `main.js`, which calls
-`setEnabled`, `setLetterbox`, `osd.setPicture` and sets `telemetry.cameraTilt`.
+## Sound: `src/audio/audio.js`
 
-## OSD: `src/ui/osd.js`
+    createAudio() -> { unlock(), update(telemetry, people, screen), play(name, opts), setMuted(on), muted }
+
+All synthesised. Browsers start sound only from a key or a click, so `unlock`
+is called on every one; before it nothing exists and every call does
+nothing. `play` names: `arm`, `blast`, `spotterBlast`, `shot`, `droneHit`,
+`surrender`, `notice`, `report`. The `result` screen starts `report` by
+itself. `sound.js` is the arithmetic, tested under Bun.
+
+## Display: `src/ui/osd.js`
 
     createOsd(container) -> { update(telemetry), setVisible(on), setPicture({ barrel, letterbox }) }
 
-`container` is `#osd`, a fixed full-window layer over the canvas that ignores
-the pointer. `setPicture` takes `videoLook.picture`, so the character grid
-stays inside a 4:3 frame and the horizon line follows the lens. What it
-shows is decided in `src/ui/osdformat.js` and `src/ui/horizon.js` (pure,
-tested); its styles are in `osd.css`. A hidden `.readout` element mirrors
-the text for `scripts/browser-check.js`. Telemetry, reused object, do not keep references to it:
+What it says is decided in `osdformat.js` and `horizon.js` (pure, tested).
+What is shouted goes under the crosshair, and to the bottom edge on the
+spotter's view. The font (`osdfont.js`) has Latin and Cyrillic capitals. A hidden `.readout`
+element mirrors the text for `scripts/browser-check.js`. Which single warning
+is up comes from `src/ui/notices.js`:
+
+    createNotices() -> { push(event, time), current(time, waiting), clear() }
+
+Telemetry is one reused object; do not keep references to it:
 
 | Field | Meaning |
 |---|---|
@@ -353,29 +418,40 @@ the text for `scripts/browser-check.js`. Telemetry, reused object, do not keep r
 | `speed`, `climb` | m/s |
 | `altitude` | metres above the ground under the drone, 0 parked |
 | `roll`, `pitch`, `heading` | radians; + right wing down, + nose up, heading 0 = north, counter-clockwise (compass degrees = `-heading`) |
-| `volts`, `amps` | pack, 6S: 25.2 V full |
+| `volts`, `amps` | pack, 6S: 25.2 V full; it does not run down |
 | `pos` | `{ x, y, z }` |
 | `source`, `device`, `calibrated` | `'gamepad'` or `'keyboard'`, device name or `''`, false on a guessed mapping |
-| `cameraTilt` | radians; the horizon line sits this far below screen centre in pitch |
+| `cameraTilt` | radians |
 | `lastContact` | latest contact event or null |
+| `bird`, `birds` | this bird's number and how many there are |
+| `link` | 0..1, `linkQuality` |
+| `thermal`, `spotter` | the white-hot picture; the second drone's display instead of this one's |
+| `notice` | `{ text, sub }` or null: the warning, and what was shouted |
 
-The pack does not run down (the module's battery model is off), so `volts`
-only sags under load.
+## Paper: briefing, next bird, report
+
+    createBriefing(container) -> { show({ mission, terrain, seed, onLaunch }), hide() }
+    createNextBird(container) -> { show({ mission, people, seed, onLaunch, onAbandon }), hide() }
+    createResult(container)   -> { show({ result, seed, onRetry, onNewSeed }), hide() }
+
+`container` is `#screens`. `dom.js` has `el` and `makeScreen`; the look is in
+`styles.css`. The briefing reads only `mission.launch`, `targetArea`,
+`brief` and `birds`, never the hunt, so it cannot give anyone away. The
+report shows one file per man with a photograph from `assets/pockets`
+(`phone`, `drawing`, `icon`, `keys`, `tag`, `gift`, `.jpg`); a photograph
+that does not load is replaced by the words "No photograph".
+
+The pause menu's settings (`settings.js`, kept in `localStorage`: video look,
+fill or 4:3, camera tilt, sound) reach the modules through one
+`settings.subscribe` block in `main.js`.
 
 ## Physics, for anyone who needs more
 
-- `src/sim/sim.js`: `createSim(wasmBytes, diffText)`; `input`, `step`,
-  `state`, `readInto`, `reset`, `setPose`, `rest`, `holdMotors`,
-  `setAngleMode`, `setGround`, `groundContacts`, `setGravity`, `setAir`.
-- `src/sim/world.js`: `clearWorld`, `addBox`, `addCapsule`, `buildWorld`,
-  `addRoad`, `roadInfo`, `addVehicle`, `removeVehicle`, `setVehicleClock`,
-  `readVehiclePoses`, `readContacts`, `readVehicleContacts`.
-- `src/sim/flight.js`: `createFlight(sim)`; `load`, `spawn`, `advance`,
-  `arm`, `disarm`, `setAngleMode`, `telemetry`, `prev`, `curr`,
-  `vehiclePoses`.
+- `src/sim/sim.js`: `createSim(wasmBytes, diffText)`; input, step, state,
+  reset, pose, motors, ground plane, gravity and air.
+- `src/sim/world.js`: solid shapes, roads, vehicle slots, and `setMover` for
+  the men's boxes. A hunt uses at most three slots: the vehicle, then the men.
+- `src/sim/upload.js`: which collision shape each map object becomes.
 - `src/config/flight.js`: gravity and air scales, crash speed, camera tilt
   and field of view, arming thresholds.
 - `docs/physics-notes.md`: what the module does, its limits and surprises.
-
-In the browser console `window.game` exposes `sim`, `flight`, `telemetry`,
-`mission`, `screen`, `seed` and `startMission(seed)`.

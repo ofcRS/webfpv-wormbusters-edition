@@ -63,7 +63,8 @@ export function createInput({ target = window, storage = window.localStorage, na
       return true;
     },
 
-    /* Sticks now. dt is the frame time in seconds (keyboard easing only). */
+    /* Sticks now. dt is the frame time in seconds (keyboard easing only);
+     * 0 while nobody is flying, or keys pressed in a menu move the throttle. */
     sample(dt) {
       const keys = keyboard.sample(dt);
       const pad = findGamepad(nav);
@@ -87,6 +88,11 @@ export function createInput({ target = window, storage = window.localStorage, na
       const from = source === 'gamepad' && pad ? applyMapping(pad.axes, mapping, padSticks) : keys;
       out.roll = from.roll; out.pitch = from.pitch; out.yaw = from.yaw; out.throttle = from.throttle;
       return out;
+    },
+
+    /* Centre the keyboard sticks, leaving its throttle where it is. */
+    release() {
+      keyboard.release();
     },
 
     /* Centre the keyboard sticks and cut its throttle. */

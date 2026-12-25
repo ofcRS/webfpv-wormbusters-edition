@@ -1,7 +1,8 @@
 /*
- * mission.test.js: the launch point and target area the mission chooses,
- * and its state machine for a hit, a crash, a light touch and giving up.
- * No physics here; tests/missionflight.test.js flies it for real.
+ * mission.test.js: the order the mission writes (launch point, circle,
+ * text) and its state machine: three birds, every way one can end, capture,
+ * bleeding out, and giving up in each state. The men are real, the drone is
+ * not; tests/missionflight.test.js flies it.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -9,213 +10,291 @@
 import { test, expect } from 'bun:test';
 import { flatTerrain } from './helpers.js';
 import { fixtureTerrain } from './fixtures/terrain.js';
-import { placeTargets, VEHICLE_TYPES } from '../src/targets/targets.js';
-import { startPose } from '../src/targets/route.js';
-import { createMission, IMPACT_SECONDS } from '../src/mission/mission.js';
+import { generateTerrain } from '../src/world/terrain.js';
+import { placeHunt, HUNT_KINDS } from '../src/targets/hunt.js';
+import { createPeople } from '../src/targets/people.js';
+import { createMission, BIRDS, IMPACT_SECONDS, SPOTTER_SECONDS } from '../src/mission/mission.js';
 import { LAUNCH_MIN, LAUNCH_MAX } from '../src/mission/plan.js';
 
-const terrain = fixtureTerrain(1);
-const SEEDS = Array.from({ length: 60 }, (_, i) => i + 1);
+const MAPS = [fixtureTerrain(1), generateTerrain(4)];
+const WORDS = {
+  makeFile: (seed, id) => ({ name: `file ${seed} ${id}` }),
+  closing: (result) => ({ ledger: [['Birds', String(result.birdsUsed)]], line: result.outcome }),
+  intelLine: (kind, count) => `${count} ${kind}`,
+};
 
-function build(seed, map = terrain) {
-  const targets = placeTargets(map, seed);
-  return { targets, mission: createMission({ seed, terrain: map, targets }) };
+/* A flat map with `people` standing where they are told, 40 m apart. */
+function duel(count = 2, extra = {}) {
+  const terrain = flatTerrain();
+  const people = Array.from({ length: count }, (_, id) => ({
+    id, x: 0, y: 40 * id, heading: 0, path: [], trail: [{ x: -90, y: 40 * id }, { x: 0, y: 40 * id }],
+    vehicle: null, seat: null, armed: false, nerve: 0.5, cloak: false, kit: 'white', ...extra,
+  }));
+  const hunt = { kind: 'field', vehicles: [], people };
+  const men = createPeople(terrain, hunt, 1);
+  const mission = createMission({ seed: 1, terrain, hunt, people: men, words: WORDS });
+  return { terrain, hunt, men, mission, clock: { t: 0 } };
 }
 
-function telemetry(time, x, y, z, armed = true) {
-  return { time, armed, pos: { x, y, z } };
+function contact(extra = {}) {
+  return { type: 'contact', kind: 'ground', speed: 12, crash: true, time: 20, pos: { x: 500, y: 0, z: 0 }, ...extra };
 }
 
-function contact(extra) {
-  return { type: 'contact', kind: 'ground', speed: 12, crash: true, time: 20, pos: { x: 0, y: 0, z: 0 }, ...extra };
+const telemetry = (time, x, y, z, armed = true) => ({ time, armed, pos: { x, y, z } });
+
+/* Frames of game time, the men living through them as main.js has them. */
+function wait(game, seconds) {
+  for (let t = 0; t < seconds; t += 0.1) {
+    game.clock.t += 0.1;
+    if (game.mission.state !== 'impact') for (let i = 0; i < 5; i += 1) game.men.step(0.02, null);
+    game.mission.dispatch({ type: 'frame', time: game.clock.t });
+  }
+  return game.mission.state;
 }
+
+const through = (game) => wait(game, IMPACT_SECONDS + SPOTTER_SECONDS + 0.4);
 
 test('the plan is the same for the same seed', () => {
-  const a = build(11).mission;
-  const b = build(11).mission;
-  expect([a.launch, a.targetArea, a.brief]).toEqual([b.launch, b.targetArea, b.brief]);
-});
-
-test('the launch point is open, near an edge and 1 to 3 km from the target', () => {
-  const half = terrain.size / 2;
-  for (const seed of SEEDS) {
-    const { targets, mission } = build(seed);
-    const { x, y, yaw } = mission.launch;
-    const start = startPose(terrain, targets[0]);
-    const range = Math.hypot(x - start.x, y - start.y);
-    expect(range).toBeGreaterThanOrEqual(LAUNCH_MIN);
-    expect(range).toBeLessThanOrEqual(LAUNCH_MAX);
-    /* Inside the map, in the band along one of its edges. */
-    const inset = half - Math.max(Math.abs(x), Math.abs(y));
-    expect(inset).toBeGreaterThan(50);
-    expect(inset).toBeLessThan(360);
-    /* Not in a tree or a house, with room to take off. */
-    for (const t of terrain.trees) expect(Math.hypot(t.x - x, t.y - y)).toBeGreaterThan(t.radius + 5);
-    for (const h of terrain.houses) {
-      expect(Math.abs(h.x - x) > h.sx / 2 + 5 || Math.abs(h.y - y) > h.sy / 2 + 5).toBe(true);
-    }
-    /* Flat enough to stand on. */
-    expect(Math.abs(terrain.heightAt(x + 5, y) - terrain.heightAt(x - 5, y))).toBeLessThan(0.8);
-    /* Facing roughly toward the target. */
-    const toward = (Math.cos(yaw) * (start.x - x) + Math.sin(yaw) * (start.y - y)) / range;
-    expect(toward).toBeGreaterThan(Math.cos((50 * Math.PI) / 180));
-  }
-});
-
-test('the target area holds the target without pointing at it', () => {
-  for (const seed of SEEDS) {
-    const { targets, mission } = build(seed);
-    const area = mission.targetArea;
-    expect(area.radius).toBeGreaterThanOrEqual(300);
-    expect(area.radius).toBeLessThanOrEqual(1200);
-    for (const t of targets.filter((v) => v.primary)) {
-      const p = startPose(terrain, t);
-      const off = Math.hypot(p.x - area.x, p.y - area.y);
-      expect(off).toBeLessThan(area.radius);
-      expect(off).toBeGreaterThan(40);
-    }
-    /* The mission text agrees with the map. */
-    const dx = area.x - mission.launch.x;
-    const dy = area.y - mission.launch.y;
-    expect(mission.brief.distance).toBeCloseTo(Math.hypot(dx, dy), 6);
-    expect(mission.brief.bearing).toBeGreaterThanOrEqual(0);
-    expect(mission.brief.bearing).toBeLessThan(360);
-    expect(mission.brief.count).toBe(targets.filter((v) => v.primary).length);
-    expect(mission.brief.types).toEqual(targets.filter((v) => v.primary).map((v) => v.type));
-  }
-});
-
-test('compass bearings: east is 90, west is 270', () => {
-  const road = { points: [{ x: 0, y: -1500, z: 0 }, { x: 0, y: 1500, z: 0 }], width: 5, closed: false };
-  const map = flatTerrain({ roads: [road] });
-  const mission = createMission({ seed: 4, terrain: map, targets: [{ type: 'truck', road: 0, startDistance: 1500, speed: 10, ...VEHICLE_TYPES.truck, primary: true }] });
-  /* The truck starts at the origin driving toward +y, which is west. */
-  expect(mission.brief.heading).toBeCloseTo(270, 6);
-  const east = -(mission.targetArea.y - mission.launch.y);
-  const north = mission.targetArea.x - mission.launch.x;
-  expect(mission.brief.bearing).toBeCloseTo(((Math.atan2(east, north) * 180) / Math.PI + 360) % 360, 6);
-});
-
-test('a hit: flying, a second of static, then the result', () => {
-  const { targets, mission } = build(3);
-  expect(mission.state).toBe('briefing');
-  expect(mission.dispatch(contact({ kind: 'vehicle', vehicle: 0 }))).toBe('briefing');
-  expect(mission.dispatch({ type: 'launch' })).toBe('flying');
-  /* Parked for 2 s, then armed and flown 300 m in a straight line. */
-  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 0, 0, 0, false) });
-  mission.dispatch({ type: 'frame', time: 2, telemetry: telemetry(2, 0, 0, 0, true) });
-  mission.dispatch({ type: 'frame', time: 10, telemetry: telemetry(10, 300, 0, 0) });
-  const v = targets[0];
-  const top = v.clearance + v.height;
-  const state = mission.dispatch(contact({
-    kind: 'vehicle', vehicle: 0, part: 0, speed: 31, time: 12, pos: { x: 300, y: 40, z: 0 },
-    local: { along: -2.6, across: 0.2, up: top },
-  }));
-  expect(state).toBe('impact');
-  expect(mission.result).toBe(null);
-  /* A second contact while the picture is static changes nothing. */
-  expect(mission.dispatch(contact({ time: 12.1 }))).toBe('impact');
-  expect(mission.dispatch({ type: 'frame', time: 10.02 })).toBe('impact');
-  expect(mission.dispatch({ type: 'frame', time: 10.02 + IMPACT_SECONDS - 0.05 })).toBe('impact');
-  expect(mission.dispatch({ type: 'frame', time: 10.02 + IMPACT_SECONDS })).toBe('result');
-  const r = mission.result;
-  expect(r.hit).toBe(true);
-  expect(r.outcome).toBe('hit');
-  expect(r.vehicle).toBe(0);
-  expect(r.type).toBe(v.type);
-  expect(r.primary).toBe(true);
-  expect(typeof r.where).toBe('string');
-  expect(['destroyed', 'disabled', 'damaged']).toContain(r.verdict);
-  expect(r.impactSpeed).toBe(31);
-  expect(r.flightTime).toBeCloseTo(10, 9);
-  expect(r.distance).toBeCloseTo(340, 6);
-  expect(r.local).toEqual({ along: -2.6, across: 0.2, up: top });
-  expect(r.cause).toBe(null);
-  /* Finished: nothing moves it on. */
-  expect(mission.dispatch({ type: 'launch' })).toBe('result');
-  expect(mission.dispatch({ type: 'abandon' })).toBe('result');
-});
-
-test('a tank struck on the engine deck is destroyed, on the frontal armour only damaged', () => {
-  const tank = { type: 'tank', road: 0, startDistance: 500, speed: 8, ...VEHICLE_TYPES.tank, primary: true };
-  const strike = (local) => {
-    const mission = createMission({ seed: 1, terrain, targets: [tank] });
-    mission.dispatch({ type: 'launch' });
-    mission.dispatch(contact({ kind: 'vehicle', vehicle: 0, local }));
-    mission.dispatch({ type: 'frame', time: 0 });
-    mission.dispatch({ type: 'frame', time: 2 });
-    return mission.result;
+  const plan = () => {
+    const hunt = placeHunt(MAPS[0], 11);
+    const { launch, targetArea, brief } = createMission({ seed: 11, terrain: MAPS[0], hunt, people: createPeople(MAPS[0], hunt, 11), words: WORDS });
+    return { launch, targetArea, brief };
   };
-  const top = tank.clearance + tank.height;
-  expect(strike({ along: -2.5, across: 0, up: top })).toMatchObject({ hit: true, where: 'engine deck', verdict: 'destroyed' });
-  expect(strike({ along: tank.length / 2, across: 0.4, up: 0.9 })).toMatchObject({ hit: true, where: 'frontal armour', verdict: 'damaged' });
+  expect(plan()).toEqual(plan());
 });
 
-test('a crash is a miss and says what was hit and how far the target was', () => {
-  const { targets, mission } = build(3);
-  mission.dispatch({ type: 'launch' });
-  /* The physics says where the vehicles are: put the lead 30 m north of
-   * the crash, driving north. */
-  const v = targets[0];
-  const poses = targets.map((_, i) => ({ on: true, x: 500 + 30 + v.length / 2 + 400 * i, y: 0, z: 0, hx: 1, hy: 0 }));
-  mission.dispatch({ type: 'frame', time: 5, telemetry: telemetry(5, 400, 0, 20), vehicles: poses });
-  expect(mission.dispatch(contact({ kind: 'tree', index: 7, speed: 18, time: 9, pos: { x: 500, y: 0, z: 1 } }))).toBe('impact');
-  mission.dispatch({ type: 'frame', time: 5.1, vehicles: poses });
-  mission.dispatch({ type: 'frame', time: 6.2, vehicles: poses });
-  const r = mission.result;
-  expect(mission.state).toBe('result');
-  expect(r).toMatchObject({ hit: false, outcome: 'miss', cause: 'tree', vehicle: null, type: null, where: null, verdict: null, impactSpeed: 18 });
-  expect(r.nearest.distance).toBeCloseTo(30, 6);
-  expect(r.nearest.type).toBe(v.type);
-  expect(r.freeFlight).toBe(false);
+test('every kind, 45 seeds: an open launch point in range, and an honest circle', () => {
+  for (const kind of Object.keys(HUNT_KINDS)) {
+    for (let seed = 1; seed <= 45; seed += 1) {
+      const terrain = MAPS[seed % 2];
+      const hunt = placeHunt(terrain, seed, { kind });
+      const { launch, targetArea, brief } = createMission({ seed, terrain, hunt, people: createPeople(terrain, hunt, seed), words: WORDS });
+      for (const p of hunt.people) {
+        const d = Math.hypot(p.x - launch.x, p.y - launch.y);
+        expect(d).toBeGreaterThanOrEqual(LAUNCH_MIN);
+        expect(d).toBeLessThanOrEqual(LAUNCH_MAX);
+        expect(Math.hypot(p.x - targetArea.x, p.y - targetArea.y)).toBeLessThan(targetArea.radius);
+      }
+      expect(Math.max(Math.abs(launch.x), Math.abs(launch.y))).toBeLessThan(terrain.size / 2 - 50);
+      for (const t of terrain.trees) if (Math.abs(t.x - launch.x) < 12) expect(Math.hypot(t.x - launch.x, t.y - launch.y)).toBeGreaterThan(t.radius + 5);
+      for (const h of terrain.houses) {
+        expect(Math.abs(h.x - launch.x) > h.sx / 2 + 5 || Math.abs(h.y - launch.y) > h.sy / 2 + 5).toBe(true);
+      }
+      expect(Math.abs(terrain.heightAt(launch.x + 5, launch.y) - terrain.heightAt(launch.x - 5, launch.y))).toBeLessThan(0.9);
+      const dx = targetArea.x - launch.x;
+      const dy = targetArea.y - launch.y;
+      expect(launch.yaw).toBeCloseTo(Math.atan2(dy, dx), 9);
+      expect(brief).toMatchObject({ kind, count: hunt.people.length, intel: `${hunt.people.length} ${kind}` });
+      expect(brief.distance).toBeCloseTo(Math.hypot(dx, dy), 6);
+      /* North is +x and west is +y. */
+      expect(brief.bearing).toBeCloseTo(((Math.atan2(-dy, dx) * 180) / Math.PI + 360) % 360, 6);
+      expect(targetArea.radius).toBeLessThan(kind === 'moto' || kind === 'van' || kind === 'armour' ? 900 : 320);
+    }
+  }
 });
 
-test('a miss distance is estimated when no vehicle poses were handed in', () => {
-  const { targets, mission } = build(3);
-  mission.dispatch({ type: 'launch' });
-  const p = startPose(terrain, targets[0]);
-  mission.dispatch(contact({ time: 0, pos: { x: p.x + 80, y: p.y, z: p.z } }));
-  mission.dispatch({ type: 'frame', time: 0 });
-  mission.dispatch({ type: 'frame', time: 1.5 });
-  expect(mission.result.nearest.distance).toBeGreaterThan(60);
-  expect(mission.result.nearest.distance).toBeLessThan(85);
+test('one bird, one man: flying, static, spotter, report', () => {
+  const game = duel(1);
+  const { mission, men } = game;
+  expect(mission.state).toBe('briefing');
+  expect(mission.birds).toEqual({ total: BIRDS, used: 0, left: BIRDS });
+  expect(mission.dispatch(contact())).toBe('briefing');
+  expect(mission.dispatch({ type: 'launch' })).toBe('flying');
+  expect(mission.birds).toEqual({ total: BIRDS, used: 1, left: BIRDS - 1 });
+  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 700, 0, 0, false) });
+  mission.dispatch({ type: 'frame', time: 2, telemetry: telemetry(2, 700, 0, 0) });
+  mission.dispatch({ type: 'frame', time: 30, telemetry: telemetry(30, 300, 0, 0) });
+  expect(mission.dispatch(contact({ kind: 'ground', speed: 1, crash: false }))).toBe('flying');
+  expect(mission.dispatch(contact({ kind: 'person', person: 0, speed: 21, time: 40, pos: { x: 0, y: 0, z: 0 } }))).toBe('impact');
+  /* He is struck in the same call. */
+  expect(men.list[0].health).toBe('dead');
+  expect(mission.focus).toEqual({ x: 0, y: 0, z: 0 });
+  expect(mission.lastStrike).toMatchObject({ bird: 1, kind: 'person', impactSpeed: 21, cause: null, where: null, verdict: null });
+  expect(mission.lastStrike.casualties).toMatchObject([{ id: 0, before: 'ok', after: 'dead', how: 'direct' }]);
+  /* A second contact in the static changes nothing. */
+  expect(mission.dispatch(contact())).toBe('impact');
+  game.clock.t = 30;
+  expect(wait(game, IMPACT_SECONDS - 0.2)).toBe('impact');
+  expect(wait(game, 0.5)).toBe('spotter');
+  expect(wait(game, SPOTTER_SECONDS - 0.7)).toBe('spotter');
+  expect(wait(game, 0.8)).toBe('result');
+  expect(mission.result).toMatchObject({
+    outcome: 'cleared', kind: 'field', birdsUsed: 1, line: 'cleared', ledger: [['Birds', '1']],
+    people: [{ id: 0, fate: 'dead', surrendered: false, how: 'direct', bird: 1, file: { name: 'file 1 0' } }],
+  });
+  expect(mission.result.flightTime).toBeCloseTo(38, 9);
+  expect(mission.result.distance).toBeCloseTo(700, 6);
+  expect(mission.result.strikes).toEqual([mission.lastStrike]);
+  for (const type of ['launch', 'abandon', 'capture']) expect(mission.dispatch({ type, id: 0 })).toBe('result');
 });
 
-test('light touches are ignored', () => {
-  const { mission } = build(3);
+test('three birds: a miss, one man, the other man', () => {
+  const game = duel(2);
+  const { mission, men } = game;
   mission.dispatch({ type: 'launch' });
-  expect(mission.dispatch(contact({ kind: 'ground', speed: 1.2, crash: false }))).toBe('flying');
-  expect(mission.dispatch(contact({ kind: 'tree', speed: 3, crash: false }))).toBe('flying');
-  expect(mission.dispatch(contact({ kind: 'house', speed: 4.9, crash: false }))).toBe('flying');
-  expect(mission.dispatch({ type: 'frame', time: 30, telemetry: telemetry(30, 0, 0, 0) })).toBe('flying');
-  expect(mission.result).toBe(null);
-  expect(mission.dispatch(contact({ kind: 'house', speed: 5.1, crash: true }))).toBe('impact');
+  mission.dispatch(contact({ kind: 'tree', index: 3 }));
+  expect(mission.lastStrike).toMatchObject({ bird: 1, kind: 'tree', cause: 'tree', casualties: [] });
+  expect(mission.lastStrike.nearest).toBeGreaterThan(490);
+  expect(through(game)).toBe('next');
+  /* It waits for the player. */
+  expect(wait(game, 20)).toBe('next');
+  mission.dispatch({ type: 'launch' });
+  expect(mission.birds).toEqual({ total: 3, used: 2, left: 1 });
+  const [a, b] = men.list;
+  mission.dispatch(contact({ kind: 'person', person: a.id, pos: { x: a.x, y: a.y, z: 1 } }));
+  expect(through(game)).toBe('next');
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch(contact({ kind: 'trigger', pos: { x: b.x, y: b.y + 1, z: 1.2 } }));
+  expect(mission.birds).toEqual({ total: 3, used: 3, left: 0 });
+  expect(through(game)).toBe('result');
+  expect(mission.result.outcome).toBe('cleared');
+  expect(mission.result.people.map((p) => [p.fate, p.how, p.bird])).toEqual([['dead', 'direct', 2], ['dead', 'blast', 3]]);
+  expect(mission.result.strikes.map((s) => s.kind)).toEqual(['tree', 'person', 'trigger']);
 });
 
-test('abandoning the flight is a miss, at once', () => {
-  const { mission } = build(3);
-  expect(mission.dispatch({ type: 'abandon' })).toBe('briefing');
+test('three misses: nothing, and they got away', () => {
+  const game = duel(2);
+  for (let bird = 1; bird <= BIRDS; bird += 1) {
+    expect(game.mission.dispatch({ type: 'launch' })).toBe('flying');
+    game.mission.dispatch(contact());
+    expect(through(game)).toBe(bird < BIRDS ? 'next' : 'result');
+  }
+  expect(game.mission.result.outcome).toBe('nothing');
+  expect(game.mission.result.people.map((p) => [p.fate, p.how, p.bird])).toEqual([['escaped', null, null], ['escaped', null, null]]);
+});
+
+test('shot down: the bird falls, and the warhead does not go off', () => {
+  const game = duel(1);
+  const { mission, men } = game;
   mission.dispatch({ type: 'launch' });
-  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 0, 0, 0, true) });
+  expect(mission.dispatch(contact({ kind: 'shot', person: 0, pos: { x: 1, y: 0, z: 9 } }))).toBe('impact');
+  expect(men.list[0].health).toBe('ok');
+  expect(mission.focus).toEqual({ x: 1, y: 0, z: 0 });
+  expect(mission.lastStrike).toMatchObject({ kind: 'shot', casualties: [], cause: null });
+  expect(through(game)).toBe('next');
+});
+
+test('surrender, then capture: he lives, and the hunt can end in the air', () => {
+  const game = duel(1, { nerve: 0.05 });
+  const { mission, men } = game;
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 0, -10, 5) });
+  expect(mission.dispatch({ type: 'capture', id: 0 })).toBe('flying');
+  for (let i = 0; i < 400; i += 1) men.step(0.02, { x: men.list[0].x, y: men.list[0].y - 10, z: 5, vx: 0, vy: 0, vz: 0, armed: true });
+  expect(men.list[0].pose).toBe('handsup');
+  mission.dispatch({ type: 'frame', time: 9, telemetry: telemetry(9, 0, -10, 5) });
+  expect(mission.dispatch({ type: 'capture', id: 0 })).toBe('result');
+  expect(mission.result).toMatchObject({ outcome: 'cleared', birdsUsed: 1, strikes: [], people: [{ fate: 'captured', surrendered: true, how: null, bird: 1 }] });
+  expect(mission.result.flightTime).toBeCloseTo(8, 9);
+});
+
+test('surrender, then killed: the report has both', () => {
+  const game = duel(1, { nerve: 0.05 });
+  const { mission, men } = game;
+  mission.dispatch({ type: 'launch' });
+  for (let i = 0; i < 400; i += 1) men.step(0.02, { x: men.list[0].x, y: men.list[0].y - 10, z: 5, vx: 0, vy: 0, vz: 0, armed: true });
+  const { x, y } = men.list[0];
+  mission.dispatch(contact({ kind: 'person', person: 0, pos: { x, y, z: 1 } }));
+  expect(mission.lastStrike.casualties).toMatchObject([{ after: 'dead', surrendered: true }]);
+  expect(through(game)).toBe('result');
+  expect(mission.result.people).toMatchObject([{ fate: 'dead', surrendered: true, how: 'direct' }]);
+});
+
+test('a wounded man is alive until he bleeds out, and then the hunt is over', () => {
+  /* A seed whose man is wounded by the first bird and bleeds. */
+  let ended = 0;
+  let waited = 0;
+  for (let seed = 1; seed <= 30; seed += 1) {
+    const terrain = flatTerrain();
+    const hunt = { kind: 'field', vehicles: [], people: [{ id: 0, x: 0, y: 0, heading: 0, path: [], trail: [], vehicle: null, seat: null, armed: false, nerve: 0.5, cloak: false, kit: 'olive' }] };
+    const men = createPeople(terrain, hunt, seed);
+    const mission = createMission({ seed, terrain, hunt, people: men, words: WORDS });
+    const game = { mission, men, clock: { t: 0 } };
+    mission.dispatch({ type: 'launch' });
+    mission.dispatch(contact({ pos: { x: 5, y: 0, z: 0 } }));
+    if (men.list[0].health !== 'wounded') continue;
+    expect(through(game)).toBe('next');
+    if (wait(game, 130) === 'result') {
+      ended += 1;
+      expect(mission.result.people).toMatchObject([{ fate: 'dead', how: 'bled', bird: 1 }]);
+      expect(mission.result).toMatchObject({ outcome: 'cleared', birdsUsed: 1 });
+    } else {
+      waited += 1;
+      mission.dispatch({ type: 'abandon' });
+      expect(mission.result).toMatchObject({ outcome: 'partial', people: [{ fate: 'wounded', bird: 1 }] });
+    }
+  }
+  expect(ended).toBeGreaterThan(3);
+  expect(waited).toBeGreaterThan(3);
+});
+
+test('giving up, in each state', () => {
+  const game = duel(2);
+  const { mission } = game;
+  const abandon = () => mission.dispatch({ type: 'abandon' });
+  expect(abandon()).toBe('briefing');
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 0, 0, 0) });
   mission.dispatch({ type: 'frame', time: 4, telemetry: telemetry(4, 0, 0, 60) });
-  expect(mission.dispatch({ type: 'abandon' })).toBe('result');
-  expect(mission.result).toMatchObject({ hit: false, outcome: 'abandoned', cause: null, impactSpeed: 0 });
+  /* In the air: the bird is gone, the hunt is not. */
+  expect(abandon()).toBe('next');
+  expect(mission.lastStrike).toMatchObject({ bird: 1, kind: 'left', cause: null, casualties: [], impactSpeed: 0 });
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch(contact());
+  expect(abandon()).toBe('impact');
+  game.clock.t = 10;
+  wait(game, IMPACT_SECONDS + 0.3);
+  expect(abandon()).toBe('spotter');
+  expect(wait(game, SPOTTER_SECONDS + 0.2)).toBe('next');
+  expect(abandon()).toBe('result');
+  expect(mission.result).toMatchObject({ outcome: 'abandoned', birdsUsed: 2 });
   expect(mission.result.flightTime).toBeCloseTo(3, 9);
   expect(mission.result.distance).toBeCloseTo(60, 9);
-  expect(mission.result.nearest.distance).toBeGreaterThan(100);
+  expect(abandon()).toBe('result');
+
+  /* The last bird abandoned in the air is the end of it. */
+  const last = duel(1).mission;
+  for (let i = 0; i < BIRDS; i += 1) {
+    last.dispatch({ type: 'launch' });
+    last.dispatch({ type: 'abandon' });
+  }
+  expect(last.state).toBe('result');
+  expect(last.result.outcome).toBe('abandoned');
 });
 
-test('a map with no roads is a free flight that a crash still ends', () => {
-  const map = flatTerrain();
-  const mission = createMission({ seed: 9, terrain: map, targets: placeTargets(map, 9) });
-  expect(mission.targetArea).toBe(null);
-  expect(mission.brief).toBe(null);
-  expect(Math.abs(mission.launch.x)).toBeLessThan(2000);
-  expect(Math.abs(mission.launch.y)).toBeLessThan(2000);
-  expect(Number.isFinite(mission.launch.yaw)).toBe(true);
+test('a vehicle strike names the place and takes the crew', () => {
+  const terrain = MAPS[0];
+  const hunt = placeHunt(terrain, 2, { kind: 'moto' });
+  const men = createPeople(terrain, hunt, 2);
+  const mission = createMission({ seed: 2, terrain, hunt, people: men, words: WORDS });
   mission.dispatch({ type: 'launch' });
-  mission.dispatch(contact({}));
-  mission.dispatch({ type: 'frame', time: 3 });
-  mission.dispatch({ type: 'frame', time: 4.5 });
-  expect(mission.result).toMatchObject({ hit: false, outcome: 'miss', cause: 'ground', nearest: null, freeFlight: true });
+  const { x, y, z } = men.list[0];
+  const v = hunt.vehicles[0];
+  mission.dispatch(contact({
+    kind: 'vehicle', vehicle: 0, speed: 30, pos: { x, y, z: z + 1.6 }, point: { x, y, z: z + 1.5 },
+    local: { along: 0, across: 0, up: v.clearance + v.height },
+  }));
+  expect(mission.lastStrike).toMatchObject({ kind: 'vehicle', where: 'the riders', verdict: 'destroyed', cause: null });
+  expect(mission.lastStrike.casualties.map((c) => c.how)).toEqual(['vehicle', 'vehicle']);
+  expect(men.vehicles[0].verdict).toBe('destroyed');
+  /* The account names what was struck off. */
+  mission.dispatch({ type: 'abandon' });
+  for (let t = 0; t < 40 && mission.state !== 'result'; t += 0.5) {
+    mission.dispatch({ type: 'frame', time: t });
+    if (mission.state === 'next') mission.dispatch({ type: 'abandon' });
+  }
+  expect(mission.result.vehicle).toBe('moto');
+});
+
+test('the real words fit the result', () => {
+  const terrain = MAPS[0];
+  const hunt = placeHunt(terrain, 3);
+  const mission = createMission({ seed: 3, terrain, hunt, people: createPeople(terrain, hunt, 3) });
+  expect(mission.brief.intel.length).toBeGreaterThan(5);
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch({ type: 'abandon' });
+  mission.dispatch({ type: 'abandon' });
+  expect(mission.result.people[0].file.name.length).toBeGreaterThan(1);
+  expect(mission.result.ledger.length).toBeGreaterThan(1);
+  expect(mission.result.line.length).toBeGreaterThan(5);
 });

@@ -4,22 +4,27 @@
  *
  * INTERFACE (docs/interfaces.md, "Terrain meshes")
  *
- *   buildTerrainMeshes(terrain) -> THREE.Group
+ *   buildTerrainMeshes(terrain) -> THREE.Group      userData.seed is set
  *
  * terrain is generateTerrain's data (src/world/terrain.js), in the physics
  * frame; every position is converted through src/render/frame.js. The group
  * is added to the scene as is and disposed (geometries, materials,
  * material.map) when a new mission replaces it; textures and instance
  * buffers the scene does not know about are released along with the
- * material or geometry that uses them. Static: nothing calls into it per
- * frame. Sky colour, fog and lights belong to src/render/scene.js.
+ * material or geometry that uses them. Sky colour, fog and lights belong to
+ * src/render/scene.js.
+ *
+ * Nothing has to call into it per frame. Trees swap between geometry and
+ * cards, and weeds are planted round the camera, from a hook that runs when
+ * the group is drawn, whatever camera draws it.
  *
  * What is in the group:
  *   ground   26 meshes sharing one material (groundmesh.js,
  *            groundmaterial.js): the map in 5 x 5 chunks plus the apron
  *   roads    1 mesh, a ribbon with ruts laid on the ground (roadmesh.js)
- *   trees    up to 3 instanced meshes (treemesh.js)
- *   houses   2 instanced meshes, walls and roofs (housemesh.js)
+ *   trees    up to 12 instanced meshes (treemesh.js)
+ *   weeds    3 instanced meshes (weedmesh.js)
+ *   houses   up to 5 instanced meshes (housemesh.js)
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -27,16 +32,38 @@
 import * as THREE from 'three';
 import { buildGroundGeometries } from './groundmesh.js';
 import { createGroundMaterial } from './groundmaterial.js';
+import { paintCover } from './groundtexture.js';
 import { buildRoadMesh } from './roadmesh.js';
-import { buildTreeMeshes } from './treemesh.js';
+import { buildTrees } from './treemesh.js';
+import { buildWeeds } from './weedmesh.js';
 import { buildHouseMeshes } from './housemesh.js';
+
+/* Something always in view and never seen, whose drawing tells the parts
+ * that depend on it where the camera is. What they change reaches the
+ * graphics card with the next frame. */
+function createHook(onDraw) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3));
+  const hook = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }));
+  hook.frustumCulled = false;
+  hook.onBeforeRender = (renderer, scene, camera) => onDraw(camera);
+  return hook;
+}
 
 export function buildTerrainMeshes(terrain) {
   const group = new THREE.Group();
-  const ground = createGroundMaterial(terrain);
+  group.userData.seed = terrain.seed;
+  const cover = paintCover(terrain);
+  const weeds = buildWeeds(terrain, cover.image);
+  const ground = createGroundMaterial(terrain, cover);
   for (const geometry of buildGroundGeometries(terrain)) group.add(new THREE.Mesh(geometry, ground));
   const roads = buildRoadMesh(terrain);
   if (roads) group.add(roads);
-  group.add(...buildTreeMeshes(terrain.trees, terrain.seed), ...buildHouseMeshes(terrain.houses));
+  const trees = buildTrees(terrain.trees, terrain.seed);
+  group.add(...trees.meshes, ...weeds.meshes, ...buildHouseMeshes(terrain.houses, terrain.seed));
+  group.add(createHook((camera) => {
+    trees.follow(camera);
+    weeds.follow(camera);
+  }));
   return group;
 }

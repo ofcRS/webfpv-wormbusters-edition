@@ -19,14 +19,15 @@
  * The thinking: a strike drone carries a shaped charge about as good as an
  * RPG round. That goes through anything on a truck or a carrier, and through
  * a tank's roof, engine deck and rear, but not its frontal armour, and a
- * hit low on the side only takes a track or a wheel off.
+ * hit low on the side only takes a track or a wheel off. A motorcycle or a
+ * van is not armour at all.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
 
-const { truck, apc, tank } = VEHICLE_LAYOUT;
+const { truck, apc, tank, moto, van } = VEHICLE_LAYOUT;
 const ANY = [-Infinity, Infinity];
 const turretFront = tank.turretAlong + tank.turretHalfLength;
 const turretRear = tank.turretAlong - tank.turretHalfLength;
@@ -70,6 +71,25 @@ export const DAMAGE_RULES = Object.freeze({
     { face: 'side', along: [turretRear, turretFront], up: [tank.deck, Infinity], where: 'turret, {side} side', verdict: 'damaged' },
     { face: 'side', where: 'side armour, {side} side', verdict: 'disabled' },
     { face: 'bottom', where: 'tracks', verdict: 'disabled' },
+  ],
+  moto: [
+    { face: 'top', where: 'the riders', verdict: 'destroyed' },
+    { face: 'front', where: 'front wheel', verdict: 'destroyed' },
+    { face: 'rear', where: 'pillion', verdict: 'destroyed' },
+    { face: 'side', along: [moto.tankAlong, Infinity], where: 'fuel tank, {side} side', verdict: 'destroyed' },
+    { face: 'side', up: [-Infinity, moto.seatTop], where: 'engine, {side} side', verdict: 'destroyed' },
+    { face: 'side', where: 'the riders, {side} side', verdict: 'destroyed' },
+    { face: 'bottom', where: 'frame', verdict: 'destroyed' },
+  ],
+  van: [
+    { face: 'top', along: [van.cabRear, Infinity], where: 'cab roof', verdict: 'destroyed' },
+    { face: 'top', where: 'cabin roof', verdict: 'destroyed' },
+    { face: 'front', where: 'windscreen', verdict: 'destroyed' },
+    { face: 'rear', where: 'back doors', verdict: 'destroyed' },
+    { face: 'side', up: [-Infinity, van.wheelTop], where: 'wheels, {side} side', verdict: 'disabled' },
+    { face: 'side', along: [van.cabRear, Infinity], where: '{side} door', verdict: 'destroyed' },
+    { face: 'side', where: 'cabin, {side} side', verdict: 'destroyed' },
+    { face: 'bottom', where: 'wheels', verdict: 'disabled' },
   ],
 });
 

@@ -10,8 +10,9 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-/* Barrel distortion strength. 0 is a straight (rectilinear) picture. */
-export const BARREL = 0.09;
+/* Barrel distortion strength. 0 is a straight (rectilinear) picture. A cheap
+ * 2.1 mm lens: the horizon bends as soon as it leaves the middle. */
+export const BARREL = 0.2;
 
 /* Shape of the picture when the player asks for the classic analog frame. */
 export const LETTERBOX_ASPECT = 4 / 3;

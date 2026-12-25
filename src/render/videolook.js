@@ -10,21 +10,33 @@
  *                                           and bars that move
  *     setStatic(amount),                    0 clean signal .. 1 none; main
  *                                           sets 1 during 'impact'
+ *     setLink(quality),                     1 strong .. 0 about to go: noise,
+ *                                           tearing, lost lines and colour,
+ *                                           always short of static
+ *     setThermal(on),                       white-hot picture; what is hot is
+ *                                           up to thermal.js. Drawn through
+ *                                           the look even if that is off
  *     setSize(width, height),               canvas size in CSS pixels, on
  *                                           every resize and once at start
  *     setEnabled(on),                       false: plain full-resolution
- *                                           render, no effect, no static
+ *                                           render, no effect; a signal that
+ *                                           is gone (static 1) still is
  *     setLetterbox(on),                     true: the analog picture is a
  *                                           centred 4:3 frame; default fills
  *     picture,                              { barrel, letterbox } as drawn
- *                                           now, for the OSD (setPicture)
+ *                                           now, for the OSD (setPicture);
+ *                                           read it again after setThermal
  *   }
  *
  * HOW. Only the core `three` module is vendored, so there is no
- * EffectComposer. The scene is rendered into a small target, LOOK.lines
- * tall, and one full-screen triangle draws it to the canvas through the
+ * EffectComposer. The scene is rendered into a small target, at most
+ * LOOK.sourceLines tall, and one full-screen triangle draws it to the canvas through the
  * shader in videoshader.js. One extra pass, and the scene itself costs less
  * than at full resolution.
+ *
+ * On a high-density screen the picture has far more pixels than the video
+ * has detail. There the canvas itself is made coarser, MAX_PASS_LINES down the
+ * picture, and the page stretches it; the clean picture gets it all back.
  *
  * The camera's aspect is set here each frame to the shape of the picture
  * being drawn, since a 4:3 frame in a wide window is not the window's shape.
@@ -38,6 +50,8 @@ import { LOOK, VERTEX, FRAGMENT } from './videoshader.js';
 
 /* Widest the scene is rendered, pixels, however wide the window. */
 const MAX_SOURCE_WIDTH = 1280;
+/* Canvas pixels down the picture that the video pass has any use for. */
+const MAX_PASS_LINES = 1080;
 /* Scan lines need this many canvas pixels per line to show cleanly; below
  * the first they are off, at the second they are at full depth. */
 const SCAN_PIXELS = [1.6, 2.4];
@@ -46,6 +60,8 @@ export function createVideoLook(renderer) {
   let enabled = true;
   let letterbox = false;
   let staticAmount = 0;
+  let weak = 0;
+  let thermal = false;
   let width = 1;
   let height = 1;
   let frame = 0;
@@ -71,6 +87,9 @@ export function createVideoLook(renderer) {
     uFrame: { value: 0 },
     uStatic: { value: 0 },
     uScan: { value: 0 },
+    uLines: { value: LOOK.lines },
+    uWeak: { value: 0 },
+    uThermal: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -89,17 +108,29 @@ export function createVideoLook(renderer) {
   passScene.add(triangle);
   const passCamera = new THREE.Camera();
 
+  /* The canvas density the scene set up, for the clean picture. */
+  const fullRatio = renderer.getPixelRatio();
+
+  /* The analog look is on: always, for thermal. */
+  const analog = () => enabled || thermal;
+  /* The picture goes through the pass: also when there is none. */
+  const active = () => analog() || staticAmount >= 1;
+
   function layout() {
-    rect = pictureRect(width, height, enabled && letterbox);
-    const pixels = rect.height * renderer.getPixelRatio();
+    rect = pictureRect(width, height, analog() && letterbox);
+    const ratio = active() ? Math.min(fullRatio, Math.max(1, MAX_PASS_LINES / rect.height)) : fullRatio;
+    if (Math.abs(renderer.getPixelRatio() - ratio) > 1e-3) renderer.setPixelRatio(ratio);
+    const pixels = rect.height * ratio;
     const aspect = rect.width / rect.height;
     const lines = Math.max(2, Math.round(Math.min(LOOK.lines, pixels)));
-    const across = Math.max(2, Math.round(Math.min(lines * aspect, MAX_SOURCE_WIDTH)));
-    if (target.width !== across || target.height !== lines) {
-      target.setSize(across, lines);
+    const down = Math.max(2, Math.round(Math.min(LOOK.sourceLines, pixels)));
+    const across = Math.max(2, Math.round(Math.min(down * aspect, MAX_SOURCE_WIDTH)));
+    if (target.width !== across || target.height !== down) {
+      target.setSize(across, down);
       haveFrame = false;
     }
-    uniforms.uSource.value.set(across, lines);
+    uniforms.uSource.value.set(across, down);
+    uniforms.uLines.value = lines;
     uniforms.uAspect.value = aspect;
     const perLine = pixels / lines;
     uniforms.uScan.value = LOOK.scanlines * Math.min(1, Math.max(0, (perLine - SCAN_PIXELS[0]) / (SCAN_PIXELS[1] - SCAN_PIXELS[0])));
@@ -114,7 +145,7 @@ export function createVideoLook(renderer) {
 
   return {
     render(scene, camera, timeSeconds) {
-      if (!enabled) {
+      if (!active()) {
         aim(camera, width / height);
         renderer.setRenderTarget(null);
         renderer.setViewport(0, 0, width, height);
@@ -133,6 +164,8 @@ export function createVideoLook(renderer) {
       uniforms.uTime.value = timeSeconds;
       uniforms.uFrame.value = frame;
       uniforms.uStatic.value = staticAmount;
+      uniforms.uWeak.value = weak;
+      uniforms.uThermal.value = thermal ? 1 : 0;
       renderer.setRenderTarget(null);
       /* The clear covers the whole canvas (black bars beside a 4:3
        * picture); the viewport, measured from the bottom, places the pass. */
@@ -140,7 +173,18 @@ export function createVideoLook(renderer) {
       renderer.render(passScene, passCamera);
     },
     setStatic(amount) {
+      const was = active();
       staticAmount = Math.min(1, Math.max(0, Number(amount) || 0));
+      if (active() !== was) layout();
+    },
+    setLink(quality) {
+      const q = Number(quality);
+      weak = Number.isFinite(q) ? 1 - Math.min(1, Math.max(0, q)) : 0;
+    },
+    setThermal(on) {
+      if (thermal === Boolean(on)) return;
+      thermal = Boolean(on);
+      layout();
     },
     setSize(w, h) {
       width = Math.max(1, w);
@@ -156,7 +200,7 @@ export function createVideoLook(renderer) {
       layout();
     },
     get picture() {
-      return { barrel: enabled ? BARREL : 0, letterbox: enabled && letterbox };
+      return { barrel: analog() ? BARREL : 0, letterbox: analog() && letterbox };
     },
   };
 }

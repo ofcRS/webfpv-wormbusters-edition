@@ -190,7 +190,7 @@ test('every road is one the physics will drive', () => {
     }
     expect(total).toBeLessThan(14000);
     expect(points).toBeLessThan(15000);
-    /* Somewhere for a convoy to go. */
+    /* Somewhere for a vehicle to go. */
     expect(t.roads.filter((r) => r.length >= 2000).length).toBeGreaterThanOrEqual(2);
     expect(t.roads[0].kind).toBe('through');
     expect(t.roads[1].kind).toBe('through');

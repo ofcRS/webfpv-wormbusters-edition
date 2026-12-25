@@ -8,7 +8,7 @@
 import { test, expect } from 'bun:test';
 import { normaliseCentred, normaliseThrottle, applyMapping, defaultMapping, loadMapping, saveMapping, validMapping } from '../src/input/mapping.js';
 import { createCalibration } from '../src/input/calibration.js';
-import { stepKeyboard } from '../src/input/keyboard.js';
+import { stepKeyboard, createKeyboard } from '../src/input/keyboard.js';
 
 test('a centred axis maps each side by its own span', () => {
   const cal = { axis: 0, lo: -0.9, centre: 0.1, hi: 0.8 };
@@ -159,6 +159,26 @@ test('calibration waits: no result early, nothing from a still stick', () => {
   expect(cal.step).toBe('throttle');
   /* Fewer than four axes is not a stick device. */
   expect(createCalibration().update([0, 0], 5)).toBe('rest');
+});
+
+test('a pause lets go of the sticks and keeps the throttle; parking cuts it', () => {
+  const on = {};
+  const kb = createKeyboard({ addEventListener: (type, fn) => { on[type] = fn; } });
+  const press = (code) => on.keydown({ code, preventDefault() {} });
+  press('KeyW');
+  press('ArrowUp');
+  for (let i = 0; i < 40; i += 1) kb.sample(0.016);
+  const { throttle } = kb.sample(0);
+  expect(throttle).toBeGreaterThan(0.3);
+  kb.release();
+  expect(kb.sample(0)).toEqual({ roll: 0, pitch: 0, yaw: 0, throttle });
+  /* W is up as far as the bird is concerned, and stays so. */
+  expect(kb.sample(0.5).throttle).toBe(throttle);
+  /* No time passes in a menu, whatever is held there. */
+  press('KeyW');
+  expect(kb.sample(0).throttle).toBe(throttle);
+  kb.clear();
+  expect(kb.sample(0).throttle).toBe(0);
 });
 
 test('keyboard sticks ease in, centre themselves, and the throttle stays', () => {

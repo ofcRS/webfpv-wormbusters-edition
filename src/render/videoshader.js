@@ -5,11 +5,25 @@
  * Order inside the pass, following the real signal chain:
  *   lens      barrel distortion and vignette (happens before the sensor)
  *   camera    small dynamic range: crushed blacks, clipped highlights
- *   link      soft horizontal detail, smeared colour, noise, line jitter,
- *             tearing, a rolling interference bar; all grow with uStatic
+ *             or, with uThermal, a white-hot heat picture instead
+ *   link      soft horizontal detail with ringing edges, smeared colour,
+ *             false colour in fine detail, noise, line jitter, tearing, a
+ *             rolling interference bar; all grow with uStatic, and uWeak
+ *             adds the breakup of a link that is still there
  *   display   scan lines
  * Scan lines, noise and tearing are laid out in screen lines, not in the
  * bent picture, because the screen is flat.
+ *
+ * FALSE COLOUR. Composite video carries colour as a fast ripple on top of
+ * brightness, so a receiver takes any brightness detail about as fine as
+ * that ripple for colour: grass, twigs and furrows shimmer purple and
+ * green. The loop over TAPS does what the receiver does: it multiplies the
+ * brightness along the line with the colour carrier and averages.
+ *
+ * THERMAL. Hot things are drawn by thermal.js in values far above any real
+ * light (HOT_FLOOR and up), so one pass tells them from the rest. All else
+ * is cold and gets its brightness inverted: snow and sky dark, bare wood
+ * and dead grass a little lighter.
  *
  * The scene arrives in linear light (a half-float target); the pass works
  * on display values and writes them straight to the canvas.
@@ -23,23 +37,31 @@ import { BARREL } from './lens.js';
 export const LOOK = Object.freeze({
   /* Picture lines. PAL has 576 visible; the scene is rendered this tall. */
   lines: 576,
+  /* Rendered lines: a little finer than the picture, because the lens
+   * magnifies the middle of it. */
+  sourceLines: 720,
   /* Horizontal softness of brightness, in rendered pixels. */
-  lumaSoft: 1.1,
-  /* How far colour smears sideways, in rendered pixels, and its lag. */
-  chromaBleed: 3.5,
-  chromaShift: 1.5,
+  lumaSoft: 1.2,
+  /* Overshoot at edges, 0..1: the receiver's sharpening. */
+  ringing: 0.55,
+  /* False colour in fine detail, and the colour carrier's cycles across
+   * the picture width. */
+  crossColour: 7.5,
+  carrier: 236,
+  /* How late colour arrives, in rendered pixels. */
+  chromaShift: 1.8,
   /* 1 keeps the scene's colour, 0 is black and white. */
-  saturation: 0.8,
+  saturation: 0.85,
   /* Levels: scene values at or below `black` and at or above `white` clip. */
-  black: 0.045,
-  white: 0.86,
+  black: 0.05,
+  white: 0.87,
   /* 0..1, how much S-curve contrast the cheap camera adds. */
-  contrast: 0.35,
+  contrast: 0.4,
   /* Colour cast of the camera and link, as RGB gains. */
-  tint: [0.99, 1.0, 0.975],
+  tint: [0.985, 0.98, 1.02],
   /* Grain: brightness and colour noise at full signal. */
-  noise: 0.055,
-  chromaNoise: 0.025,
+  noise: 0.06,
+  chromaNoise: 0.05,
   /* Noise grain width in rendered pixels: analog noise is wider than tall. */
   noiseWidth: 1.6,
   /* Darkening between lines, 0..1; faded out when lines are too thin to
@@ -58,13 +80,20 @@ export const LOOK = Object.freeze({
   barHeight: 0.16,
   barSpeed: 0.11,
   /* Darkening at the corners, 0..1. */
-  vignette: 0.42,
+  vignette: 0.34,
   /* At setStatic(1) this much of the picture is snow; the rest is the
    * ghost of the last frame. */
   snow: 0.86,
+  /* Thermal: brightness of the coldest and the warmest cold thing. */
+  thermalCold: [0.03, 0.56],
 });
 
 const f = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
+
+/* Rendered brightness of an object of heat 0 and of heat 1 on the thermal
+ * picture (thermal.js writes it, the pass below reads it). */
+export const HOT_FLOOR = 4;
+export const HOT_FULL = 20;
 
 export const VERTEX = /* glsl */ `
 varying vec2 vUv;
@@ -84,12 +113,21 @@ uniform float uTime;       /* seconds */
 uniform float uFrame;      /* frame counter, for noise that never repeats */
 uniform float uStatic;     /* 0 clean signal .. 1 none */
 uniform float uScan;       /* scan line depth after the moire guard */
+uniform float uLines;      /* lines of the video picture */
+uniform float uWeak;       /* 0 strong link .. 1 about to go */
+uniform float uThermal;    /* 0 daylight camera, 1 thermal */
 
 varying vec2 vUv;
 
 const float BARREL = ${f(BARREL)};
 const float LUMA_SOFT = ${f(LOOK.lumaSoft)};
-const float CHROMA_BLEED = ${f(LOOK.chromaBleed)};
+const float RINGING = ${f(LOOK.ringing)};
+const float CROSS = ${f(LOOK.crossColour)};
+const float CARRIER = ${f(LOOK.carrier)};
+const vec2 THERMAL_COLD = vec2(${LOOK.thermalCold.map(f).join(', ')});
+const float HOT_FLOOR = ${f(HOT_FLOOR)};
+const float HOT_FULL = ${f(HOT_FULL)};
+const int TAPS = 5;
 const float CHROMA_SHIFT = ${f(LOOK.chromaShift)};
 const float SATURATION = ${f(LOOK.saturation)};
 const float BLACK = ${f(LOOK.black)};
@@ -121,9 +159,16 @@ float hash(float x, float y, float z) {
   return float(v.x >> 8u) * (1.0 / 16777216.0);
 }
 
-/* Linear light to display values, with the camera's levels. */
+/* Linear light to display values: what the camera hands to the link. */
 vec3 tap(vec2 uv) {
-  return pow(clamp(texture(tScene, uv).rgb, 0.0, 4.0), vec3(1.0 / 2.2));
+  vec3 light = max(texture(tScene, uv).rgb, 0.0);
+  vec3 day = pow(min(light, 1.2), vec3(1.0 / 2.2));
+  if (uThermal < 0.5) return day;
+  float v = max(light.r, max(light.g, light.b));
+  float cold = mix(THERMAL_COLD.y, THERMAL_COLD.x, smoothstep(0.08, 1.0, dot(day, LUMA)));
+  float hot = clamp((v - HOT_FLOOR) / (HOT_FULL - HOT_FLOOR), 0.0, 1.0);
+  /* Heat blooms: a hot edge pixel counts for more than its share. */
+  return vec3(mix(cold, 0.24 + 0.82 * pow(hot, 0.8), smoothstep(1.3, HOT_FLOOR, v)));
 }
 
 void main() {
@@ -136,28 +181,30 @@ void main() {
   float tick = floor(uTime * TEAR_RATE);
   screen.y = fract(screen.y + rolling * (uTime * 0.9 + hash(tick, 11.0, 2.0)));
 
-  float line = floor(screen.y * uSource.y);
+  float line = floor(screen.y * uLines);
   float lineRand = hash(1.0, line, uFrame) - 0.5;
-  float shift = lineRand * (JITTER + s * s * 0.03);
+  /* A weak link comes and goes several times a second. */
+  float fade = uWeak * (0.35 + 0.65 * hash(floor(uTime * 9.0), 21.0, 3.0));
+  float shift = lineRand * (JITTER + s * s * 0.03 + fade * fade * 0.012);
 
   /* Two tear bands at random heights; most ticks have none. */
   for (int i = 0; i < 2; i++) {
     float k = float(i) * 17.0;
-    float on = step(hash(tick, 3.0 + k, 7.0), TEAR_CHANCE + s * 0.9);
+    float on = step(hash(tick, 3.0 + k, 7.0), TEAR_CHANCE + s * 0.9 + fade * 0.7);
     float at = hash(tick, 5.0 + k, 9.0);
     float d = (screen.y - at) / (TEAR_HEIGHT * (1.0 + 3.0 * s));
     float band = (d > 0.0 && d < 1.0) ? (1.0 - d) * (1.0 - d) : 0.0;
     float pull = (hash(tick, 8.0 + k, 4.0) - 0.5) * 2.0;
-    shift += on * band * pull * TEAR_SHIFT * (1.0 + 10.0 * s);
+    shift += on * band * pull * TEAR_SHIFT * (1.0 + 10.0 * s + 7.0 * fade);
   }
   screen.x += shift;
 
   /* ---- display: the picture is made of lines. Pull each pixel toward
    * the middle of its line so the lines show a little. ---- */
-  float fy = screen.y * uSource.y;
+  float fy = screen.y * uLines;
   float inLine = fract(fy);
   float snap = inLine * inLine * (3.0 - 2.0 * inLine);
-  screen.y = (floor(fy) + mix(inLine, snap, 0.6)) / uSource.y;
+  screen.y = (floor(fy) + mix(inLine, snap, 0.6)) / uLines;
 
   /* ---- lens: barrel distortion, corners held (src/render/lens.js) ---- */
   vec2 p = (screen - 0.5) * 2.0;
@@ -168,25 +215,67 @@ void main() {
   vec2 uv = vec2(q.x / uAspect, q.y) * 0.5 + 0.5;
 
   /* ---- link: bandwidth. Brightness keeps about a pixel of detail,
-   * colour far less, and it arrives late (shifted right). ---- */
-  vec2 px = vec2(1.0 / uSource.x, 0.0);
-  vec3 c0 = tap(uv);
-  vec3 l1 = tap(uv - px * LUMA_SOFT);
-  vec3 r1 = tap(uv + px * LUMA_SOFT);
-  vec3 l2 = tap(uv - px * LUMA_SOFT * 2.0);
-  vec3 r2c = tap(uv + px * LUMA_SOFT * 2.0);
-  vec3 sharp = (c0 * 6.0 + (l1 + r1) * 4.0 + l2 + r2c) / 16.0;
-  vec2 cuv = uv - px * CHROMA_SHIFT;
-  vec3 wide = (c0 * 2.0 + l2 + r2c
-    + tap(cuv - px * CHROMA_BLEED) + tap(cuv + px * CHROMA_BLEED)
-    + tap(cuv - px * CHROMA_BLEED * 2.0) + tap(cuv + px * CHROMA_BLEED * 2.0)) / 8.0;
-  float y = dot(sharp, LUMA);
+   * colour far less, and it arrives late (shifted right). The same samples,
+   * turned by the colour carrier, give the false colour. ---- */
+  float px = 1.0 / uSource.x;
+  float lag = CHROMA_SHIFT * px;
+  float carrierAt = 6.2831853 * (screen.x * CARRIER + line * 0.25 + uFrame * 0.25);
+  float perPixel = 6.2831853 * CARRIER / uSource.x;
+  /* A thermal sensor has fewer pixels: the same taps, further apart. */
+  float spread = px * (1.0 + 0.7 * uThermal);
+  float y = 0.0;
+  float yWide = 0.0;
+  float ySum = 0.0;
+  float wideSum = 0.0;
+  vec3 wide = vec3(0.0);
+  vec2 cross = vec2(0.0);
+  for (int i = -TAPS; i <= TAPS; i++) {
+    float d = float(i) * 0.85 * LUMA_SOFT;
+    vec3 c = tap(vec2(uv.x + d * spread, uv.y));
+    float l = dot(c, LUMA);
+    float narrow = exp(-d * d * 0.9);
+    float broad = exp(-d * d * 0.09);
+    y += l * narrow;
+    ySum += narrow;
+    yWide += l * broad;
+    wideSum += broad;
+    float phase = carrierAt + d * perPixel;
+    cross += l * broad * vec2(cos(phase), sin(phase));
+  }
+  for (int i = -2; i <= 2; i++) wide += tap(vec2(uv.x - lag + float(i) * 3.2 * px, uv.y));
+  y /= ySum;
+  yWide /= wideSum;
+  cross /= wideSum;
+  /* Long hard edges would turn neon. */
+  cross /= 1.0 + 9.0 * length(cross);
+  wide /= 5.0;
+  y += RINGING * (y - yWide);
+  if (uThermal > 0.5) {
+    /* Heat spills over to the pixels beside it: a man far off is smaller
+     * than a pixel and still a bright dot. A big hot shape gets
+     * nothing, or it would wear a halo and lose its folds. */
+    float own = texture(tScene, uv).g;
+    float glow = own;
+    float among = 0.0;
+    for (int i = 0; i < 8; i++) {
+      float a = float(i) * 0.7854;
+      vec2 way = vec2(cos(a), sin(a)) / uSource;
+      glow = max(glow, texture(tScene, uv + way * (mod(float(i), 2.0) < 0.5 ? 1.2 : 0.65)).g);
+      among += step(HOT_FLOOR, texture(tScene, uv + way * 4.0).g) / 8.0;
+    }
+    float spill = 1.0 - smoothstep(0.13, 0.4, among);
+    y = max(y, 0.92 * spill * smoothstep(HOT_FLOOR * 0.8, HOT_FLOOR + 0.3 * (HOT_FULL - HOT_FLOOR), glow));
+  }
   vec3 chroma = wide - dot(wide, LUMA);
+  /* Purple against green, and a weaker blue against yellow. */
+  chroma += CROSS * (1.0 - 0.6 * uThermal) * (cross.x * vec3(0.75, -0.62, 0.85) + cross.y * vec3(-0.25, -0.12, 0.8));
   /* Colour is the first thing a weak signal loses. */
-  float sat = SATURATION * (1.0 - smoothstep(0.25, 0.85, s));
+  float sat = SATURATION * (1.0 - smoothstep(0.25, 0.85, s)) * (1.0 - 0.9 * smoothstep(0.45, 0.8, fade));
   vec3 col = vec3(y) + chroma * sat;
 
   /* ---- camera: levels and contrast ---- */
+  /* The sensor of a thermal camera has a pattern of its own: columns. */
+  col += uThermal * (hash(floor(screen.x * 320.0), 77.0, 1.0) - 0.5) * 0.022;
   col = clamp((col - BLACK) / (WHITE - BLACK), 0.0, 1.0);
   col = mix(col, col * col * (3.0 - 2.0 * col), CONTRAST);
   col *= TINT;
@@ -198,14 +287,22 @@ void main() {
   float nx = floor(vUv.x * uSource.x / NOISE_WIDTH);
   float n = hash(nx, line, uFrame) - 0.5;
   float n2 = hash(nx * 0.5, line + 4096.0, uFrame) - 0.5;
-  float grain = NOISE + s * 0.35;
+  float grain = NOISE + s * 0.35 + fade * fade * 0.55;
   col += n * grain;
-  col += vec3(n2, -0.5 * n2, -n2) * (CHROMA_NOISE * (1.0 - s));
+  col += vec3(n2, -0.5 * n2, -n2) * (CHROMA_NOISE * (1.0 - s) * (1.0 - 0.6 * uThermal) * (1.0 + 2.0 * fade));
 
   /* Rolling interference bar: brighter, noisier, drifting down. */
   float barAt = fract(vUv.y + uTime * BAR_SPEED);
   float inBar = smoothstep(0.0, BAR_HEIGHT * 0.5, barAt) * (1.0 - smoothstep(BAR_HEIGHT * 0.5, BAR_HEIGHT, barAt));
   col += inBar * (BAR + s * 0.22) * (0.6 + n * 2.0);
+
+  /* ---- weak link: sparkles, short dashes a line high, and now and then a
+   * band of lines that is lost altogether. ---- */
+  float dash = hash(floor(vUv.x * (90.0 - 130.0 * abs(lineRand)) + lineRand * 40.0 + 64.0), line, uFrame + 5.0);
+  col = mix(col, vec3(step(0.45, hash(line, uFrame, 31.0))), step(1.0 - 0.13 * fade * fade * fade, dash) * 0.85);
+  float lostAt = hash(floor(uTime * 12.0), 41.0, 6.0);
+  float lost = step(hash(floor(uTime * 12.0), 43.0, 8.0), fade * 0.8 - 0.2) * step(abs(vUv.y - lostAt), 0.02 + 0.09 * fade);
+  col = mix(col, vec3(hash(floor(vUv.x * uSource.x / 5.0), line, uFrame + 9.0)), lost * 0.8);
 
   /* ---- no signal: snow over the ghost of the picture. Snow is streaky,
    * with dark hum bars rolling through it. ---- */
@@ -217,7 +314,7 @@ void main() {
   col = mix(col, vec3(snow * hum), SNOW * pow(s, 2.2));
 
   /* ---- display: scan lines ---- */
-  col *= 1.0 - uScan * (0.5 + 0.5 * cos(vUv.y * uSource.y * 6.2832));
+  col *= 1.0 - uScan * (0.5 + 0.5 * cos(vUv.y * uLines * 6.2832));
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }

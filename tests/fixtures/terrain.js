@@ -1,6 +1,6 @@
 /*
  * terrain.js (test fixture): a small hand-built map that obeys the terrain
- * interface in docs/interfaces.md, for the targets and mission tests and
+ * interface in docs/interfaces.md, for the hunt and mission tests and
  * for looking at vehicles and the briefing map in a browser before the real
  * generator exists. Two long through-roads with gentle bends, a short lane
  * with one tight eased bend, tree lines, a village, a trench, craters.
@@ -63,7 +63,10 @@ export function fixtureTerrain(seed = 1) {
 
   /* Tree lines on some field edges, 400 m apart, with gaps at the roads. */
   const trees = [];
+  const treeLines = [];
   for (const edge of [-1600, -800, 0, 800, 1200]) {
+    treeLines.push({ points: [{ x: edge, y: -1900 }, { x: edge, y: 1900 }], width: 7.5 });
+    treeLines.push({ points: [{ x: -1900, y: edge + 400 }, { x: 1900, y: edge + 400 }], width: 7.5 });
     for (let s = -1900; s < 1900; s += rng.range(6, 10)) {
       for (const [x, y] of [[edge + rng.range(-1.5, 1.5), s], [s, edge + 400 + rng.range(-1.5, 1.5)]]) {
         if (nearRoad(roads, x, y, 12)) continue;
@@ -111,7 +114,8 @@ export function fixtureTerrain(seed = 1) {
     trees: trees.filter(clearOfHouses),
     houses,
     trenches: [{ points: trench, width: 2, depth: 1.6 }],
-    craters, fields,
+    craters, fields, treeLines,
+    villages: [{ x: 451, y: 600, radius: 240, road: 0, yards: [] }],
   };
 }
 

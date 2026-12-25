@@ -12,6 +12,7 @@ import { test, expect } from 'bun:test';
 import { horizonLine } from '../src/ui/horizon.js';
 import { BARREL, pictureRect, screenToSceneRadius, sceneToScreenRadius, cornerGain } from '../src/render/lens.js';
 import { eulerFromQuat } from '../src/sim/attitude.js';
+import { CAMERA_FOV_DEG, CAMERA_TILT_DEG } from '../src/config/flight.js';
 
 const RAD = Math.PI / 180;
 const FOV = 110 * RAD;
@@ -24,6 +25,15 @@ test('level flight: the line sits the camera tilt below the centre', () => {
   expect(h.angle).toBeCloseTo(0, 12);
   /* Straight lens: y = -f tan(tilt), f = 1 / tan(fov / 2). */
   expect(h.y).toBeCloseTo(-Math.tan(30 * RAD) / Math.tan(55 * RAD), 12);
+});
+
+test('the drone\'s own lens: hovering, the ground still fills a fifth of the picture', () => {
+  const h = horizonLine(0, 0, CAMERA_TILT_DEG * RAD, CAMERA_FOV_DEG * RAD, 4 / 3, BARREL);
+  expect(h.visible).toBe(true);
+  expect(h.y).toBeGreaterThan(-0.6);
+  /* And a man at 15 m is a tenth of the picture tall, or more. */
+  const f = 1 / Math.tan((CAMERA_FOV_DEG * RAD) / 2);
+  expect(sceneToScreenRadius((f * 0.9) / 15, BARREL, 4 / 3)).toBeGreaterThan(0.09);
 });
 
 test('pitch: nose up lowers the line, nose down by the tilt centres it', () => {

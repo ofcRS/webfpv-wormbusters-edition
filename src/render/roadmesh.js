@@ -1,7 +1,7 @@
 /*
  * roadmesh.js: the roads' surface seen close: one ribbon mesh over all
- * roads, laid on the ground, with wheel ruts, a grassy crown and ragged
- * edges. The painted ground map already shows the roads from above at a
+ * roads, laid on the ground, with wheel ruts worn down to wet earth, dirty
+ * snow packed between them and ragged edges. The painted ground map already shows the roads from above at a
  * metre a texel; this is for flying along one at 3 m, which is where the
  * targets are.
  *
@@ -17,7 +17,7 @@
 
 import * as THREE from 'three';
 import { simPosToThree } from './frame.js';
-import { GROUND } from './palette.js';
+import { GROUND, SNOW_DIRTY, SNOW } from './palette.js';
 import { createRng } from '../util/rng.js';
 import { hash2 } from '../world/noise.js';
 
@@ -44,16 +44,18 @@ function wrapNoise(seed, x, y, period) {
   return top + (bottom - top) * sy;
 }
 
-/* Dirt with two ruts and a rougher strip between them; alpha falls away at
- * a wandering edge. x runs across the road, y along it. */
+/* Packed snow with two muddy ruts and a whiter strip between them; alpha
+ * falls away at a wandering edge. x runs across the road, y along it. */
 function roadTexture(seed) {
   const rng = createRng(seed, 'road-surface');
   const s1 = rng.next();
   const s2 = rng.next();
   const dirt = new THREE.Color(GROUND.road);
-  const rut = new THREE.Color(GROUND.road).multiplyScalar(0.62);
-  const crown = new THREE.Color(GROUND.roadCrown);
+  const rut = new THREE.Color(GROUND.roadRut);
+  const packed = new THREE.Color(SNOW_DIRTY);
+  const crown = new THREE.Color(SNOW).multiplyScalar(0.92);
   const grass = new THREE.Color(GROUND.roadVerge);
+  const white = new THREE.Color();
   const c = new THREE.Color();
   const data = new Uint8Array(ACROSS * ALONG * 4);
   for (let y = 0; y < ALONG; y += 1) {
@@ -68,17 +70,26 @@ function roadTexture(seed) {
       const fromRut = Math.min(Math.abs(u - (0.33 + sway)), Math.abs(u - (0.67 + sway)));
       const inRut = 1 - Math.min(1, fromRut / 0.075);
       const inCrown = 1 - Math.min(1, Math.abs(u - (0.5 + sway)) / 0.07);
-      c.copy(dirt).lerp(rut, inRut * inRut * (0.65 + 0.35 * blot));
-      c.lerp(blot > 0.55 ? grass : crown, inCrown * 0.75);
-      c.multiplyScalar(0.84 + 0.32 * grain);
-      const alpha = Math.min(1, Math.max(0, (u - edge * (0.6 + 0.8 * grain)) / 0.05)) * Math.min(1, Math.max(0, (1 - u - edge2 * (0.6 + 0.8 * grain)) / 0.05));
+      /* 0 between the ruts .. 1 outside them. */
+      const beside = Math.min(1, Math.max(0, (Math.abs(u - (0.5 + sway)) - 0.22) / 0.12));
+      /* How much snow is left here: most between the ruts and at the
+       * sides, broken by the same grain that roughens the dirt. */
+      const lie = 0.42 + 1.1 * (blot - 0.5) + 0.8 * (grain - 0.5) + 0.3 * inCrown - 1.0 * inRut;
+      const snow = Math.min(1, Math.max(0, lie / 0.4 + 0.2));
+      c.copy(dirt).lerp(rut, Math.min(1, inRut * (0.8 + 0.4 * blot)));
+      c.lerp(grass, inCrown * 0.6);
+      c.multiplyScalar(0.8 + 0.4 * grain);
+      c.lerp(white.copy(packed).lerp(crown, Math.max(inCrown, beside)), snow * 0.92);
+      const alpha = Math.min(1, Math.max(0, (u - edge * (0.3 + 1.4 * grain)) / 0.09)) * Math.min(1, Math.max(0, (1 - u - edge2 * (0.3 + 1.4 * grain)) / 0.09));
+      /* Outside the ruts the snow is the ground's own, a little trodden. */
+      const veil = 1 - beside * snow * (0.55 + 0.45 * Math.min(1, blot * 1.4));
       const i = (y * ACROSS + x) * 4;
       /* The colours are sRGB hex read as linear numbers here; convert back. */
       c.convertLinearToSRGB();
       data[i] = Math.round(255 * c.r);
       data[i + 1] = Math.round(255 * c.g);
       data[i + 2] = Math.round(255 * c.b);
-      data[i + 3] = Math.round(255 * alpha);
+      data[i + 3] = Math.round(255 * alpha * veil);
     }
   }
   const texture = new THREE.DataTexture(data, ACROSS, ALONG, THREE.RGBAFormat);

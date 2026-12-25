@@ -1,6 +1,7 @@
 /*
- * world.test.js: the ground follows the terrain, solids are solid, and a
- * vehicle hit is reported with where it landed.
+ * world.test.js: the ground follows the terrain, solids are solid, a
+ * vehicle hit is reported with where it landed, and men are solid, go on
+ * without a bird, and can shoot one down.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -8,6 +9,7 @@
 import { test, expect } from 'bun:test';
 import { loadTestSim, flatTerrain, CENTRED } from './helpers.js';
 import { createFlight } from '../src/sim/flight.js';
+import { createPeople } from '../src/targets/people.js';
 import { roadInfo, shapeCount } from '../src/sim/world.js';
 import { ST } from '../src/sim/sim.js';
 import { PARKED_HEIGHT, CRASH_SPEED } from '../src/config/flight.js';
@@ -121,4 +123,161 @@ test('a respawn rewinds the vehicles', async () => {
   flight.advance(3000, IDLE);
   expect(flight.vehiclePoses[0].x).toBe(after);
   expect(flight.curr[ST.Z]).toBeCloseTo(PARKED_HEIGHT, 2);
+});
+
+/* Men on a flat map; `crew` puts them on a vehicle instead. */
+async function withMen(men, { vehicles = [], roads = [], seed = 1 } = {}) {
+  const sim = await loadTestSim();
+  const flight = createFlight(sim);
+  const terrain = flatTerrain({ roads });
+  const hunt = {
+    kind: 'field', vehicles,
+    people: men.map((m, id) => ({
+      id, x: 0, y: 0, heading: 0, path: [], trail: [], vehicle: null, seat: null,
+      armed: false, nerve: 0.5, cloak: false, kit: 'white', ...m,
+    })),
+  };
+  const people = createPeople(terrain, hunt, seed);
+  flight.load(terrain, vehicles, people);
+  flight.spawn({ x: -300, y: 0 });
+  return { sim, flight, people };
+}
+
+const roadX = { points: Array.from({ length: 61 }, (_, i) => ({ x: -300 + 10 * i, y: 50, z: 0 })), width: 5, closed: false };
+const van = { type: 'van', road: 0, startDistance: 200, speed: 10, length: 4.4, width: 2, height: 1.8, clearance: 0.3, primary: true, crew: [0, 1] };
+
+test('a man is solid, standing or lying, and the event says who', async () => {
+  const { sim, flight, people } = await withMen([{}, { x: 30 }]);
+  const [, b] = people.list;
+  let hit = null;
+  sim.setPose(30, 0, 1.8);
+  flight.advance(1500, IDLE, (ev) => { hit = ev; return ev.crash; });
+  expect(hit).toMatchObject({ type: 'contact', kind: 'person', person: 1, crash: true });
+  /* On top of him, whichever way he has settled down to wait. */
+  expect(hit.pos.z).toBeGreaterThan(0.9);
+  expect(Math.abs(hit.pos.z - b.height)).toBeLessThan(0.25);
+  expect(hit.speed).toBeGreaterThan(2);
+  expect(hit.speed).toBeLessThan(CRASH_SPEED);
+
+  /* Knocked flat: the same drop now goes further down. */
+  people.blast({ x: 30, y: 9, z: 0.2 });
+  expect(b.pose).toBe('prone');
+  flight.spawn({ x: -300, y: 0 }, { keepWorld: true });
+  sim.setPose(b.x, b.y, 2.6);
+  hit = null;
+  flight.advance(1500, IDLE, (ev) => { hit = ev; return ev.crash; });
+  expect(hit).toMatchObject({ kind: 'person', person: 1 });
+  expect(hit.pos.z).toBeLessThan(0.6);
+
+  /* A dead man is not an obstacle. */
+  people.blast({ x: b.x, y: b.y, z: 0.5 }, { direct: 1 });
+  flight.spawn({ x: -300, y: 0 }, { keepWorld: true });
+  sim.setPose(b.x, b.y, 2.6);
+  hit = null;
+  flight.advance(1500, IDLE, (ev) => { hit = ev; return ev.crash; });
+  expect(hit.kind).toBe('ground');
+});
+
+test('the trigger goes off in the air, once, and only with the motors live', async () => {
+  const { sim, flight } = await withMen([{}]);
+  expect(flight.trigger()).toBe(false);
+  flight.advance(20, IDLE);
+  flight.advance(100, { ...CENTRED, throttle: 0.4 });
+  expect(flight.armed).toBe(true);
+  sim.setPose(-300, 0, 30);
+  flight.advance(5, { ...CENTRED, throttle: 0.4 });
+  expect(flight.trigger()).toBe(true);
+  const events = [];
+  expect(flight.advance(16, { ...CENTRED, throttle: 0.4 }, (ev) => { events.push(ev); return true; })).toBe(1);
+  expect(events).toMatchObject([{ kind: 'trigger', crash: true }]);
+  expect(events[0].pos.z).toBeGreaterThan(29);
+  flight.advance(16, { ...CENTRED, throttle: 0.4 }, (ev) => { events.push(ev); });
+  expect(events.length).toBe(1);
+});
+
+test('a man with a rifle brings a hovering bird down', async () => {
+  let shot = null;
+  for (let seed = 1; seed <= 12 && !shot; seed += 1) {
+    const { sim, flight } = await withMen([{ armed: true, nerve: 0.95 }], { seed });
+    flight.advance(20, IDLE);
+    flight.advance(20, { ...CENTRED, throttle: 0.4 });
+    for (let i = 0; i < 1000 && !shot; i += 1) {
+      sim.setPose(-20, 0, 6);
+      flight.advance(20, { ...CENTRED, throttle: 0.35 }, (ev) => {
+        if (ev.kind === 'shot') shot = ev;
+        return ev.crash;
+      });
+    }
+  }
+  expect(shot).toMatchObject({ type: 'contact', kind: 'shot', person: 0, crash: true });
+});
+
+test('coasting: the vehicle and the men go on with no bird, and keepWorld carries on', async () => {
+  const path = [{ x: 0, y: 0 }, { x: 200, y: 0 }];
+  const { flight, people } = await withMen([{ path }], { vehicles: [{ ...van, crew: [] }], roads: [roadX] });
+  const from = flight.vehiclePoses[0].x;
+  for (let i = 0; i < 300; i += 1) flight.coast(i % 2 === 0 ? 17 : 16);
+  const after = flight.vehiclePoses[0].x;
+  expect(after - from).toBeGreaterThan(40);
+  expect(after - from).toBeLessThan(52);
+  expect(people.list[0].x).toBeGreaterThan(3);
+  const man = people.list[0].x;
+  flight.spawn({ x: -300, y: 0 }, { keepWorld: true });
+  expect(flight.vehiclePoses[0].x).toBeCloseTo(after, 6);
+  expect(people.list[0].x).toBe(man);
+  flight.advance(1000, IDLE);
+  expect(flight.vehiclePoses[0].x - after).toBeCloseTo(10, 0);
+  /* Without it the vehicle starts over. */
+  flight.spawn({ x: -300, y: 0 });
+  expect(flight.vehiclePoses[0].x).toBeCloseTo(from, 6);
+});
+
+test('coasting is the same world as flying through the same time', async () => {
+  const end = async (move) => {
+    const path = [{ x: 0, y: 0 }, { x: 200, y: 30 }];
+    const { flight, people } = await withMen([{ path }], { vehicles: [{ ...van, crew: [] }], roads: [roadX] });
+    move(flight);
+    return [people.list[0].x, people.list[0].y, people.list[0].phase, flight.vehiclePoses[0].x];
+  };
+  const flown = await end((f) => { for (let i = 0; i < 500; i += 1) f.advance(16, IDLE); });
+  const coasted = await end((f) => { for (let i = 0; i < 800; i += 1) f.coast(10); });
+  expect(coasted).toEqual(flown);
+});
+
+test('riders jump, the vehicle stands there solid, at an angle to the axes too', async () => {
+  /* A road at 37 degrees: a standing vehicle must keep its heading. */
+  const slant = { points: Array.from({ length: 61 }, (_, i) => ({ x: -240 + 8 * i, y: 100 - 180 + 6 * i, z: 0 })), width: 5, closed: false };
+  const men = [0, 1].map((seat) => ({ vehicle: 0, seat }));
+  const { sim, flight, people } = await withMen(men, { vehicles: [van], roads: [slant] });
+  const pose = flight.vehiclePoses[0];
+  flight.advance(20, IDLE);
+  flight.advance(20, { ...CENTRED, throttle: 0.2 });
+  for (let i = 0; i < 60; i += 1) {
+    sim.setPose(pose.x, pose.y, 15);
+    flight.advance(20, { ...CENTRED, throttle: 0.2 });
+  }
+  expect(people.vehicles[0].stopped).toBe(true);
+  expect(people.list.every((p) => p.vehicle === null)).toBe(true);
+  const { x, y } = pose;
+  expect(pose.speed).toBe(0);
+  expect(pose.hx).toBeCloseTo(0.8, 3);
+  flight.coast(8000);
+  flight.spawn({ x: -300, y: 0 }, { keepWorld: true });
+  flight.advance(2000, IDLE);
+  expect(Math.hypot(flight.vehiclePoses[0].x - x, flight.vehiclePoses[0].y - y)).toBeLessThan(0.02);
+
+  /* 1.7 m ahead of its centre along the nose is roof; 1.7 m to the side is
+   * not, though a box square to the axes would reach there. */
+  const land = (along, across) => {
+    let hit = null;
+    flight.spawn({ x: -300, y: 0 }, { keepWorld: true });
+    sim.setPose(x + 0.8 * along - 0.6 * across, y + 0.6 * along + 0.8 * across, 3);
+    flight.advance(1200, IDLE, (ev) => { hit ??= ev; return true; });
+    return hit;
+  };
+  const roof = land(1.7, 0);
+  expect(roof).toMatchObject({ kind: 'vehicle', vehicle: 0, crash: true });
+  expect(roof.local.up).toBeCloseTo(2.1, 1);
+  expect(roof.local.along).toBeCloseTo(1.7, 0);
+  expect(land(0, 1.7).kind).toBe('ground');
 });

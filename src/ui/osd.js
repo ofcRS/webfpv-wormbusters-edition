@@ -1,7 +1,8 @@
 /*
  * osd.js: the on-screen display over the picture, in the Betaflight style:
  * a fixed grid of blocky white characters with a dark outline, a centre
- * crosshair and an artificial horizon line.
+ * crosshair and an artificial horizon line. With telemetry.spotter set it is
+ * the second drone's display instead: a frame, a title and no horizon.
  *
  * INTERFACE (docs/interfaces.md, "OSD")
  *
@@ -62,10 +63,14 @@ function node(tag, className) {
 
 /*
  * All glyphs side by side, outline included, at `fp` canvas pixels per font
- * pixel. Edges are rounded one by one so dots stay crisp at any scale.
+ * pixel. Edges are rounded one by one so dots stay crisp at any scale. A
+ * slanted atlas pushes each dot row sideways, which needs LEAN more font
+ * pixels on both sides of a glyph.
  */
-function buildAtlas(atlas, fp) {
-  const w = Math.ceil(CELL_W * fp);
+const LEAN = 2;
+
+function buildAtlas(atlas, fp, slant) {
+  const w = Math.ceil((CELL_W + (slant ? 2 * LEAN : 0)) * fp);
   const h = Math.ceil(CELL_H * fp);
   atlas.width = w * CHARS.length;
   atlas.height = h;
@@ -79,9 +84,10 @@ function buildAtlas(atlas, fp) {
       for (let r = 0; r < rows.length; r += 1) {
         for (let c = 0; c < rows[r].length; c += 1) {
           if (rows[r][c] !== '#') continue;
-          const x0 = Math.round((GLYPH_X + c * DOT - grow) * fp);
+          const lean = slant ? LEAN + ((3 - r) * LEAN) / 3 : 0;
+          const x0 = Math.round((GLYPH_X + lean + c * DOT - grow) * fp);
           const y0 = Math.round((GLYPH_Y + r * DOT - grow) * fp);
-          const x1 = Math.round((GLYPH_X + (c + 1) * DOT + grow) * fp);
+          const x1 = Math.round((GLYPH_X + lean + (c + 1) * DOT + grow) * fp);
           const y1 = Math.round((GLYPH_Y + (r + 1) * DOT + grow) * fp);
           ctx.fillRect(i * w + x0, y0, x1 - x0, y1 - y0);
         }
@@ -103,14 +109,15 @@ export function createOsd(container) {
   container.appendChild(layer);
 
   const ctx = canvas.getContext('2d');
-  const atlas = document.createElement('canvas');
+  const upright = { canvas: document.createElement('canvas'), w: 0, h: 0, lean: 0 };
+  const slanted = { canvas: document.createElement('canvas'), w: 0, h: 0, lean: LEAN };
   const home = createHomeTracker();
   const line = { visible: false, x: 0, y: 0, angle: 0 };
 
   let shape = { barrel: 0, letterbox: false };
   /* Layout, rebuilt when the window or the picture shape changes. All in
    * canvas pixels except `css`, the canvas pixels per CSS pixel. */
-  const lay = { stale: true, ok: false, css: 1, rect: null, cellW: 0, cellH: 0, glyphW: 0, glyphH: 0, fp: 1 };
+  const lay = { stale: true, ok: false, css: 1, rect: null, cellW: 0, cellH: 0, fp: 1 };
   let drawn = '';
   let lastTextMs = -Infinity;
   let lastTransform = '';
@@ -133,9 +140,8 @@ export function createOsd(container) {
     lay.cellW = Math.min(((lay.rect.height / ROWS) * CELL_W) / CELL_H, lay.rect.width / MIN_COLS);
     lay.cellH = (lay.cellW * CELL_H) / CELL_W;
     lay.fp = lay.cellW / CELL_W;
-    const glyph = buildAtlas(atlas, lay.fp);
-    lay.glyphW = glyph.w;
-    lay.glyphH = glyph.h;
+    Object.assign(upright, buildAtlas(upright.canvas, lay.fp, false));
+    Object.assign(slanted, buildAtlas(slanted.canvas, lay.fp, true));
     /* The horizon line is sized here once; update() only moves it. */
     const px = (v) => `${(v / css).toFixed(2)}px`;
     horizon.style.setProperty('--osd-gap', px(HORIZON_GAP * lay.cellW));
@@ -146,19 +152,29 @@ export function createOsd(container) {
     lastTransform = '';
   }
 
-  function drawText(text, x, y) {
+  function drawText(text, x, y, slant) {
+    const { canvas: atlas, w, h, lean } = slant ? slanted : upright;
+    const left = x - lean * lay.fp;
     for (let i = 0; i < text.length; i += 1) {
       const at = CHARS.indexOf(text[i]);
       if (at < 0) continue;
-      ctx.drawImage(atlas, at * lay.glyphW, 0, lay.glyphW, lay.glyphH, Math.round(x + i * lay.cellW), Math.round(y), lay.glyphW, lay.glyphH);
+      ctx.drawImage(atlas, at * w, 0, w, h, Math.round(left + i * lay.cellW), Math.round(y), w, h);
     }
   }
 
-  /* A plus with an open middle and a centre dot, in font pixels. */
-  function drawCrosshair(cx, cy) {
+  /* Two short ticks and a dot, in font pixels. A man stands up in the gap
+   * between them: at 15 m he is 28 of these tall, and whatever is drawn over
+   * him hides him. */
+  const CROSSHAIR = [[-12, -0.5, 4, 1], [8, -0.5, 4, 1], [-0.5, -0.5, 1, 1]];
+  /* The spotter frames what it looks at: four corners of a box. */
+  const FRAME = [-1, 1].flatMap((sx) => [-1, 1].flatMap((sy) => [
+    [sx < 0 ? -46 : 34, sy < 0 ? -36 : 34, 12, 2], [sx < 0 ? -46 : 44, sy < 0 ? -36 : 24, 2, 12],
+  ]));
+
+  /* outline: how far the black goes past the white, in font pixels. */
+  function drawBars(bars, cx, cy, outline) {
     const fp = lay.fp;
-    const bars = [[-9, -1, 6, 2], [3, -1, 6, 2], [-1, -9, 2, 6], [-1, 3, 2, 6], [-1, -1, 2, 2]];
-    for (const grow of [1, 0]) {
+    for (const grow of [outline, 0]) {
       ctx.fillStyle = grow ? '#000' : '#fff';
       for (const [x, y, w, h] of bars) {
         const x0 = Math.round(cx + (x - grow) * fp);
@@ -168,12 +184,13 @@ export function createOsd(container) {
     }
   }
 
-  function draw(items) {
+  function draw(items, spotter) {
     const { rect, cellW, cellH } = lay;
     const cx = rect.x + rect.width / 2;
     const cy = rect.y + rect.height / 2;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
-    drawCrosshair(cx, cy);
+    if (spotter) drawBars(FRAME, cx, cy, 1);
+    else drawBars(CROSSHAIR, cx, cy, 0.5);
     for (const it of items) {
       const len = it.text.length * cellW;
       let x;
@@ -186,13 +203,14 @@ export function createOsd(container) {
       if (it.ay === 't') y = rect.y + it.dy * cellH;
       else if (it.ay === 'b') y = rect.y + rect.height - (it.dy + 1) * cellH;
       else y = cy + it.dy * cellH;
-      drawText(it.text, x, y);
+      drawText(it.text, x, y, it.slant);
     }
   }
 
   function moveHorizon(t) {
     const { rect, css } = lay;
     horizonLine(t.roll, t.pitch, t.cameraTilt, FOV_RAD, rect.width / rect.height, shape.barrel, line);
+    if (t.spotter) line.visible = false;
     if (line.visible !== horizonShown) {
       horizonShown = line.visible;
       horizon.style.display = horizonShown ? '' : 'none';
@@ -225,7 +243,7 @@ export function createOsd(container) {
       for (const it of items) key += `${it.text}\n`;
       if (key === drawn) return;
       drawn = key;
-      draw(items);
+      draw(items, t.spotter);
       mirror.textContent = key;
     },
     setVisible(on) {

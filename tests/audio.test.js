@@ -1,0 +1,253 @@
+/*
+ * audio.test.js: the arithmetic of the sound (src/audio/sound.js) and the
+ * rules of the player around it (src/audio/audio.js) with a fake context:
+ * when it runs, when it freezes, and what reaches the graph.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+import { test, expect } from 'bun:test';
+import {
+  createMixer, shotTiming, thumpDelay, reportPlan, motorPartials,
+  limitCurve, driveCurve, clipCurve, fillNoise, fillCrackle, CEILING,
+} from '../src/audio/sound.js';
+import { createAudio } from '../src/audio/audio.js';
+
+const HOVER = {
+  time: 5, armed: true, throttle: 0.4, amps: 13.7, speed: 1, climb: 0,
+  roll: 0, pitch: 0, link: 1, pos: { x: 0, y: 0, z: 20 },
+};
+const flyMix = (change) => ({ ...createMixer().update({ ...HOVER, ...change }, 'flying') });
+const finite = (mix) => Object.values(mix).every(Number.isFinite);
+
+test('motors rise in pitch, level and grit with power', () => {
+  const idle = flyMix({ amps: 0.3, throttle: 0 });
+  const hover = flyMix({});
+  const full = flyMix({ amps: 130, throttle: 1 });
+  for (const field of ['motor0', 'motorGain', 'drive', 'tone', 'propGain']) {
+    expect(hover[field]).toBeGreaterThan(idle[field]);
+    expect(full[field]).toBeGreaterThan(hover[field]);
+  }
+  expect(idle.motorGain).toBeGreaterThan(0);
+  expect(new Set([hover.motor0, hover.motor1, hover.motor2, hover.motor3]).size).toBe(4);
+});
+
+test('a dive strains the motors', () => {
+  const level = flyMix({ speed: 30 });
+  const dive = flyMix({ speed: 30, climb: -25 });
+  expect(dive.motor0).toBeGreaterThan(level.motor0 * 1.1);
+  expect(dive.drive).toBeGreaterThan(level.drive);
+  expect(level.flutter).toBe(0);
+  expect(dive.flutter).toBeGreaterThan(0.9);
+});
+
+test('wind follows speed, hiss follows the link', () => {
+  expect(flyMix({ speed: 30 }).windGain).toBeGreaterThan(20 * flyMix({ speed: 3 }).windGain);
+  let last = -1;
+  for (const link of [1, 0.8, 0.5, 0.2, 0]) {
+    const m = flyMix({ link });
+    expect(m.hissGain).toBeGreaterThan(last);
+    last = m.hissGain;
+  }
+  expect(flyMix({ link: 0.2 }).motorGain).toBeLessThan(flyMix({}).motorGain);
+  expect(flyMix({ link: 0.9 }).crackleGain).toBe(0);
+  expect(flyMix({ link: undefined })).toEqual(flyMix({}));
+});
+
+test('a roll pulls left and right motors apart; a respawn does not', () => {
+  const mixer = createMixer();
+  mixer.update({ ...HOVER, time: 1, roll: 0 }, 'flying');
+  const m = mixer.update({ ...HOVER, time: 1.016, roll: 0.08 }, 'flying');
+  expect(m.motor0 / m.motor1).toBeGreaterThan(1.02);
+  mixer.update({ ...HOVER, time: 0, roll: 2 }, 'flying');
+  expect(mixer.mix.motor0 / mixer.mix.motor1).toBeCloseTo(1 / 1.0066, 4);
+});
+
+test('disarmed motors and screens without a bird are silent', () => {
+  expect(flyMix({ armed: false }).motorGain).toBe(0);
+  const mixer = createMixer();
+  mixer.update({ ...HOVER, speed: 30, link: 0.1 }, 'flying');
+  for (const screen of ['briefing', 'result', 'loading', 'error', 'paused', 'calibrate']) {
+    const m = mixer.update(HOVER, screen);
+    for (const field of Object.keys(m).filter((f) => f.endsWith('Gain'))) expect(m[field]).toBe(0);
+  }
+  const impact = { ...mixer.update(HOVER, 'impact') };
+  expect(impact.motorGain).toBe(0);
+  expect(impact.hissGain).toBeGreaterThan(0.1);
+  const spotter = mixer.update(HOVER, 'spotter');
+  expect(spotter.hissGain + spotter.motorGain + spotter.windGain).toBeLessThan(0.03);
+});
+
+test('broken telemetry never reaches a parameter', () => {
+  const bad = { time: NaN, armed: true, throttle: NaN, amps: NaN, speed: NaN, climb: undefined, roll: NaN, pitch: Infinity, link: NaN };
+  expect(finite(createMixer().update(bad, 'flying'))).toBe(true);
+  expect(finite(createMixer().update({}, 'flying'))).toBe(true);
+  expect(finite(flyMix({ amps: 9000, speed: 900, climb: -900, link: -4 }))).toBe(true);
+});
+
+test('the mixer hands back one object', () => {
+  const mixer = createMixer();
+  expect(mixer.update(HOVER, 'flying')).toBe(mixer.update(HOVER, 'impact'));
+});
+
+test('a shot cracks first, thumps later, and fades with distance', () => {
+  const near = shotTiming(20);
+  const far = shotTiming(300);
+  expect(near.crack).toBeLessThan(near.thump);
+  expect(far.thump).toBeCloseTo(300 / 343, 5);
+  expect(far.gain).toBeLessThan(near.gain / 3);
+  expect(far.hz).toBeLessThan(near.hz);
+  expect(shotTiming(undefined)).toEqual(shotTiming(60));
+  expect(thumpDelay(undefined)).toBeGreaterThan(0.8);
+  expect(thumpDelay(0)).toBe(0);
+});
+
+test('the phone rings once and breaks up once, in order', () => {
+  const plan = reportPlan();
+  expect(plan).toEqual(reportPlan());
+  expect(plan.start).toBeGreaterThan(3);
+  expect(plan.breakAt).toBeGreaterThan(plan.start + 2);
+  expect(plan.end).toBeGreaterThan(plan.breakAt);
+  expect(plan.end).toBeLessThan(16);
+  for (let i = 1; i < plan.notes.length; i += 1) {
+    expect(plan.notes[i].at).toBeGreaterThanOrEqual(plan.notes[i - 1].at + plan.notes[i - 1].hold);
+  }
+  for (let i = 1; i < plan.gates.length; i += 1) {
+    expect(plan.gates[i].at).toBeGreaterThan(plan.gates[i - 1].at + plan.gates[i - 1].off);
+  }
+  for (const n of plan.notes) expect(n.hz > 400 && n.hz < 2500 && n.hold > 0.02).toBe(true);
+});
+
+test('curves are odd-ended, rising and inside the ceiling', () => {
+  for (const c of [limitCurve(), driveCurve(), clipCurve()]) {
+    for (let i = 1; i < c.length; i += 1) expect(c[i]).toBeGreaterThanOrEqual(c[i - 1]);
+    expect(Math.abs(c[(c.length - 1) / 2])).toBeLessThan(1e-6);
+  }
+  const limit = limitCurve();
+  expect(Math.max(...limit)).toBeLessThanOrEqual(CEILING);
+  expect(Math.min(...limit)).toBeGreaterThanOrEqual(-CEILING);
+  expect(motorPartials().real[0]).toBe(0);
+});
+
+test('noise is repeatable, level and in range', () => {
+  const a = fillNoise(new Float32Array(20000), 7);
+  expect(a).toEqual(fillNoise(new Float32Array(20000), 7));
+  expect(Math.abs(a.reduce((x, y) => x + y, 0) / a.length)).toBeLessThan(0.02);
+  expect(a.every((x) => x >= -1 && x <= 1)).toBe(true);
+  const c = fillCrackle(new Float32Array(48000), 45, 48000, 11);
+  expect(c.every((x) => Math.abs(x) <= 1)).toBe(true);
+  expect(c.some((x) => Math.abs(x) > 0.2)).toBe(true);
+});
+
+/* --- the player, with a context that only remembers what it was told --- */
+
+function rig() {
+  const log = [];
+  const ctx = {
+    state: 'suspended', currentTime: 0,
+    resume() { log.push('resume'); ctx.state = 'running'; return Promise.resolve(); },
+    suspend() { log.push('suspend'); ctx.state = 'suspended'; return Promise.resolve(); },
+  };
+  const graph = {
+    set() { log.push('set'); },
+    level(on) { log.push(on ? 'up' : 'down'); },
+    play(name, when, opts) { log.push(opts.distance === undefined ? name : `${name}@${opts.distance}`); },
+    startReport() { log.push('report+'); },
+    stopReport() { log.push('report-'); },
+  };
+  const audio = createAudio(() => ctx, () => graph);
+  return { audio, ctx, log, take: () => log.splice(0) };
+}
+const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
+
+test('nothing happens before unlock', () => {
+  const { audio, take } = rig();
+  audio.update(HOVER, null, 'flying');
+  audio.play('blast');
+  expect(take()).toEqual([]);
+  audio.unlock();
+  expect(take()).toEqual(['up', 'resume']);
+  audio.unlock();
+  expect(take()).toEqual([]);
+});
+
+test('pause fades, then freezes the clock; resume brings it back', async () => {
+  const { audio, take } = rig();
+  audio.unlock();
+  audio.update(HOVER, null, 'flying');
+  take();
+  audio.update(HOVER, null, 'paused');
+  audio.play('shot', { distance: 10 });
+  audio.unlock();
+  expect(take()).toEqual(['down']);
+  await wait(170);
+  expect(take()).toEqual(['suspend']);
+  audio.update(HOVER, null, 'calibrate');
+  audio.update(HOVER, null, 'paused');
+  expect(take()).toEqual([]);
+  audio.update(HOVER, null, 'flying');
+  expect(take()).toEqual(['up', 'resume', 'set']);
+  /* A quick double tap never reaches the suspend. */
+  audio.update(HOVER, null, 'paused');
+  audio.update(HOVER, null, 'flying');
+  await wait(170);
+  expect(take()).not.toContain('suspend');
+});
+
+test('a resume that overtakes a slow suspend is not lost', async () => {
+  const { audio, ctx, take } = rig();
+  ctx.suspend = () => Promise.resolve();   // state still says 'running'
+  audio.unlock();
+  audio.update(HOVER, null, 'flying');
+  audio.update(HOVER, null, 'paused');
+  await wait(170);
+  take();
+  audio.update(HOVER, null, 'flying');
+  expect(take()).toEqual(['up', 'resume', 'set']);
+});
+
+test('the report starts with its screen and ends with it', () => {
+  const { audio, take } = rig();
+  audio.unlock();
+  audio.update(HOVER, null, 'spotter');
+  take();
+  audio.update(HOVER, null, 'result');
+  expect(take()).toEqual(['report+', 'set']);
+  audio.update(HOVER, null, 'result');
+  audio.update(HOVER, null, 'briefing');
+  expect(take()).toEqual(['set', 'report-', 'set']);
+});
+
+test('a shot by id is measured from the man to the drone', () => {
+  const { audio, take } = rig();
+  audio.unlock();
+  audio.update(HOVER, { list: [{ id: 0, x: 0, y: 0, z: 0 }, { id: 1, x: 0, y: 15, z: 0 }] }, 'flying');
+  take();
+  audio.play('shot', { type: 'shot', id: 1 });
+  audio.play('shot', { distance: 80 });
+  audio.play('shot', { id: 9 });
+  expect(take()).toEqual(['shot@25', 'shot@80', 'shot']);
+});
+
+test('a refused context stays quiet and does not save sounds up', async () => {
+  const { audio, ctx, take } = rig();
+  ctx.resume = () => Promise.reject(new Error('no gesture'));
+  audio.unlock();
+  audio.play('arm');
+  audio.update(HOVER, null, 'flying');
+  expect(take()).toEqual(['up', 'arm']);
+  await wait(550);
+  audio.play('notice');
+  expect(take()).toEqual([]);
+});
+
+test('no WebAudio, no trouble', () => {
+  for (const make of [() => null, () => { throw new Error('no device'); }]) {
+    const audio = createAudio(make);
+    audio.unlock();
+    audio.update(HOVER, null, 'flying');
+    audio.play('blast');
+    audio.setMuted(true);
+    expect(audio.muted).toBe(true);
+  }
+});

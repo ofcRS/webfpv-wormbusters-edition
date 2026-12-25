@@ -1,8 +1,8 @@
 /*
- * settings.js: the player's picture choices, kept in localStorage.
+ * settings.js: the player's picture and sound choices, kept in localStorage.
  *
  *   createSettings(storage?) -> {
- *     values,              { videoLook, letterbox, cameraTiltDeg }, a copy
+ *     values,              { videoLook, letterbox, cameraTiltDeg, sound }
  *     set(patch),          change some, store, tell the subscribers
  *     subscribe(fn),       fn(values) now and after every change
  *   }
@@ -25,9 +25,11 @@ export const TILT_STEP_DEG = 5;
 export const DEFAULTS = Object.freeze({
   /* The analog video look; off is a clean full-resolution picture. */
   videoLook: true,
-  /* Show the analog picture as a centred 4:3 frame instead of filling. */
-  letterbox: false,
+  /* Show the analog picture as a centred 4:3 frame, as the goggles do,
+   * instead of filling the window. */
+  letterbox: true,
   cameraTiltDeg: CAMERA_TILT_DEG,
+  sound: true,
 });
 
 /* Whatever was stored, as a complete and valid settings object. */
@@ -36,6 +38,7 @@ export function sanitize(raw) {
   if (!raw || typeof raw !== 'object') return out;
   if (typeof raw.videoLook === 'boolean') out.videoLook = raw.videoLook;
   if (typeof raw.letterbox === 'boolean') out.letterbox = raw.letterbox;
+  if (typeof raw.sound === 'boolean') out.sound = raw.sound;
   if (typeof raw.cameraTiltDeg === 'number' && Number.isFinite(raw.cameraTiltDeg)) {
     out.cameraTiltDeg = Math.min(TILT_MAX_DEG, Math.max(TILT_MIN_DEG, Math.round(raw.cameraTiltDeg)));
   }
