@@ -5,7 +5,8 @@
  *
  *   loadModels(names?, { read }?) -> Promise
  *         fetches and reads the files, all of MODEL_NAMES by default. Call
- *         it once before the first hunt is built and wait for it. It never
+ *         it before the first hunt that needs them is built and wait for it
+ *         (FIRST_MODELS are those that every hunt needs). It never
  *         rejects: a file that is missing or broken only leaves its model
  *         null. A model already read is not fetched again; one that failed
  *         is tried again. read(name) -> Promise<ArrayBuffer> is for tests
@@ -51,6 +52,13 @@ export const MODEL_NAMES = Object.freeze([
   'washer', 'litter', 'helmet', 'hat', 'vest', 'rucksack', 'ak12',
   't72b3', 'btr82a', 'uaz452', 'moto',
 ]);
+
+/* What stands in every hunt, and in the first sortie. The vehicles are the
+ * heavy part, and nobody meets one before the eighth. */
+export const FIRST_MODELS = Object.freeze(MODEL_NAMES.slice(0, MODEL_NAMES.indexOf('t72b3')));
+
+/* One that takes longer than this counts as missing. */
+const PATIENCE_MS = 45000;
 
 const MAGIC = 0x46546c67;
 const JSON_CHUNK = 0x4e4f534a;
@@ -166,7 +174,7 @@ function geometryOf(positions, normals, colours) {
 const read = new Map();
 
 async function fetchModel(name) {
-  const response = await fetch(new URL(`../../assets/models/${name}.glb`, import.meta.url));
+  const response = await fetch(new URL(`../../assets/models/${name}.glb`, import.meta.url), { signal: AbortSignal.timeout(PATIENCE_MS) });
   if (!response.ok) throw new Error(`${name}: ${response.status}`);
   return response.arrayBuffer();
 }

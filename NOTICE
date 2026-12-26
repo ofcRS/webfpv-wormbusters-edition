@@ -1,12 +1,23 @@
-FPV Strike Sim
+WebFPV: Wormbusters Edition
+Copyright (C) 2026 the authors of WebFPV: Wormbusters Edition
 Licensed under the GNU General Public License, version 3 or (at your option)
-any later version. See LICENSE.
+any later version. See LICENSE. There is no warranty.
+
+A fan project, not affiliated with Magyar's Birds or WebFPV. Every person in it
+is invented.
+
+Where the game is published as a web page, its complete source is beside it: the
+link "source code" in the pause menu, source.zip in the folder of the version.
+
+The models (assets/models) are made by the project's own Blender scripts
+(branding/models). The photographs in the reports (assets/pockets) and the key
+art are made with an image model.
 
 This program includes third-party work.
 
 ## WebFPVSimulator (vendor/webfpv)
 
-    Upstream    WebFPVSimulator
+    Upstream    https://github.com/Mathew-Harvey/WebFPVSimulator
     Commit      51f6269acaaff6557e04560fed47e8bb93ab2efa
     Licence     GPL-3.0-or-later
 
@@ -23,6 +34,7 @@ This program includes third-party work.
 Every copied file keeps its upstream licence header. Files in src/ and
 tests/ that were derived from WebFPVSimulator code say so in their header:
 src/sim/sim.js, src/sim/world.js, src/render/frame.js, src/config/rates.js.
+They were modified in November and December 2026.
 
 sim.wasm is not rebuilt here. To rebuild it, check out WebFPVSimulator at the
 commit above with its Betaflight submodule and run scripts/build-wasm.sh
@@ -41,6 +53,9 @@ sim.wasm contains Betaflight's flight controller, compiled from that commit
 with the four patches in vendor/webfpv/patches applied. Betaflight's source
 is not copied into this repository; it is the public upstream at that commit.
 
+It also contains the runtime of Emscripten (https://emscripten.org), under the
+MIT licence and the University of Illinois/NCSA licence.
+
 ## three.js (vendor/three)
 
     Upstream    https://github.com/mrdoob/three.js
@@ -48,3 +63,11 @@ is not copied into this repository; it is the public upstream at that commit.
                 package three@0.170.0, unchanged
     Licence     MIT, Copyright 2010-2024 Three.js Authors
                 (vendor/three/LICENSE)
+
+## Emblem of the Russian Volunteer Corps (src/ui/flags.js)
+
+    Source      Wikimedia Commons, File:Russian Volunteer Corps logo.svg
+    Status      public domain (marked PD-UA-exempt there)
+
+The flag beside "Русский" is this emblem, drawn anew with fewer points,
+white on a field of #003366.

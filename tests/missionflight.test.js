@@ -12,7 +12,7 @@ import { loadTestSim, CENTRED } from './helpers.js';
 import { fixtureTerrain } from './fixtures/terrain.js';
 import { placeHunt } from '../src/targets/hunt.js';
 import { createPeople } from '../src/targets/people.js';
-import { createMission, SPOTTER_SECONDS } from '../src/mission/mission.js';
+import { createMission, replaySeconds, REPLAY, SPOTTER_SECONDS } from '../src/mission/mission.js';
 import { createFlight, makeTelemetry } from '../src/sim/flight.js';
 import { PARKED_HEIGHT } from '../src/config/flight.js';
 
@@ -84,7 +84,7 @@ test('three birds in one world: a hole in the field, the first man, then the sec
   const before = { x: a.x, y: a.y };
   const at = game.time;
   expect(run(game, 'spotter', 600)).toBe('next');
-  expect(game.time - at).toBeCloseTo(SPOTTER_SECONDS, 1);
+  expect(game.time - at).toBeCloseTo(replaySeconds(REPLAY.lead) + SPOTTER_SECONDS, 1);
   /* They have been walking all this time. */
   const later = { x: a.x, y: a.y };
   expect(Math.hypot(later.x - before.x, later.y - before.y)).toBeGreaterThan(1);

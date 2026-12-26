@@ -15,6 +15,10 @@
  *     wreck(slot, verdict), 'damaged' scorches it, 'disabled' burns part of
  *                           it, 'destroyed' leaves a shell; a tank then
  *                           loses its turret
+ *     fallen(slot),         0 upright, 1 lying down: how far a motorcycle has
+ *                           toppled as it is drawn now
+ *     restart(slot, fallen),   the next update shows it at another moment, in
+ *                           which it had toppled so far
  *     firePoint(slot, out), where it burns, { x, y, z } in the physics
  *                           frame, for effects.burn
  *   }
@@ -133,6 +137,10 @@ export function createVehicleMeshes(vehicles) {
       car.skin.add(shell);
       car.model = shell;
       if (car.v.type === 'tank') car.toss = 0;
+    },
+    fallen: (slot) => cars[slot].fall,
+    restart(slot, fallen) {
+      cars[slot].fall = fallen;
     },
     firePoint(slot, out = {}) {
       const { v, holder } = cars[slot];

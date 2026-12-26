@@ -39,6 +39,50 @@ a lost bird is flying again after about 1.2 s (static 0.25 s, spotter 0.9 s
 after a miss). `real` keeps every wait, because for some players it is the
 point.
 
+## The hit, from a moment before
+
+A bird that hits somebody ends its own picture: what the player worked for was
+the one thing he never saw. So the second drone's view begins 1.2 s before the
+contact and watches it from the side, the last 0.4 s at half speed, and rises
+into the view from above without a cut. The world stands still for it and goes on
+from the blast. It costs 1.6 s. At `quick` a bird that hit nothing has none and is
+replaced after about a second as before, and any flight key ends the view.
+What is shown is what was recorded, not a second try, and until the contact
+nothing says how it ends.
+
+## The radio does everything
+
+A pilot with a radio in both hands should not have to look for F. Any switch or
+button can be given any of the six things a key does, by doing it: click, flip.
+Two decisions are worth keeping:
+
+- **A switch left on never sets a bird off.** A key springs back and a switch does
+  not. An action happens when its switch arrives, and arriving means it was seen
+  somewhere else before, with this bird, on this screen. Every change, a new
+  bird, a menu, a cable pulled out and put back, asks for that anew.
+- **A switch does not take over the bird.** Only the sticks say who flies, so a
+  radio on the desk can hold the switches for somebody at the keyboard.
+
+A radio starts with nothing set, because nobody can guess what its channels
+carry. A gamepad with the browser's standard layout has all six.
+
+## Night, and why there are two ways to see in it
+
+Thermal finds a man and shows nothing of where he is. Night vision shows the
+field, the trees and the tracks, and him only as one more dark shape. A night
+hunt needs both, and one switch with three positions is the natural place for
+them. Nights come only in the open hunt, once somebody has cleared one: the ten
+sorties teach one thing each, and the dark is not on the list. A night starts
+with night vision on, since the day camera shows next to nothing.
+
+## Three languages
+
+The English sentence is the key, so the code can be read, and a line nobody has
+translated yet shows in English instead of failing. The seed picks the line before
+it is translated: a hunt is the same hunt in all three. What the men shout stays
+Russian everywhere, because that is what they would shout. Russian stands under
+the flag of the Russian Volunteer Corps; the state's flag is not in this game.
+
 ## Settings, not difficulties
 
 Flight, Help and Pace are separate, because people want different ones: a

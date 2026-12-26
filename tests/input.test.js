@@ -9,9 +9,16 @@ import { test, expect } from 'bun:test';
 import { normaliseCentred, normaliseThrottle, applyMapping, deadenMiddle, defaultMapping, loadMapping, saveMapping, validMapping } from '../src/input/mapping.js';
 import { createCalibration } from '../src/input/calibration.js';
 import { stepKeyboard, createKeyboard, HOVER_THROTTLE } from '../src/input/keyboard.js';
+import { gamepadName } from '../src/input/gamepad.js';
 import { createInput } from '../src/input/input.js';
 import { createFlight, makeTelemetry } from '../src/sim/flight.js';
 import { loadTestSim } from './helpers.js';
+
+test('a device has the same name in Chrome and in Firefox', () => {
+  for (const id of ['Radiomaster Pocket Joystick (Vendor: 1209 Product: 4f54)', '1209-4f54-Radiomaster Pocket Joystick']) {
+    expect(gamepadName({ id })).toBe('Radiomaster Pocket Joystick');
+  }
+});
 
 test('a centred axis maps each side by its own span', () => {
   const cal = { axis: 0, lo: -0.9, centre: 0.1, hi: 0.8 };
@@ -273,6 +280,61 @@ test('touched: whether anybody has done anything with this bird', () => {
   pads[0].axes = [0.5, 0, -1, 0];
   input.sample(0.016);
   expect(input.touched).toBe(true);
+});
+
+/* Chrome hands out a new snapshot every time, and shows a radio only once
+ * something on it has moved. */
+function withRadio(axes) {
+  const on = {};
+  const pads = [];
+  const pad = { id: 'radio', connected: true, mapping: '', axes };
+  const input = createInput({
+    target: { addEventListener: (type, fn) => { on[type] = fn; } },
+    storage: { getItem: () => null, setItem() {} },
+    nav: { getGamepads: () => pads.map((p) => ({ ...p, axes: [...p.axes] })) },
+  });
+  const key = (code) => on.keydown({ code, preventDefault() {} });
+  return { input, pad, pads, key };
+}
+
+test('a switch is no reason to fly the radio, a stick is', () => {
+  const { input, pad, pads, key } = withRadio([0, 0, -1, 0, -1, -1]);
+  pads.push(pad);
+  input.sample(0.016);
+  expect(input.stickAxes).toEqual([0, 1, 3, 2]);
+  expect(input.stickAxes).toBe(input.stickAxes);
+  key('ArrowUp');
+  input.sample(0.016);
+  expect(input.source).toBe('keyboard');
+  for (const to of [0, 1, -1]) {
+    pad.axes[4] = to;
+    pad.axes[5] = -to;
+    input.sample(0.016);
+    expect(input.source).toBe('keyboard');
+  }
+  pad.axes[1] = 0.2;
+  input.sample(0.016);
+  expect(input.source).toBe('gamepad');
+  pads.length = 0;
+  input.sample(0.016);
+  expect([input.source, input.stickAxes]).toEqual(['keyboard', null]);
+});
+
+test('a radio that shows up in the middle of a flight on the keyboard waits for a stick', () => {
+  const { input, pad, pads, key } = withRadio([0, 0, 0, 0, 1, 0]);
+  input.clear({ air: true });
+  key('ArrowUp');
+  input.sample(0.016);
+  pads.push(pad);
+  input.sample(0.016);
+  expect(input.source).toBe('keyboard');
+  /* Its first real report: the throttle lies at the bottom, and always did. */
+  pad.axes = [0.0005, 0.0005, -1, 0.0005, 1, -1];
+  input.sample(0.016);
+  expect(input.source).toBe('keyboard');
+  pad.axes[2] = -0.8;
+  input.sample(0.016);
+  expect(input.source).toBe('gamepad');
 });
 
 test('keyboard sticks ease in, centre themselves, and the throttle stays', () => {

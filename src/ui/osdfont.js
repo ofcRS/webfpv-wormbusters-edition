@@ -6,7 +6,8 @@
  *
  * Each glyph is seven rows, top first, '#' for a lit dot. Zero has no
  * slash: at this size the outline would fill it in. Cyrillic capitals are
- * here because the men on the ground shout in Russian.
+ * here because the men on the ground shout in Russian, and because the display
+ * speaks Ukrainian and Russian too.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -88,6 +89,10 @@ const G = {
   Г: '#####/#..../#..../#..../#..../#..../#....',
   Д: '..##./.#.#./.#.#./.#.#./.#.#./#####/#...#',
   Е: '#####/#..../#..../####./#..../#..../#####',
+  Ґ: '....#/#####/#..../#..../#..../#..../#....',
+  Є: '.###./#...#/#..../###../#..../#...#/.###.',
+  І: '.###./..#../..#../..#../..#../..#../.###.',
+  Ї: '.#.#./...../.###./..#../..#../..#../.###.',
   Ё: '.#.#./...../#####/#..../####./#..../#####',
   Ж: '#.#.#/#.#.#/.###./..#../.###./#.#.#/#.#.#',
   З: '.###./#...#/....#/..##./....#/#...#/.###.',

@@ -7,13 +7,14 @@
 
 import * as THREE from 'three';
 import { CAMERA_FOV_DEG } from '../config/flight.js';
-import { SKIES, pickSky, createSky } from './sky.js';
+import { SKIES, skyFor, lightLevel, createSky } from './sky.js';
 
 /*
  * SKY, HAZE AND LIGHT: December. The sky is one of a few presets in sky.js,
  * picked by the map's seed: flat white cloud, darker lead, or a low yellow
- * evening. SKY and SKY_ZENITH are the plain white day, which is also what
- * the scene shows before any map is loaded.
+ * evening; or the night, when the sortie asks for it. SKY and SKY_ZENITH are
+ * the plain white day, which is also what the scene shows before any map is
+ * loaded.
  *
  * The haze is exponential-squared fog in the colour of the sky where it
  * meets the ground, so the land melts into it: clear close by, thick far
@@ -36,6 +37,9 @@ export const FOG_FAR = Math.sqrt(-Math.log(0.01)) / FOG_DENSITY;
 /* What the land fades to on the thermal picture, which inverts it: a cold
  * grey, not the black of the open sky. */
 const THERMAL_FOG = 0xd8d8d8;
+/* Heat needs no light: at night the thermal picture is drawn as on this day,
+ * or the pass, which reads dark as warm, would find the whole land warm. */
+const THERMAL_NIGHT = SKIES.white;
 
 function dispose(group) {
   group.traverse((o) => {
@@ -53,12 +57,22 @@ function dispose(group) {
 /*
  * createView(container) -> {
  *   renderer, scene, camera,
- *   setWorld(terrainGroup, movers, { seed }?)
+ *   setWorld(terrainGroup, movers, { seed, light }?)
  *                                          swap in a new mission's meshes.
  *                                          movers: a group or an array of
  *                                          groups (vehicles, people, ...).
  *                                          seed picks the sky; without it
- *                                          the terrain group's own is used
+ *                                          the terrain group's own is used.
+ *                                          light, a key of SKIES, is the
+ *                                          sortie's own (level.light) and
+ *                                          goes before the map's; 'night' is
+ *                                          only ever had this way
+ *                                          A group that is in the old world
+ *                                          and the new one stays as it is
+ *   tidy()                                 free what the last setWorld took
+ *                                          out. Call it once the new world
+ *                                          has been drawn: shaders both use
+ *                                          are then kept, not compiled anew
  *   resize()                               returns { width, height } in px
  * }
  */
@@ -80,16 +94,18 @@ export function createView(container) {
   let thermal = false;
 
   function applySky() {
-    sky.set(today);
+    const lit = thermal && today.level < 1 ? THERMAL_NIGHT : today;
+    sky.set(lit);
     sky.setThermal(thermal);
-    fill.color.set(today.light);
-    fill.groundColor.set(today.bounce);
-    fill.intensity = today.fill;
-    sun.color.set(today.sun);
-    sun.intensity = today.sunStrength;
-    sun.position.set(...today.sunAt);
-    scene.background.set(today.low);
-    scene.fog.color.set(thermal ? THERMAL_FOG : today.low);
+    lightLevel.value = lit.level;
+    fill.color.set(lit.light);
+    fill.groundColor.set(lit.bounce);
+    fill.intensity = lit.fill;
+    sun.color.set(lit.sun);
+    sun.intensity = lit.sunStrength;
+    sun.position.set(...lit.sunAt);
+    scene.background.set(lit.low);
+    scene.fog.color.set(thermal ? THERMAL_FOG : lit.low);
   }
   /* thermal.js calls this: the sky and the haze go cold with the picture. */
   scene.userData.setThermalSky = (on) => {
@@ -103,18 +119,25 @@ export function createView(container) {
   scene.add(camera);
 
   let world = [];
+  let gone = [];
 
   const view = {
     renderer, scene, camera,
-    setWorld(terrainGroup, movers, { seed = terrainGroup.userData.seed } = {}) {
+    setWorld(terrainGroup, movers, { seed = terrainGroup.userData.seed, light = null } = {}) {
+      const next = [terrainGroup, ...(Array.isArray(movers) ? movers : [movers])].filter(Boolean);
       for (const old of world) {
+        if (next.includes(old)) continue;
         scene.remove(old);
-        dispose(old);
+        gone.push(old);
       }
-      world = [terrainGroup, ...(Array.isArray(movers) ? movers : [movers])].filter(Boolean);
-      scene.add(...world);
-      today = seed === undefined ? SKIES.white : pickSky(seed);
+      scene.add(...next.filter((group) => !world.includes(group)));
+      world = next;
+      today = seed === undefined ? SKIES[light] ?? SKIES.white : skyFor(seed, light);
       applySky();
+    },
+    tidy() {
+      for (const old of gone) dispose(old);
+      gone = [];
     },
     resize() {
       const width = container.clientWidth || window.innerWidth;

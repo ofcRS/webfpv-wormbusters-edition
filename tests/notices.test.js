@@ -5,10 +5,17 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { test, expect } from 'bun:test';
+import { test, expect, afterEach } from 'bun:test';
 import { createNotices, NOTICE_SECONDS, HANDS_SECONDS } from '../src/ui/notices.js';
+import { setLang, setTable } from '../src/i18n/index.js';
+import uk from '../src/i18n/uk.js';
 
 const line = (en) => ({ ru: en, en });
+
+afterEach(() => {
+  setTable('uk', uk);
+  setLang('en');
+});
 
 test('a notice shows for a while and goes', () => {
   const n = createNotices();
@@ -52,4 +59,29 @@ test('hands up stays for as long as he does, and only then', () => {
   n.push({ type: 'captured' }, 61);
   expect(n.current(61, false).text).toBe('HE WILL WAIT');
   expect(n.current(70, false)).toBe(null);
+});
+
+test('with switches on the radio the two choices go by their names', () => {
+  const n = createNotices();
+  n.push({ type: 'surrender', id: 0, line: null }, 0);
+  const at = HANDS_SECONDS + 0.1;
+  const both = n.current(at, true, { take: 'SWITCH 6 ↑', off: 'SWITCH 5 ↓' });
+  expect(both.text).toBe('HANDS UP\n[SWITCH 6 ↑] PRISONER\n[SWITCH 5 ↓] SET IT OFF');
+  expect(n.current(at, true, { take: 'SWITCH 6 ↑', off: 'SWITCH 5 ↓' })).toBe(both);
+  expect(n.current(at, true, { take: 'SWITCH 6 ↑', off: 'F' }).text).toContain('[F] SET IT OFF');
+  expect(n.current(at, true, null).text).toBe('HANDS UP  [E] PRISONER  [F] SET IT OFF');
+});
+
+test('a notice that is up when the language changes is said again, and keeps its time', () => {
+  const n = createNotices();
+  setTable('uk', { 'TAKING FIRE': 'СТРІЛЯЄ', 'HANDS UP': 'РУКИ ВГОРУ' });
+  n.push({ type: 'shot', id: 0, line: null }, 0);
+  expect(n.current(1).text).toBe('TAKING FIRE');
+  setLang('uk');
+  expect(n.current(1).text).toBe('СТРІЛЯЄ');
+  expect(n.current(NOTICE_SECONDS + 0.01)).toBe(null);
+  n.push({ type: 'surrender', id: 0, line: line('do not') }, 10);
+  expect(n.current(10.1, true).text).toBe('РУКИ ВГОРУ');
+  setLang('en');
+  expect(n.current(10.1, true).text).toBe('HANDS UP');
 });

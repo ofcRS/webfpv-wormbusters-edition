@@ -10,6 +10,8 @@
  *     key(code, down, live),   every key press and release; live false:
  *                           nobody is flying, so it teaches nothing, but a
  *                           key that stays down counts once somebody is
+ *     used(action),         done with a switch of the radio instead of its key
+ *                           (ACTIONS of src/input/bindings.js)
  *     release(),            the window lost the keyboard: all keys are up
  *     update(now, dt) -> prompt | null,   once a frame while flying
  *     newBird(),            a prompt nobody answered may be shown again
@@ -29,9 +31,14 @@
  *             canLock,      brackets are up and holding would work
  *             holding,      the machine is flying at him now
  *             distance,     metres to the nearest man at large, or null
+ *             above, climb, metres over his head, and m/s
  *             handsUp,      people.givingUp(pos) !== null
+ *             switches,     createSwitches' (src/input/switches.js): with the
+ *                           radio flying, a prompt names the switch that does
+ *                           it, if there is one
  *             dark,         the light is bad enough for the thermal picture
  *             thermal,      it is on
+ *             blind,        it is night and the picture is the day camera's
  *             busy }        a warning or a shout is up where the prompt would
  *                           be: only an urgent one is shown now, and the
  *                           others lose none of their time. All optional but
@@ -45,7 +52,8 @@
  * THE DRAWN PART
  *
  *   createCoach(container, { storage }) -> { update(now, dt), hide(),
- *     newBird(), forget(), setPicture({ barrel, letterbox }), showing }
+ *     newBird(), forget(), used(action), setPicture({ barrel, letterbox }),
+ *     showing }
  * showing is the id of the prompt that is up, or null.
  * container is the #osd element. It listens for keys by itself, to learn
  * what the player already knows; it never acts on one. With help switched
@@ -57,6 +65,8 @@
 import { pictureRect } from '../render/lens.js';
 import { gridCell, fillGlyph, pixelRatio } from './osdink.js';
 import { CELL_W, CELL_H } from './osdfont.js';
+import { switchCap } from './switches.js';
+import { mark, onLang, say } from '../i18n/index.js';
 
 const KEY = 'fpvstrike.coach.v1';
 
@@ -65,6 +75,8 @@ const MOVED = 0.25;
 /* Nothing between the sticks and the drone: then the pilots' own words. */
 const bare = (now) => now.mode === 'ACRO';
 const pad = (now) => now.source === 'gamepad';
+/* The one cap of an action: its switch on the radio, or else its key. */
+const cap = (now, action, key) => [[(pad(now) && now.switches && switchCap(now.switches, action)) || key]];
 const stick = (now, ...names) => Object.values(names).some((n) => Math.abs(now.sticks?.[n] ?? 0) > MOVED);
 
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -76,13 +88,18 @@ const TRIGGER_AHEAD = 0.65;
 const GOES_BY = [1.2, 8];
 /* The first two need one key, and it is not this lesson's business to spoil
  * that: what the arrow up does there, and to what. */
-const ONE_KEY = { whitegoods: 'FLY INTO IT', standing: 'FLY INTO HIM' };
+const ONE_KEY = { whitegoods: mark('FLY INTO IT'), standing: mark('FLY INTO HIM') };
 /* The line passes him by more than this, metres up or down, within so many
  * seconds: then height is what is wrong. */
 const HEIGHT_OFF = 3;
 const HEIGHT_SECONDS = 12;
 /* The arrow this far off the nose: turn first. Radians. */
 const TURN_OFF = 0.7;
+/* A radio's throttle is left standing in the middle by whoever is new to it,
+ * and hover is lower than that: so far over him the bird is only getting away,
+ * metres. This fast it comes down again, m/s. */
+const TOO_HIGH = 40;
+const SINKS = -1;
 
 export function approachOf({ pos, vel }, target) {
   const v2 = vel.x * vel.x + vel.y * vel.y;
@@ -109,6 +126,7 @@ const pointsAway = (now) => Number.isFinite(now.bearing) && Math.abs(now.bearing
  *   doing    being done now; `need` seconds of it, all told, is done
  *   on       or: the one key press that is all there is to it. `late` ones
  *            count only while it is possible
+ *   action   the same thing on a switch of the radio
  *   wait     seconds it must have been possible first: whoever does it
  *            unasked is never told
  *   stay     seconds before it gives up until the next bird
@@ -120,47 +138,57 @@ const pointsAway = (now) => Number.isFinite(now.bearing) && Math.abs(now.bearing
  */
 const PROMPTS = [
   {
-    id: 'take', keys: () => [['E']], text: 'TAKE HIM PRISONER',
-    when: (now) => now.handsUp, on: 'KeyE', late: true, wait: 2.5, stay: 20,
+    id: 'take', keys: (now) => cap(now, 'prisoner', 'E'), text: () => say('TAKE HIM PRISONER'),
+    when: (now) => now.handsUp, on: 'KeyE', action: 'prisoner', late: true, wait: 2.5, stay: 20,
   },
   {
-    id: 'hold', keys: () => [['SPACE']], text: 'HOLD. IT KNOWS THE WAY',
+    id: 'hold', keys: () => [[say('SPACE##the space bar')]], text: () => say('HOLD. IT KNOWS THE WAY'),
     when: (now) => now.canLock || now.holding, doing: (now) => now.holding, need: 0.7, wait: 0.15, stay: 30,
   },
   {
-    id: 'trigger', keys: () => [['F']], text: 'SET IT OFF',
+    id: 'trigger', keys: (now) => cap(now, 'detonate', 'F'), text: () => say('SET IT OFF'),
     when: (now) => !now.holding && !now.handsUp && Number.isFinite(now.distance) && (now.distance < TRIGGER_NEAR || goesBy(now)),
-    on: 'KeyF', wait: 0, stay: 8, urgent: true, least: 0.35,
+    on: 'KeyF', action: 'detonate', wait: 0, stay: 8, urgent: true, least: 0.35,
   },
   {
-    id: 'again', keys: () => [['R']], text: (now) => (now.last ? 'GIVE IT UP' : 'NEXT BIRD'),
+    id: 'again', keys: (now) => cap(now, 'giveup', 'R'), text: (now) => (now.last ? say('GIVE IT UP') : say('NEXT BIRD')),
     when: (now) => Boolean(now.astray), wait: 0.3, stay: Infinity,
   },
   {
-    id: 'thermal', keys: () => [['T']], text: 'THERMAL. HE IS WARM',
-    when: (now) => now.dark || now.level === 'warm', on: 'KeyT', wait: 4, stay: 14,
+    id: 'sink', keys: () => [[say('LEFT STICK')]], text: () => say('DOWN A LITTLE'),
+    when: (now) => pad(now) && now.above > TOO_HIGH && now.climb > SINKS,
+    doing: (now) => pad(now) && now.above > TOO_HIGH && now.climb <= SINKS, need: 1, wait: 0.6, stay: 12,
   },
   {
-    id: 'fly', keys: (now) => (pad(now) ? [['RIGHT STICK']] : oneKey(now) ? [['↑']] : [['↑'], ['←', '↓', '→']]),
-    text: (now) => oneKey(now) ?? (bare(now) ? 'TILT' : 'FLY'),
+    /* The day camera shows nothing at night, so this one does not wait long. */
+    id: 'night', keys: (now) => cap(now, 'night', 'N'), text: () => say('NIGHT VISION'),
+    when: (now) => Boolean(now.blind), on: 'KeyN', action: 'night', wait: 1.5, stay: 14,
+  },
+  {
+    id: 'thermal', keys: (now) => cap(now, 'thermal', 'T'), text: () => say('THERMAL. HE IS WARM'),
+    when: (now) => now.dark || now.level === 'warm', on: 'KeyT', action: 'thermal', wait: 4, stay: 14,
+  },
+  {
+    id: 'fly', keys: (now) => (pad(now) ? [[say('RIGHT STICK')]] : oneKey(now) ? [['↑']] : [['↑'], ['←', '↓', '→']]),
+    text: (now) => (oneKey(now) ? say(oneKey(now)) : bare(now) ? say('TILT') : say('FLY')),
     when: () => true, remind: (now) => Boolean(now.waiting), doing: (now, held) => (pad(now) ? stick(now, 'roll', 'pitch') : ARROWS.some((k) => held.has(k))), need: 0.6, wait: 0.5, stay: 15,
   },
   {
     /* Only when the way is not ahead, and then the one key for that side. */
-    id: 'turn', keys: (now) => (pad(now) ? [['LEFT STICK']] : pointsAway(now) ? [[now.bearing > 0 ? 'A' : 'D']] : [['A', 'D']]), text: 'TURN',
+    id: 'turn', keys: (now) => (pad(now) ? [[say('LEFT STICK')]] : pointsAway(now) ? [[now.bearing > 0 ? 'A' : 'D']] : [['A', 'D']]), text: () => say('TURN'),
     when: (now) => !Number.isFinite(now.bearing) || pointsAway(now),
     doing: (now, held) => (pad(now) ? stick(now, 'yaw') : held.has('KeyA') || held.has('KeyD')), need: 0.4, wait: (now) => (pointsAway(now) ? 0.25 : 1.5), stay: 8,
   },
   {
-    id: 'climb', keys: (now) => (pad(now) ? [['LEFT STICK']] : [['W', 'S']]),
-    text: (now) => (bare(now) ? 'THROTTLE' : 'UP AND DOWN'),
+    id: 'climb', keys: (now) => (pad(now) ? [[say('LEFT STICK')]] : [['W', 'S']]),
+    text: (now) => (bare(now) ? say('THROTTLE') : say('UP AND DOWN')),
     /* A throttle stick is never at rest in the middle: only keys teach it.
      * And only when height is what is wrong: on a line that is right, this
      * key is the one that spoils it. */
     when: (now) => !pad(now) && wrongHeight(now) && (!oneKey(now) || now.lost > 0), doing: (now, held) => held.has('KeyW') || held.has('KeyS'), need: 0.5, wait: 0.8, stay: 8,
   },
   {
-    id: 'mode', keys: () => [['M']], text: 'LESS HELP FROM THE MACHINE',
+    id: 'mode', keys: () => [['M']], text: () => say('LESS HELP FROM THE MACHINE'),
     when: (now) => now.level === 'open' && now.mode !== 'ACRO', on: 'KeyM', wait: 3, stay: 7, once: true,
   },
 ];
@@ -201,16 +229,23 @@ export function createPrompts(storage = browserStorage()) {
     }
   }
 
+  function done(p) {
+    if (!known.has(p.id) && (!p.late || state.get(p.id).possible > 0)) learn(p.id);
+  }
+
   return {
     key(code, down, live = true) {
       if (down) {
         held.add(code);
         if (!live) return;
         tapped.add(code);
-        for (const p of PROMPTS) if (p.on === code && !known.has(p.id) && (!p.late || state.get(p.id).possible > 0)) learn(p.id);
+        for (const p of PROMPTS) if (p.on === code) done(p);
       } else {
         held.delete(code);
       }
+    },
+    used(action) {
+      for (const p of PROMPTS) if (p.action === action) done(p);
     },
     release() {
       held.clear();
@@ -237,13 +272,14 @@ export function createPrompts(storage = browserStorage()) {
         s.possible += dt;
         const wait = typeof p.wait === 'function' ? p.wait(now) : p.wait;
         if (up !== null || s.possible < wait || s.shown >= p.stay || (now.busy && !p.urgent)) continue;
-        s.shown += dt;
+        /* Nothing goes on until it is done: then it is not taken away either. */
+        if (!(now.waiting && p.id === 'fly')) s.shown += dt;
         s.up += dt;
         if (p.once && s.shown >= p.stay) learn(p.id);
         up = p;
       }
       tapped.clear();
-      return up && { id: up.id, keys: up.keys(now), text: typeof up.text === 'function' ? up.text(now) : up.text };
+      return up && { id: up.id, keys: up.keys(now), text: up.text(now) };
     },
     newBird() {
       const before = state;
@@ -267,7 +303,7 @@ export function createPrompts(storage = browserStorage()) {
 /* The prompt as words, for tools and tests: 'SPACE  HOLD. IT KNOWS THE WAY'. */
 export function promptWords(prompt) {
   if (!prompt) return '';
-  const keys = prompt.id === 'fly' && prompt.keys.length > 1 ? 'ARROWS' : prompt.keys.flat().join(' ');
+  const keys = prompt.id === 'fly' && prompt.keys.length > 1 ? say('ARROWS##the arrow keys') : prompt.keys.flat().join(' ');
   return `${keys}  ${prompt.text}`;
 }
 
@@ -281,6 +317,8 @@ const CAP_AIR = 4;
 const CAP_LIP = 3;
 const CAP_GAP = 3;
 const TEXT_GAP = 10;
+/* Of the picture's width. */
+const WIDEST = 0.94;
 
 export function createCoach(container, { storage } = {}) {
   const prompts = storage === undefined ? createPrompts() : createPrompts(storage);
@@ -300,6 +338,7 @@ export function createCoach(container, { storage } = {}) {
   window.addEventListener('keyup', (ev) => prompts.key(ev.code, false));
   window.addEventListener('blur', () => prompts.release());
   new ResizeObserver(() => { drawn = ''; }).observe(container);
+  onLang(() => { drawn = ''; });
 
   function draw(prompt) {
     const words = promptWords(prompt);
@@ -311,7 +350,6 @@ export function createCoach(container, { storage } = {}) {
     const rect = pictureRect(width, height, shape.letterbox);
     const cell = gridCell(rect);
     const ratio = pixelRatio();
-    const fp = cell.fp * ratio;
     const capH = CELL_H + 2 * CAP_AIR - 4;
     const capW = (text) => Math.max(capH, text.length * CELL_W + 2 * CAP_AIR);
     const rowW = (row) => row.reduce((w, text) => w + capW(text) + CAP_GAP, -CAP_GAP);
@@ -319,6 +357,9 @@ export function createCoach(container, { storage } = {}) {
     const rowH = capH + CAP_LIP + 1;
     const w = keysW + TEXT_GAP + prompt.text.length * CELL_W + 2;
     const h = prompt.keys.length * rowH + 2;
+    /* The name of a switch is longer than a key, and other languages than
+     * this one are longer too: smaller letters rather than half a word. */
+    const fp = Math.min(cell.fp, (rect.width * WIDEST) / w) * ratio;
     canvas.width = Math.ceil(w * fp);
     canvas.height = Math.ceil(h * fp);
     canvas.style.width = `${(w * fp) / ratio}px`;
@@ -374,6 +415,7 @@ export function createCoach(container, { storage } = {}) {
     },
     newBird: prompts.newBird,
     forget: prompts.forget,
+    used: (action) => { if (listening) prompts.used(action); },
     setPicture(next) {
       shape = { letterbox: next.letterbox };
       drawn = '';

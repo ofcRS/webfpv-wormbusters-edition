@@ -26,5 +26,6 @@ export function findGamepad(nav = globalThis.navigator) {
 
 /* A short name for the screen: the id without its vendor/product tail. */
 export function gamepadName(pad) {
-  return pad.id.replace(/\s*\((STANDARD GAMEPAD\s*)?Vendor:.*\)\s*$/i, '').trim() || pad.id;
+  /* Chrome writes the USB numbers behind the name, Firefox in front of it. */
+  return pad.id.replace(/\s*\((STANDARD GAMEPAD\s*)?Vendor:.*\)\s*$/i, '').replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '').trim() || pad.id;
 }

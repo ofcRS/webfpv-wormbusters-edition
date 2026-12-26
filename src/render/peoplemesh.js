@@ -14,6 +14,11 @@
  *                      at; without it nobody looks round and nobody's breath
  *                      shows. vehiclePoses: flight.vehiclePoses, so that a
  *                      rider moves with his seat and not one tick behind it
+ *     restart(),       the next update shows another moment, not the one after
+ *                      the last: everybody is where and how he is then, and
+ *                      nobody gets there from where he was
+ *     place(id, out),  where he is drawn now, physics frame: thrown, that is
+ *                      somewhere on the way to where people.js has him
  *     muzzle(id, out), the end of his rifle, { x, y, z } in the physics
  *                      frame, for effects.shot
  *   }
@@ -40,7 +45,7 @@ const LOOK_WALKING = 18;
 const BREATH_DISTANCE = 16;
 const BREATH_EVERY = 2.6;
 /* How long he is in the air, and how high, when he is thrown or jumps. */
-const FLIGHT_SECONDS = 0.5;
+export const FLIGHT_SECONDS = 0.5;
 const FLIGHT_HEIGHT = 0.55;
 /* The seat height each sitting pose is drawn for (soldierpose.js). */
 const SEAT_DRAWN = { moto: 0.72, moto2: 0.78, chair: 0.6, deck: 0 };
@@ -142,6 +147,7 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     }
     man.thrown = p.thrown;
     man.aboard = p.vehicle;
+    if (man.fresh) man.flight = 1;
     if (man.fresh || (type && man.flight >= 1)) {
       at.copy(here);
     } else if (man.flight < 1) {
@@ -156,12 +162,12 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     let off = heading - man.yaw;
     off -= Math.round(off / (2 * Math.PI)) * 2 * Math.PI;
     man.yaw += man.fresh || type ? off : off * (1 - Math.exp(-dt * (p.pose === 'dead' ? 7 : 9)));
-    man.fresh = false;
 
     figure.position.copy(at);
     simHeadingToThree(Math.cos(man.yaw), Math.sin(man.yaw), turn);
     /* Lying down he takes the slope of the ground. */
-    man.lying += ((LYING[p.pose] ?? 0) - man.lying) * Math.min(1, dt * 7);
+    man.lying += ((LYING[p.pose] ?? 0) - man.lying) * (man.fresh ? 1 : Math.min(1, dt * 7));
+    man.fresh = false;
     tilt.identity();
     if (terrain && !type) {
       const e = 0.7;
@@ -209,6 +215,17 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
       const eye = camera ? (camera.isCamera ? camera.position : camera) : null;
       people.forEach((p, i) => { if (men[i]) draw(p, men[i], time, dt, eye, vehiclePoses); });
       breath.update(dt, camera && camera.isCamera ? camera : eye ? { position: eye } : null);
+    },
+    restart() {
+      last = null;
+      for (const man of men) {
+        man.fresh = true;
+        man.soldier.restart();
+      }
+    },
+    place(id, out = {}) {
+      const { x, y, z } = men[id].at;
+      return threePosToSim(x, y, z, out);
     },
     muzzle(id, out = {}) {
       const { soldier } = men[id];

@@ -14,7 +14,9 @@ import { fixtureTerrain } from './fixtures/terrain.js';
 import { generateTerrain } from '../src/world/terrain.js';
 import { placeHunt, HUNT_KINDS } from '../src/targets/hunt.js';
 import { createPeople } from '../src/targets/people.js';
-import { createMission, BIRDS, IMPACT_SECONDS, SPOTTER_SECONDS, QUICK_SECONDS, STRAYED } from '../src/mission/mission.js';
+import {
+  createMission, replaySeconds, BIRDS, IMPACT_SECONDS, SPOTTER_SECONDS, QUICK_SECONDS, REPLAY, STRAYED,
+} from '../src/mission/mission.js';
 import { LAUNCH_MIN, LAUNCH_MAX, NEXT_MAX } from '../src/mission/plan.js';
 import { levelById, openLevel } from '../src/mission/ladder.js';
 import { WASHER_RADIUS } from '../src/mission/blast.js';
@@ -56,7 +58,9 @@ function wait(game, seconds) {
   return game.mission.state;
 }
 
-const through = (game) => wait(game, IMPACT_SECONDS + SPOTTER_SECONDS + 0.4);
+/* The hit from a moment before it, which the spotter's view begins with. */
+const AGAIN = replaySeconds(REPLAY.lead);
+const through = (game) => wait(game, IMPACT_SECONDS + AGAIN + SPOTTER_SECONDS + 0.4);
 
 test('the plan is the same for the same seed', () => {
   const plan = () => {
@@ -120,7 +124,7 @@ test('one bird, one man: flying, static, spotter, report', () => {
   game.clock.t = 30;
   expect(wait(game, IMPACT_SECONDS - 0.2)).toBe('impact');
   expect(wait(game, 0.5)).toBe('spotter');
-  expect(wait(game, SPOTTER_SECONDS - 0.7)).toBe('spotter');
+  expect(wait(game, AGAIN + SPOTTER_SECONDS - 0.7)).toBe('spotter');
   expect(wait(game, 0.8)).toBe('result');
   expect(mission.result).toMatchObject({
     outcome: 'cleared', kind: 'field', birdsUsed: 1, line: 'cleared', ledger: [['Birds', '1']],
@@ -249,7 +253,7 @@ test('giving up, in each state', () => {
   game.clock.t = 10;
   wait(game, IMPACT_SECONDS + 0.3);
   expect(abandon()).toBe('spotter');
-  expect(wait(game, SPOTTER_SECONDS + 0.2)).toBe('next');
+  expect(wait(game, AGAIN + SPOTTER_SECONDS + 0.2)).toBe('next');
   expect(abandon()).toBe('result');
   expect(mission.result).toMatchObject({ outcome: 'abandoned', birdsUsed: 2 });
   expect(mission.result.flightTime).toBeCloseTo(3, 9);
@@ -340,7 +344,7 @@ test('quick: a hit is looked at longer, skip ends the look, and the last man end
   /* The static is not skipped. */
   expect(mission.dispatch({ type: 'skip' })).toBe('impact');
   wait(game, QUICK_SECONDS.impact + 0.2);
-  expect(wait(game, QUICK_SECONDS.hit - 0.4)).toBe('spotter');
+  expect(wait(game, AGAIN + QUICK_SECONDS.hit - 0.4)).toBe('spotter');
   expect(wait(game, 0.5)).toBe('flying');
   mission.dispatch(contact({ kind: 'person', person: 1, pos: { x: b.x, y: b.y, z: 1 } }));
   wait(game, QUICK_SECONDS.impact + 0.2);
@@ -444,6 +448,54 @@ test('real pace: the sky has no end, as before', () => {
   expect([mission.state, mission.astray]).toEqual(['flying', false]);
 });
 
+/* ---- The hit from a moment before it. ---- */
+
+test('the replay: a second and a bit, the last of it slower', () => {
+  expect(REPLAY.lead).toBeGreaterThanOrEqual(1);
+  expect(REPLAY.lead).toBeLessThanOrEqual(1.5);
+  expect(replaySeconds(REPLAY.lead)).toBeCloseTo(REPLAY.lead + REPLAY.slow / REPLAY.rate - REPLAY.slow, 9);
+  /* One so short that all of it is slow. */
+  expect(replaySeconds(REPLAY.slow)).toBeCloseTo(REPLAY.slow / REPLAY.rate, 9);
+});
+
+test('which birds have a replay, and how much of one', () => {
+  const end = (options, event) => {
+    const { mission } = duel(2, {}, options);
+    mission.dispatch({ type: 'launch' });
+    mission.dispatch(event);
+    return mission.lastStrike.replay;
+  };
+  const whole = { lead: REPLAY.lead, seconds: AGAIN };
+  const him = contact({ kind: 'person', person: 0, pos: { x: 0, y: 0, z: 1 } });
+  const beside = contact({ kind: 'trigger', pos: { x: 2, y: 0, z: 1 } });
+  for (const options of [{}, QUICK]) {
+    expect(end(options, him)).toEqual(whole);
+    expect(end(options, beside)).toEqual(whole);
+    /* Shot down, given up: it did not go off anywhere. */
+    expect(end(options, { ...him, kind: 'shot' })).toBeNull();
+    expect(end(options, { type: 'abandon' })).toBeNull();
+    /* No more than it has flown, and nothing when that is nothing. */
+    expect(end(options, { ...him, time: 0.6 }).lead).toBeCloseTo(0.6, 9);
+    expect(end(options, { ...him, time: REPLAY.least / 2 })).toBeNull();
+  }
+  /* Into the field: with six seconds to look at the hole there is time to see
+   * why; at quick pace there is not. */
+  expect(end({}, contact())).toEqual(whole);
+  expect(end(QUICK, contact())).toBeNull();
+});
+
+test('a vehicle that was only damaged was still hit', () => {
+  const terrain = MAPS[0];
+  const hunt = placeHunt(terrain, 3, { kind: 'armour' });
+  const mission = createMission({ seed: 3, terrain, hunt, people: createPeople(terrain, hunt, 3), words: WORDS, ...QUICK });
+  mission.dispatch({ type: 'launch' });
+  const { x, y, z, clearance, length, width } = { ...hunt.vehicles[0], ...hunt.vehicles[0].path?.[0] };
+  const pos = { x: x ?? 0, y: y ?? 0, z: z ?? 0 };
+  mission.dispatch(contact({ kind: 'vehicle', vehicle: 0, speed: 2, pos, point: pos, local: { along: length / 2, across: width / 4, up: clearance + 0.3 } }));
+  expect(mission.lastStrike.verdict).not.toBeNull();
+  expect(mission.lastStrike.replay).toEqual({ lead: REPLAY.lead, seconds: AGAIN });
+});
+
 /* ---- The washing machine. ---- */
 
 function laundry() {
@@ -476,7 +528,7 @@ test('the washing machine: birds without end until one is near enough', () => {
   mission.dispatch(at(WASHER_RADIUS, 0));
   expect(mission.target.destroyed).toBe(true);
   expect(mission.lastStrike).toMatchObject({ kind: 'ground', where: 'the washing machine', verdict: 'destroyed' });
-  expect(wait(game, 1.8)).toBe('spotter');
+  expect(wait(game, AGAIN + 1.8)).toBe('spotter');
   expect(wait(game, 1.5)).toBe('result');
   expect(mission.result).toMatchObject({ outcome: 'cleared', kind: 'washer', vehicle: null, people: [], birdsUsed: 13, target: { type: 'washer', destroyed: true } });
   expect(mission.result.line.length).toBeGreaterThan(5);

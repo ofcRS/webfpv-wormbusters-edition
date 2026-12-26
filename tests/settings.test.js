@@ -5,11 +5,20 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { test, expect } from 'bun:test';
+import { test, expect, afterEach } from 'bun:test';
 import {
   createSettings, loadSettings, saveSettings, sanitize, nextOf, DEFAULTS, FLIGHTS, TILT_MAX_DEG, TILT_MIN_DEG,
 } from '../src/ui/settings.js';
 import { CAMERA_TILT_DEG } from '../src/config/flight.js';
+import { lang, setLang } from '../src/i18n/index.js';
+
+/* The language of the machine that runs the tests is not to matter. */
+const browser = (language) => Object.defineProperty(globalThis.navigator, 'language', { configurable: true, value: language });
+browser('en-GB');
+afterEach(() => {
+  browser('en-GB');
+  setLang('en');
+});
 
 function memoryStorage(initial = {}) {
   const data = { ...initial };
@@ -28,7 +37,7 @@ const throwing = {
 test('defaults: analog look on, a 4:3 frame, the configured tilt, sound; and everything that helps', () => {
   expect(DEFAULTS).toEqual({
     videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true,
-    flight: 'angle', help: 'auto', pace: 'quick',
+    flight: 'angle', help: 'auto', pace: 'quick', lang: 'en',
   });
   expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);
 });
@@ -136,4 +145,25 @@ test('the modes go round', () => {
   expect(nextOf(FLIGHTS, 'nonsense')).toBe('angle');
   /* Nobody is offered, or keeps from an older page, a mode that is not there. */
   expect(sanitize({ flight: 'assisted' }).flight).toBe('angle');
+});
+
+test('the language: the browser\'s until the player picks one, and then his', () => {
+  const storage = memoryStorage();
+  browser('uk-UA');
+  const s = createSettings(storage);
+  expect(s.values.lang).toBe('uk');
+  expect(lang()).toBe('uk');
+  /* Changing something else is not a choice of language. */
+  s.set({ sound: false });
+  browser('ru');
+  expect(createSettings(storage).values.lang).toBe('ru');
+  /* Whoever is told of the change can already say it. */
+  const heard = [];
+  s.subscribe(() => heard.push(lang()));
+  s.set({ lang: 'en' });
+  expect(heard.at(-1)).toBe('en');
+  expect(createSettings(storage).values.lang).toBe('en');
+  browser('de-DE');
+  expect(createSettings(memoryStorage()).values.lang).toBe('en');
+  expect(sanitize({ lang: 'fr' }).lang).toBe('en');
 });

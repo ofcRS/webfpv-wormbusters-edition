@@ -8,7 +8,7 @@
 
 import { test, expect } from 'bun:test';
 import {
-  createMixer, createTicker, tickGap, shotTiming, thumpDelay, reportPlan, motorPartials,
+  createMixer, createTicker, tickGap, shotTiming, thumpDelay, thumpNear, reportPlan, motorPartials,
   limitCurve, driveCurve, clipCurve, fillNoise, fillCrackle, CEILING,
 } from '../src/audio/sound.js';
 import { createAudio } from '../src/audio/audio.js';
@@ -100,6 +100,15 @@ test('a shot cracks first, thumps later, and fades with distance', () => {
   expect(shotTiming(undefined)).toEqual(shotTiming(60));
   expect(thumpDelay(undefined)).toBeGreaterThan(0.8);
   expect(thumpDelay(0)).toBe(0);
+});
+
+test('the hit is a far thump from the second drone, and a bang from beside it', () => {
+  expect(thumpNear(undefined)).toBe(0);
+  expect(thumpNear(330)).toBe(0);
+  expect(thumpNear(0)).toBe(1);
+  expect(thumpNear(20)).toBeGreaterThan(0.75);
+  expect(thumpNear(20)).toBeLessThan(1);
+  expect(thumpDelay(20)).toBeLessThan(0.1);
 });
 
 test('the phone rings once and breaks up once, in order', () => {

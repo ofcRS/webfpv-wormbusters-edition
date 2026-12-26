@@ -5,16 +5,23 @@
  *
  *   createEffects(terrain?) -> {
  *     group,                  THREE.Group, for the scene
- *     blast(pos, { size, ground, clears }?),
+ *     blast(pos, { size, ground, clears, near }?),
  *                             flash, thrown snow and earth, smoke that hangs
  *                             for a quarter of a minute, a scorch on the
  *                             ground. size 1 is a man's warhead; ground
  *                             false: too high up to mark the snow (default:
  *                             measured, or true without a terrain).
  *                             clears: the smoke is gone within a second,
- *                             because there is something to see under it
- *     blood(pos, dir?),       red thrown along dir ({ x, y }), and a stain
- *                             that spreads for some seconds
+ *                             because there is something to see under it.
+ *                             near: seen from beside it and not from high up:
+ *                             a smaller, shorter flash and a thinner veil of
+ *                             snow and smoke, or they would hide the very
+ *                             thing that is looked at
+ *     blood(pos, dir?, { from, after }?),
+ *                             red thrown along dir ({ x, y }), and a stain
+ *                             that spreads for some seconds. It is thrown at
+ *                             `from`, else at pos, and marks pos `after`
+ *                             seconds later, when he has come down there
  *     shot(from, to),         a muzzle flash and one tracer, on past `to`
  *     burn(pos, { size, seconds }?) -> { move(pos), stop() }
  *                             flames and black smoke from a wreck, until
@@ -44,6 +51,11 @@ const TRACER_SPEED = 620;
 const TRACER_LENGTH = 9;
 const TRACER_PAST = 45;
 
+/* The flash, metres across and seconds: from high up, and from beside it. */
+const FLASH = { far: [7, 0.09], near: [3, 0.06] };
+/* How thick the snow and the smoke of a hit are for whoever is near. */
+const NEAR_VEIL = 0.36;
+
 const THERMAL_GLOW = 14;
 
 const SNOW = [0.5, 0.52, 0.56];
@@ -62,6 +74,8 @@ export function createEffects(terrain = null) {
   const marks = createMarks(terrain, 28);
   group.add(marks.mesh, air.mesh);
   const fires = new Set();
+  /* Stains to come: { left, pos, dir }. */
+  const stains = [];
   /* Drawing only, nothing the hunt depends on: plain randomness will do. */
   const r = (lo, hi) => lo + (hi - lo) * Math.random();
 
@@ -70,17 +84,26 @@ export function createEffects(terrain = null) {
     return [Math.cos(a) * speed, Math.sin(a) * speed];
   }
 
+  function mark({ pos, dir: d }) {
+    const hx = d ? d.x : 0;
+    const hy = d ? d.y : 0;
+    if (d) marks.add('spatter', { x: pos.x + hx * 0.9, y: pos.y + hy * 0.9, z: pos.z }, { radius: 1.6, dir: d });
+    marks.add('pool', { x: pos.x + hx * 0.2, y: pos.y + hy * 0.2, z: pos.z }, { radius: 0.85 });
+  }
+
   return {
     group,
 
-    blast(pos, { size = 1, ground, clears = false } = {}) {
+    blast(pos, { size = 1, ground, clears = false, near = false } = {}) {
       simPosToThree(pos.x, pos.y, pos.z, at);
       const floor = terrain ? terrain.heightAt(pos.x, pos.y) : pos.z;
       const low = ground ?? pos.z - floor < SCORCH_REACH;
       const { x, y, z } = at;
       const s = size;
+      const veil = near ? NEAR_VEIL : 1;
       /* Flash: two frames of white, then a ball of fire going out. */
-      air.emit({ kind: 'fire', x, y: y + 0.3, z, life: 0.09, size: 7 * s, colour: [4, 3.4, 2.4], alpha: 1 });
+      const [across, life] = near ? FLASH.near : FLASH.far;
+      air.emit({ kind: near ? 'flash' : 'fire', x, y: y + 0.3, z, life, size: across * s, colour: [4, 3.4, 2.4], alpha: 1 });
       for (let i = 0; i < 9; i += 1) {
         const [vx, vz] = ring(r(1, 7) * s);
         air.emit({ kind: 'fire', x, y: y + 0.3, z, vx, vy: r(0, 6), vz, drag: 6, life: r(0.16, 0.38), size: 0.8 * s, grow: r(1, 2.4) * s, colour: FLAME, alpha: 0.95, spin: r(-2, 2) });
@@ -93,27 +116,27 @@ export function createEffects(terrain = null) {
       }
       if (low) {
         /* A skirt of snow along the ground, a column of earth over it. */
-        for (let i = 0; i < (clears ? 18 : 44); i += 1) {
+        for (let i = 0; i < (clears ? 18 : 44 * veil); i += 1) {
           const [vx, vz] = ring(r(4, 13) * s);
-          air.emit({ x, y: y + 0.25, z, vx, vy: r(0.3, 2.2), vz, drag: 2.6, life: r(0.9, 2.8) * (clears ? 0.4 : 1), size: 1.1 * s, grow: r(2.4, 5) * s, colour: SNOW, alpha: r(0.15, 0.4), spin: r(-0.5, 0.5) });
+          air.emit({ x, y: y + 0.25, z, vx, vy: r(0.3, 2.2), vz, drag: 2.6, life: r(0.9, 2.8) * (clears ? 0.4 : veil), size: 1.1 * s, grow: r(2.4, 5) * s, colour: SNOW, alpha: r(0.15, 0.4), spin: r(-0.5, 0.5) });
         }
         for (let i = 0; i < 22; i += 1) {
           const [vx, vz] = ring(r(0.2, 2.6) * s);
-          air.emit({ x, y: y + 0.2, z, vx, vy: r(3, 13) * s, vz, gravity: 5, drag: 1.5, life: r(0.9, 2.4) * (clears ? 0.4 : 1), size: 0.6 * s, grow: r(1, 2.3) * s, colour: EARTH, alpha: 0.85, spin: r(-1, 1) });
+          air.emit({ x, y: y + 0.2, z, vx, vy: r(3, 13) * s, vz, gravity: 5, drag: 1.5, life: r(0.9, 2.4) * (clears ? 0.4 : veil), size: 0.6 * s, grow: r(1, 2.3) * s, colour: EARTH, alpha: 0.85, spin: r(-1, 1) });
         }
       }
       /* The smoke that is still there when the second drone looks. */
-      for (let i = 0; i < (clears ? 6 : 16); i += 1) {
+      for (let i = 0; i < (clears ? 6 : 16 * veil); i += 1) {
         const [vx, vz] = ring(r(0.4, 3.4) * s);
         const k = Math.random();
-        air.emit({ x, y: y + 0.5, z, vx: vx + WIND[0], vy: r(0.5, 3.2), vz: vz + WIND[2], gravity: -0.12, drag: 0.8, life: clears ? r(0.5, 1) : r(4, 13), size: 1 * s, grow: r(2, 5) * s, colour: k < 0.5 ? GREY : SOOT, alpha: r(0.2, 0.42), spin: r(-0.2, 0.2), delay: r(0, 0.12) });
+        air.emit({ x, y: y + 0.5, z, vx: vx + WIND[0], vy: r(0.5, 3.2), vz: vz + WIND[2], gravity: -0.12, drag: 0.8, life: clears ? r(0.5, 1) : r(4, 13), size: 1 * s, grow: r(2, 5) * s, colour: k < 0.5 ? GREY : SOOT, alpha: r(0.2, 0.42) * (0.4 + 0.6 * veil), spin: r(-0.2, 0.2), delay: r(0, 0.12) });
       }
       if (low) marks.add('scorch', pos, { radius: 3.4 * s });
     },
 
-    blood(pos, dir) {
+    blood(pos, dir, { from = pos, after = 0 } = {}) {
       const d = dir && Math.hypot(dir.x, dir.y) > 0.01 ? dir : null;
-      simPosToThree(pos.x, pos.y, pos.z, at);
+      simPosToThree(from.x, from.y, from.z, at);
       const hx = d ? d.x : 0;
       const hy = d ? d.y : 0;
       simPosToThree(hx, hy, 0, to);
@@ -122,8 +145,9 @@ export function createEffects(terrain = null) {
         const k = r(0.5, 5);
         air.emit({ kind: 'clod', x: at.x, y: at.y + 0.6, z: at.z, vx: to.x * k + ox, vy: r(0.5, 3.2), vz: to.z * k + oz, gravity: 9.8, life: r(0.35, 0.8), size: r(0.03, 0.09), colour: RED });
       }
-      if (d) marks.add('spatter', { x: pos.x + hx * 0.9, y: pos.y + hy * 0.9, z: pos.z }, { radius: 1.6, dir: d });
-      marks.add('pool', { x: pos.x + hx * 0.2, y: pos.y + hy * 0.2, z: pos.z }, { radius: 0.85 });
+      const stain = { left: after, pos: { x: pos.x, y: pos.y, z: pos.z }, dir: d };
+      if (after > 0) stains.push(stain);
+      else mark(stain);
     },
 
     shot(from, target) {
@@ -170,6 +194,10 @@ export function createEffects(terrain = null) {
             air.emit({ x: f.x + ox * 0.6, y: f.y + 0.8 * f.size, z: f.z + oz * 0.6, vx: WIND[0] * r(0.8, 1.8), vy: r(1.8, 3.2), vz: WIND[2] * r(0.8, 1.8), drag: 0.08, life: r(5, 10), size: 0.8 * f.size, grow: r(2.5, 5) * f.size, colour: SOOT, alpha: 0.55, spin: r(-0.4, 0.4) });
           }
         }
+      }
+      for (let i = stains.length - 1; i >= 0; i -= 1) {
+        stains[i].left -= dt;
+        if (stains[i].left <= 0) mark(stains.splice(i, 1)[0]);
       }
       air.update(dt, camera);
       marks.update(dt);

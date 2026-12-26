@@ -82,6 +82,8 @@ export function createOsd(container) {
   const lay = { stale: true, ok: false, css: 1, rect: null, cellW: 0, cellH: 0, fp: 1 };
   let drawn = '';
   let lastTextMs = -Infinity;
+  let spotter = false;
+  let replaying = false;
   let lastTransform = '';
   let horizonShown = true;
 
@@ -195,8 +197,12 @@ export function createOsd(container) {
       const homeMetres = home.update(t.time, t.pos);
       moveHorizon(t);
       const now = performance.now();
-      if (now - lastTextMs < 1000 / TEXT_HZ && drawn !== '') return;
+      /* The other drone's picture comes with its own display, at once, and so
+       * does the end of the replay. */
+      if (now - lastTextMs < 1000 / TEXT_HZ && drawn !== '' && t.spotter === spotter && t.replaying === replaying) return;
       lastTextMs = now;
+      spotter = t.spotter;
+      replaying = t.replaying;
       const items = osdItems(t, homeMetres);
       let key = '';
       for (const it of items) key += `${it.text}\n`;

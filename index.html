@@ -14,12 +14,32 @@
   </script>
 </head>
 <body>
+  <!-- Until the game is there (src/main.js takes it away), or if it never comes. -->
+  <div id="loading" role="status">
+    <b>Wormbusters</b>
+    <p></p>
+  </div>
+  <script>
+    (() => {
+      const TEXTS = {
+        en: ['Loading, about 6 MB. Contains killing, blood, and paperwork. You need a keyboard or a USB radio.', 'It did not load. Reload the page.'],
+        uk: ['Завантажується, близько 6 МБ. Тут убивають, є кров і папери. Потрібна клавіатура або пульт через USB.', 'Не завантажилося. Оновіть сторінку.'],
+        ru: ['Загружается, около 6 МБ. Здесь убивают, есть кровь и бумаги. Нужна клавиатура или пульт по USB.', 'Не загрузилось. Обновите страницу.'],
+      };
+      let code = navigator.language.slice(0, 2);
+      try { code = JSON.parse(localStorage.getItem('fpvstrike.picture.v1')).lang ?? code; } catch { /* A new player. */ }
+      const [loading, failed] = TEXTS[code] ?? TEXTS.en;
+      const line = document.querySelector('#loading p');
+      line.textContent = loading;
+      window.gameFailed = () => { line.textContent = failed; };
+    })();
+  </script>
   <!-- The 3D picture. -->
   <div id="view"></div>
   <!-- On-screen display, drawn over the picture (src/ui/osd.js). -->
   <div id="osd"></div>
   <!-- Menus and full screens: pause, calibration, briefing, result. -->
   <div id="screens"></div>
-  <script type="module" src="./src/main.js"></script>
+  <script type="module" src="./src/main.js" onerror="gameFailed()"></script>
 </body>
 </html>

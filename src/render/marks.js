@@ -17,6 +17,7 @@
 
 import * as THREE from 'three';
 import { simPosToThree } from './frame.js';
+import { lightLevel } from './sky.js';
 
 const KIND = { scorch: 0, spatter: 1, pool: 2 };
 /* Squares along a side of the patch. */
@@ -42,6 +43,7 @@ void main() {
 
 const FRAGMENT = /* glsl */ `
 uniform float uNow;
+uniform float uLight;
 varying vec2 vPlace;
 varying vec3 vMark;
 #include <common>
@@ -84,7 +86,7 @@ void main() {
   }
   a = clamp(a, 0.0, 1.0);
   if (a < 0.01) discard;
-  gl_FragColor = vec4(rgb, a);
+  gl_FragColor = vec4(rgb * uLight, a);
   #include <fog_fragment>
   #include <colorspace_fragment>
 }
@@ -111,7 +113,7 @@ export function createMarks(terrain, max = 24) {
   geometry.setIndex(index);
   geometry.setDrawRange(0, 0);
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uNow: { value: 0 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uNow: { value: 0 }, uLight: lightLevel },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     fog: true,

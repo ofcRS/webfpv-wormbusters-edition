@@ -47,12 +47,13 @@
  *
  * THE RULES. Any hard contact, or the trigger, sets the warhead off there
  * and then: the men are struck in the same call. A bird that is shot down
- * falls without going off. Then IMPACT_SECONDS of 'impact' (static) and
- * SPOTTER_SECONDS of 'spotter'; the world should go on through the second,
- * and may through 'next' (flight.coast). Then 'next' if anyone is left and a
- * bird is, else 'result'. The hunt is over when every man is dead or captured: a wounded
- * man counts as alive until he has bled out, and if the last one does so
- * while a bird is waiting or in the air, that ends it too.
+ * falls without going off. Then IMPACT_SECONDS of 'impact' (static), then
+ * 'spotter': the replay, if there is one, and SPOTTER_SECONDS more, through
+ * which the world should go on; it may through 'next' (flight.coast). Then
+ * 'next' if anyone is left and a bird is, else 'result'. The hunt is over
+ * when every man is dead or captured: a wounded man counts as alive until he
+ * has bled out, and if the last one does so while a bird is waiting or in the
+ * air, that ends it too.
  *
  * QUICK PACE has no 'next': 'spotter' goes to 'flying' by itself, and the
  * bird is already counted. QUICK_SECONDS holds its waits: the static, the
@@ -61,6 +62,12 @@
  * two birds; whoever sees 'flying' come has to spawn mission.launch.
  * There is an end to the sky: a bird that stays higher or further out than
  * STRAYED is lost, as if given up. In real pace it flies on for ever.
+ *
+ * THE HIT FROM A MOMENT BEFORE. The spotter's view of a bird that hit
+ * something begins shortly before the contact (src/render/replay.js) and the
+ * world stands still until it has got there. lastStrike.replay says whether
+ * and how long, and 'spotter' lasts that much longer. In quick pace a bird
+ * that hit nobody and nothing has none.
  *
  * THE WASHING MACHINE goes when it is struck, or when the warhead goes off
  * within WASHER_RADIUS of it, and then the hunt is cleared.
@@ -78,6 +85,11 @@ export const BIRDS = 3;
 export const IMPACT_SECONDS = 1.0;
 export const SPOTTER_SECONDS = 6.0;
 export const QUICK_SECONDS = Object.freeze({ impact: 0.25, hit: 2.5, miss: 0.9 });
+/* The hit, shown again: from `lead` seconds before it, the last `slow` of
+ * them at `rate` of their speed. Shorter than `least` is not worth showing. */
+export const REPLAY = Object.freeze({ lead: 1.2, slow: 0.4, rate: 0.5, least: 0.3 });
+/* How long that takes to look at, seconds. */
+export const replaySeconds = (lead) => lead + Math.min(lead, REPLAY.slow) * (1 / REPLAY.rate - 1);
 /* Quick pace: a bird this high, or this far outside the map, for so many
  * seconds is not coming back. Metres and seconds. */
 export const STRAYED = Object.freeze({ up: 150, out: 100, seconds: 3 });
@@ -163,6 +175,15 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     return best;
   }
 
+  /* Did it do anything to anybody, or to the thing? */
+  const struck = ({ casualties, verdict }) => casualties.some((c) => c.after !== c.before) || verdict !== null;
+
+  /* A bird that has flown for less than that has less to show. */
+  function replayOf(strike, flown) {
+    const lead = Math.min(REPLAY.lead, flown);
+    return lead >= REPLAY.least && (!quick || struck(strike)) ? { lead, seconds: replaySeconds(lead) } : null;
+  }
+
   /*
    * One bird's end:
    *   bird          1, 2, 3
@@ -178,12 +199,14 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
    *   cause         'ground' | 'tree' | 'house' when it struck that, else null
    *   nearest       metres to the nearest man at large just before it went
    *                 off, or null when there was none
+   *   replay        { lead, seconds }: the spotter's view starts this long
+   *                 before the contact and takes so long to get to it; or null
    */
   function buildStrike(contact, without) {
     const strike = {
       bird: mission.birds.used, kind: contact?.kind ?? without, impactSpeed: contact?.speed ?? 0,
       casualties: [], where: null, verdict: null,
-      cause: contact && SCENERY.has(contact.kind) ? contact.kind : null, nearest: null,
+      cause: contact && SCENERY.has(contact.kind) ? contact.kind : null, nearest: null, replay: null,
     };
     const pos = contact?.pos ?? lastPos;
     if (pos) strike.nearest = nearest(pos);
@@ -201,6 +224,7 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     }
     strike.casualties.push(...people.blast(pos, { direct: contact.kind === 'person' ? contact.person : null }));
     for (const c of strike.casualties) if (c.after !== c.before) doneBy.set(c.id, strike.bird);
+    strike.replay = replayOf(strike, contact.time);
     return strike;
   }
 
@@ -225,13 +249,11 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     return launch();
   }
 
-  /* Did the last bird do anything to anybody, or to the thing? */
-  const struck = ({ casualties, verdict }) => casualties.some((c) => c.after !== c.before) || verdict === 'destroyed';
-
   function secondsOf(state) {
     if (state === 'impact') return quick ? QUICK_SECONDS.impact : IMPACT_SECONDS;
-    if (!quick) return SPOTTER_SECONDS;
-    return struck(mission.lastStrike) ? QUICK_SECONDS.hit : QUICK_SECONDS.miss;
+    const before = mission.lastStrike.replay?.seconds ?? 0;
+    if (!quick) return before + SPOTTER_SECONDS;
+    return before + (struck(mission.lastStrike) ? QUICK_SECONDS.hit : QUICK_SECONDS.miss);
   }
 
   /*

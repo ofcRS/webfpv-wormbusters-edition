@@ -32,7 +32,7 @@ not affiliated with Magyar's Birds or WebFPV. Every person in it is invented.
 | ![The start screen](docs/media/01-start.jpg)<br>**1. Enter.** The drone already hangs in the air behind the paper. It waits until you touch a key. | ![The first target](docs/media/02-first-target.jpg)<br>**2. White goods.** Something to hit that has no mother. |
 | ![Footprints](docs/media/03-footprints.jpg)<br>**3. Footprints.** They lead to him. He hears you at the end of them. | ![Thermal](docs/media/04-thermal.jpg)<br>**4. Thermal.** He is somewhere in the circle, and he is warm. |
 | ![Hands up](docs/media/05-hands-up.jpg)<br>**5. Or he gives up.** `E` takes him. `F` does not. | ![Armour](docs/media/06-armour.jpg)<br>**6. Forty-six tonnes.** Thick at the front. The men got off. |
-| ![Spotter](docs/media/07-spotter.jpg)<br>**7. Static, then the spotter.** A second drone looks at what you did. Then you have the next bird. | ![The report](docs/media/08-report.jpg)<br>**8. The report.** One file per man, and the account. |
+| ![Spotter](docs/media/07-spotter.jpg)<br>**7. Static, then the spotter.** A second drone saw it from the side, and looks at what you did. Then you have the next bird. | ![The report](docs/media/08-report.jpg)<br>**8. The report.** One file per man, and the account. |
 
 ![The order of an open hunt](docs/media/09-open-hunt.jpg)
 **After the ten, the open hunt.** A new map every time, a circle drawn by hand.
@@ -90,6 +90,9 @@ Why it is built this way: `docs/design-notes.md`.
 - **Several birds, one world**: the next drone finds them where they went.
 - **The warhead works by distance.** Near is often enough. Often it is not.
 - **Thermal camera**, and now and then a poncho that nearly beats it.
+- **Night vision**, and nights that need it: about one open hunt in three, once
+  you have cleared one. Thermal finds him; night vision shows what he stands in.
+- **The hit from a moment before**: the second drone watches the bird come in.
 - **A personnel file for every man**: where he is from, why he signed, what
   was in his pockets, and what his family received.
 - **Generated steppe**, 4 x 4 km per seed: snow, stubble, bare tree lines,
@@ -98,17 +101,25 @@ Why it is built this way: `docs/design-notes.md`.
   Switch it off in the pause menu.
 - **All sound is synthesised**, the ticking that quickens as you get near him
   included. Off switch in the pause menu.
-- **Radio support** with stick calibration. Tested device name: RadioMaster
-  Pocket.
+- **Radio support** with stick calibration, and any switch or button for
+  everything else. Tested device name: RadioMaster Pocket.
+- **Three languages**: Ukrainian, Russian and English, by the flags on the
+  start screen and in the pause menu. The men shout in Russian in all of them.
 
 ## Run
 
+Play it at [shck.dev/wormbuster](https://shck.dev/wormbuster/), or run it yourself.
 Needs [Bun](https://bun.sh). Runs in Chrome on macOS with a radio in USB
 joystick mode or a keyboard.
 
     bun run dev             # open http://127.0.0.1:8000/
     bun test
     bun run check:browser   # plays the start and whole hunts in headless Chromium
+    bun scripts/build-site.js <folder>   # the game as static files, for any web server
+
+To publish a new version, build into `public/wormbuster` of the `shck.dev`
+repository, commit and push there. Building over the last version keeps its
+files for pages that are still open.
 
 `?seed=123` opens the open hunt on that map.
 
@@ -121,25 +132,48 @@ joystick mode or a keyboard.
    the radio is in `acro`, and one flown from the keyboard in `angle`, unless
    you have picked a flight mode yourself.
 
+5. Choose **Switches** on the start screen or in the pause menu. Click `SET`
+   beside a line, then flip the switch or press the button it should be. One
+   switch with three positions can be day, thermal and night vision.
+
+Unplug the radio in the air and the game pauses.
+
 At quick pace the drone hangs at hover throttle until your throttle stick has
 come up to meet it.
+
+**A switch that does nothing** is not being sent. An EdgeTX radio sends its
+channels, not its switches. On the radio, open MODEL, MIXES and add a line, for
+example `CH5` with source `SA`. Channels 5 to 8 and up to 32 are free for this.
+
+A switch that is already on when a bird goes up does nothing until it has been
+off and on again. No bird goes off because of a switch somebody forgot.
+
+A gamepad the browser knows has all of it set from the start: `A` sets it off,
+`B` takes a prisoner, `X` is thermal, `Y` night vision, Start goes on, Back gives
+the bird up.
+
+Browsers start sound only after a key or a click. Touch one of the two once.
 
 ## Controls
 
 | Action | Radio | Keyboard |
 |---|---|---|
-| Fly, next sortie | | `Enter` |
+| Fly, next bird, next sortie | switch: go on | `Enter` |
 | Throttle | stick | `W` / `S`, `X` cuts |
 | Yaw | stick | `A` / `D` |
 | Pitch, roll | stick | arrows |
 | Arm (real pace only) | throttle down, then up | same, or `Space` |
-| Set the warhead off | hit something | same, or `F` |
-| Thermal camera | | `T` |
-| Accept a surrender | | `E` |
+| Set the warhead off | hit something, or a switch | hit something, or `F` |
+| Thermal camera | switch | `T` |
+| Night vision | switch | `N` |
+| Accept a surrender | switch | `E` |
 | Angle / Acro | | `M` |
-| Give this bird up; at real pace between birds, end the hunt | | `R` |
-| Enough of the spotter's view (quick pace) | | any flight key, `Enter`, or a click |
+| Give this bird up | switch | `R` |
+| At real pace between birds, end the hunt | | `R` |
+| Enough of the spotter's view (quick pace) | switch: go on | any flight key, `Enter`, or a click |
 | Pause, settings | | `Esc` |
+
+A switch does nothing until you have set it, see **Radio** above.
 
 On the report: `Enter` is the red button, `R` flies the same one again, `N` goes
 on without clearing it when that is offered. If you have never flown: in the
@@ -152,6 +186,8 @@ by itself.
 - Why the start works as it does: `docs/design-notes.md`
 - Design: `docs/superpowers/specs/2026-12-25-gentle-start-design.md` (the
   ladder, help and pace), `docs/superpowers/specs/2026-12-24-hunt-design.md` (the hunt),
+  `docs/superpowers/specs/2026-12-26-controls-night-languages-replay-design.md`
+  (switches, night vision, the replay, languages),
   `docs/superpowers/specs/2026-11-24-fpv-strike-design.md` (flight and map)
 - Module interfaces: `docs/interfaces.md`
 - Physics module notes: `docs/physics-notes.md`

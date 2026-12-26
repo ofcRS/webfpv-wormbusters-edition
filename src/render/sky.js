@@ -1,7 +1,16 @@
 /*
  * sky.js: the winter sky and the light that belongs to it, chosen by seed.
  *
- *   pickSky(seed) -> one of SKIES
+ *   pickSky(seed) -> one of SKIES, never the night: that is the sortie's to
+ *                       ask for, not the map's
+ *   skyFor(seed, light) -> the sky a sortie asks for by name (level.light),
+ *                       or else the map's own
+ *   lightLevel          { value }, how much light there is beside a white
+ *                       day: 1, or a few hundredths at night. One object, so
+ *                       that it can be the uniform of every material that is
+ *                       drawn without lights and has to go dark by itself
+ *   dimUnlit(material) -> the same MeshBasicMaterial, made to do that. A
+ *                       ShaderMaterial takes lightLevel among its uniforms
  *   createSky() -> {
  *     dome,               the mesh; it travels with the camera
  *     set(sky),           take a preset's colours
@@ -12,6 +21,10 @@
  * low yellow evening under a grey lid. The dome meets the ground in exactly the haze
  * colour (`low`), so the land melts into it with no horizon edge; the
  * evening glow starts just above that.
+ *
+ * The night is cloud too: no moon, no stars, only what the snow gives back.
+ * Its numbers are honest linear light, so little of it that the day camera
+ * sees next to nothing and the intensifier has something to do.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -25,27 +38,50 @@ import { createRng } from '../util/rng.js';
  * cloud       how strongly the cloud streaks show
  * light, bounce, fill    the sky-and-ground fill light
  * sun, sunStrength, sunAt   the weak directional light, and where it is
+ * level       lightLevel; every day is 1
  */
 export const SKIES = {
   white: {
     low: 0xced2d4, high: 0xe9ecee, glow: 0xffffff, glowStrength: 0.15, cloud: 0.05,
     light: 0xe6ecf2, bounce: 0x9c9a94, fill: 2.25,
-    sun: 0xfff6ea, sunStrength: 0.6, sunAt: [-300, 260, 420],
+    sun: 0xfff6ea, sunStrength: 0.6, sunAt: [-300, 260, 420], level: 1,
   },
   lead: {
     low: 0xb3b8bd, high: 0xc3c8cd, glow: 0xdfe3e6, glowStrength: 0.3, cloud: 0.13,
     light: 0xdbe2ec, bounce: 0x8a8883, fill: 2.0,
-    sun: 0xfff4e6, sunStrength: 0.45, sunAt: [300, 240, 420],
+    sun: 0xfff4e6, sunStrength: 0.45, sunAt: [300, 240, 420], level: 1,
   },
   evening: {
     low: 0xb9b1a4, high: 0x8f97a3, glow: 0xffc65e, glowStrength: 1.0, cloud: 0.2,
     light: 0xc3cbe0, bounce: 0x85807c, fill: 1.75,
-    sun: 0xffc98a, sunStrength: 1.5, sunAt: [-520, 120, 210],
+    sun: 0xffc98a, sunStrength: 1.5, sunAt: [-520, 120, 210], level: 1,
+  },
+  night: {
+    low: 0x23272d, high: 0x1b1e24, glow: 0x2c3036, glowStrength: 0.3, cloud: 0.16,
+    light: 0xc8d4ea, bounce: 0x9298a2, fill: 0.075,
+    sun: 0xd6e0f2, sunStrength: 0.022, sunAt: [260, 300, -380], level: 0.028,
   },
 };
 
 export function pickSky(seed) {
   return SKIES[createRng(seed, 'sky').pick(['white', 'white', 'white', 'lead', 'lead', 'evening', 'evening'])];
+}
+
+export const skyFor = (seed, light = null) => (Object.hasOwn(SKIES, light ?? '') ? SKIES[light] : pickSky(seed));
+
+export const lightLevel = { value: 1 };
+
+export function dimUnlit(material) {
+  const before = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    before.call(material, shader, renderer);
+    shader.uniforms.uLight = lightLevel;
+    /* Before the haze, which is as dark as the night already. */
+    shader.fragmentShader = `uniform float uLight;\n${shader.fragmentShader.replace('#include <opaque_fragment>', '#include <opaque_fragment>\ngl_FragColor.rgb *= uLight;')}`;
+  };
+  /* Two that differ only in what was there before are two programs. */
+  material.customProgramCacheKey = () => `${before}${material.onBeforeCompile}`;
+  return material;
 }
 
 /* Sky dome radius, metres: inside the camera's 7000 m far plane. */

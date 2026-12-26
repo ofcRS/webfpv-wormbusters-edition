@@ -31,11 +31,16 @@
  *       men,             for createPeople's tuning (src/targets/tuning.js);
  *                        null: as they are
  *       light,           a key of SKIES (src/render/sky.js) when the sortie
- *                        needs that light. Its seed gives it already
+ *                        needs that light. Of the ten, 'evening' only, and
+ *                        that one's seed gives it already; the open hunt has
+ *                        'night' now and then, which no seed gives by itself.
+ *                        view.setWorld has to be told, and the order says so
  *     }
  *   levelById(id)              one of the ten, or null
  *   openLevel(heat, seed, { pace })   the open hunt, the same shape. heat
- *                              0..HEAT_MAX. In 'real' pace the men are not
+ *                              0..HEAT_MAX. From heat 1 on about one in
+ *                              three is at night, by its seed, at either
+ *                              pace. In 'real' pace the men are not
  *                              tuned: that is the hunt as it always was
  *   helpedLevel(level, failures)      the level after that many failures in a
  *                              row: every second one raises the help a step
@@ -67,6 +72,7 @@
 
 import { MEN_TUNING } from '../targets/tuning.js';
 import { levelWords, HEAT_MAX } from './dossier.js';
+import { createRng } from '../util/rng.js';
 
 export { MEN_TUNING, HEAT_MAX };
 
@@ -151,6 +157,9 @@ const OPEN_BIRDS = 3;
 /* One more while the player is new to it. */
 const COOL_BIRDS = 4;
 const COOL_BELOW = 3;
+/* The first open hunts are by day: one new thing at a time. */
+const NIGHT_FROM = 1;
+const NIGHT_SHARE = 1 / 3;
 
 const clampHeat = (heat) => Math.min(HEAT_MAX, Math.max(0, Math.round(Number(heat) || 0)));
 
@@ -169,7 +178,7 @@ export function openLevel(heat, seed, { pace = 'quick' } = {}) {
       runScale: at(0.7, 1),
       blastScale: at(1.6, 1.1),
     }),
-    light: null, waits: false,
+    light: h >= NIGHT_FROM && createRng(seed, 'night').chance(NIGHT_SHARE) ? 'night' : null, waits: false,
   };
 }
 

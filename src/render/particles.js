@@ -7,9 +7,11 @@
  *     emit({ kind, x, y, z, vx, vy, vz, life, size, grow, colour, alpha,
  *            gravity, drag, spin, delay, axis }),
  *                           Three.js frame, metres, seconds. kind: 'smoke'
- *                           (soft), 'clod' (hard bit), 'fire' (adds light)
- *                           or 'streak' (a line `axis` metres long). When
- *                           the pool is full the call does nothing
+ *                           (soft), 'clod' (hard bit), 'fire' (adds light),
+ *                           'flash' (fire that nothing hides, so the ground
+ *                           does not cut it off) or 'streak' (a line `axis`
+ *                           metres long). When the pool is full the call does
+ *                           nothing
  *     update(dt, camera),   move, age, sort far to near
  *     glow(factor),         how much brighter than daylight fire is drawn
  *     count,                how many are alive
@@ -19,8 +21,9 @@
  */
 
 import * as THREE from 'three';
+import { lightLevel } from './sky.js';
 
-const KIND = { smoke: 0, clod: 1, fire: 2, streak: 3 };
+const KIND = { smoke: 0, clod: 1, fire: 2, streak: 3, flash: 4 };
 
 const VERTEX = /* glsl */ `
 attribute vec3 aAt;
@@ -36,7 +39,7 @@ void main() {
   vColour = aColour;
   vKind = aShape.zw;
   vec4 mvPosition = viewMatrix * vec4(aAt, 1.0);
-  if (aShape.z > 2.5) {
+  if (aShape.z > 2.5 && aShape.z < 3.5) {
     vec4 far = viewMatrix * vec4(aAt + aAxis, 1.0);
     vec2 along = far.xy / max(0.1, -far.z) - mvPosition.xy / max(0.1, -mvPosition.z);
     vec2 side = normalize(vec2(-along.y, along.x) + 1e-5);
@@ -47,12 +50,14 @@ void main() {
     mvPosition.xy += mat2(c, s, -s, c) * position.xy * aShape.x;
   }
   gl_Position = projectionMatrix * mvPosition;
+  if (aShape.z > 3.5) gl_Position.z = -0.99 * gl_Position.w;
   #include <fog_vertex>
 }
 `;
 
 const FRAGMENT = /* glsl */ `
 uniform float uGlow;
+uniform float uLight;
 varying vec2 vQuad;
 varying vec4 vColour;
 varying vec2 vKind;
@@ -76,8 +81,10 @@ void main() {
     rgb *= 0.75 + 0.5 * n;
   } else if (vKind.x < 1.5) {
     a = step(r + (n - 0.5) * 1.1, 0.72);
-  } else if (vKind.x < 2.5) {
+  } else if (vKind.x < 2.5 || vKind.x > 3.5) {
     a = smoothstep(0.95, 0.1, r + (n - 0.5) * 1.1);
+    /* Or the noise would let the edge of the quad show, as a straight cut. */
+    a *= smoothstep(1.0, 0.72, r);
     rgb = mix(rgb, vec3(1.6, 1.35, 0.85), smoothstep(0.55, 1.0, a) * 0.8);
     rgb *= uGlow;
     light = 0.8;
@@ -86,6 +93,8 @@ void main() {
     rgb *= uGlow;
     light = 0.9;
   }
+  /* Smoke and snow are as dark as the night; what burns is the brighter for it. */
+  rgb *= light == 0.0 ? uLight : inversesqrt(uLight);
   a = clamp(a, 0.0, 1.0) * vColour.a;
   if (a < 0.004) discard;
   float cover = 1.0 - light;
@@ -114,7 +123,7 @@ export function createParticles(max = 600) {
   }
   geometry.instanceCount = 0;
   const material = new THREE.ShaderMaterial({
-    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uGlow: { value: 1 } },
+    uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uGlow: { value: 1 }, uLight: lightLevel },
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     fog: true,

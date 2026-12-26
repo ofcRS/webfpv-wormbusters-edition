@@ -5,17 +5,26 @@
  * INTERFACE (docs/interfaces.md, "Video look")
  *
  *   createVideoLook(renderer) -> {
- *     render(scene, camera, timeSeconds),   draw one frame. timeSeconds is
- *                                           unpaused game time, for noise
- *                                           and bars that move
+ *     render(scene, camera, timeSeconds,    draw one frame. timeSeconds is
+ *            still) -> bool                 unpaused game time, for noise
+ *                                           and bars that move. still true
+ *                                           keeps the last picture of the
+ *                                           scene; true comes back when the
+ *                                           scene itself was drawn
  *     setStatic(amount),                    0 clean signal .. 1 none; main
  *                                           sets 1 during 'impact'
  *     setLink(quality),                     1 strong .. 0 about to go: noise,
  *                                           tearing, lost lines and colour,
  *                                           always short of static
- *     setThermal(on),                       white-hot picture; what is hot is
- *                                           up to thermal.js. Drawn through
- *                                           the look even if that is off
+ *     setPicture(name),                     what the camera is: 'day',
+ *                                           'thermal' (white-hot; what is hot
+ *                                           is up to thermal.js) or 'night'
+ *                                           (an image intensifier, which needs
+ *                                           nobody else). The last two are
+ *                                           drawn through the look even if
+ *                                           that is off
+ *     setThermal(on),                       the same as setPicture('thermal'),
+ *                                           and back to 'day' from it
  *     setSize(width, height),               canvas size in CSS pixels, on
  *                                           every resize and once at start
  *     setEnabled(on),                       false: plain full-resolution
@@ -25,7 +34,7 @@
  *                                           centred 4:3 frame; default fills
  *     picture,                              { barrel, letterbox } as drawn
  *                                           now, for the OSD (setPicture);
- *                                           read it again after setThermal
+ *                                           read it again after setPicture
  *   }
  *
  * HOW. Only the core `three` module is vendored, so there is no
@@ -38,6 +47,10 @@
  * has detail. There the canvas itself is made coarser, MAX_PASS_LINES down the
  * picture, and the page stretches it; the clean picture gets it all back.
  *
+ * How dark it is comes from sky.js (lightLevel): the day camera gets noisier
+ * with it, night vision turns up its gain. Night vision also needs the scene's
+ * mip levels, for what blooms, so the target has them while it is on.
+ *
  * The camera's aspect is set here each frame to the shape of the picture
  * being drawn, since a 4:3 frame in a wide window is not the window's shape.
  *
@@ -46,7 +59,8 @@
 
 import * as THREE from 'three';
 import { BARREL, pictureRect } from './lens.js';
-import { LOOK, VERTEX, FRAGMENT } from './videoshader.js';
+import { lightLevel } from './sky.js';
+import { LOOK, VERTEX, FRAGMENT, darkness, nightGain } from './videoshader.js';
 
 /* Widest the scene is rendered, pixels, however wide the window. */
 const MAX_SOURCE_WIDTH = 1280;
@@ -56,12 +70,14 @@ const MAX_PASS_LINES = 1080;
  * the first they are off, at the second they are at full depth. */
 const SCAN_PIXELS = [1.6, 2.4];
 
+const PICTURES = ['day', 'thermal', 'night'];
+
 export function createVideoLook(renderer) {
   let enabled = true;
   let letterbox = false;
   let staticAmount = 0;
   let weak = 0;
-  let thermal = false;
+  let picture = 'day';
   let width = 1;
   let height = 1;
   let frame = 0;
@@ -90,6 +106,9 @@ export function createVideoLook(renderer) {
     uLines: { value: LOOK.lines },
     uWeak: { value: 0 },
     uThermal: { value: 0 },
+    uNight: { value: 0 },
+    uGain: { value: 1 },
+    uDark: { value: 0 },
   };
   const material = new THREE.ShaderMaterial({
     uniforms,
@@ -111,8 +130,8 @@ export function createVideoLook(renderer) {
   /* The canvas density the scene set up, for the clean picture. */
   const fullRatio = renderer.getPixelRatio();
 
-  /* The analog look is on: always, for thermal. */
-  const analog = () => enabled || thermal;
+  /* The analog look is on: always, for a picture that is not the day's. */
+  const analog = () => enabled || picture !== 'day';
   /* The picture goes through the pass: also when there is none. */
   const active = () => analog() || staticAmount >= 1;
 
@@ -136,6 +155,21 @@ export function createVideoLook(renderer) {
     uniforms.uScan.value = LOOK.scanlines * Math.min(1, Math.max(0, (perLine - SCAN_PIXELS[0]) / (SCAN_PIXELS[1] - SCAN_PIXELS[0])));
   }
 
+  function setPicture(name) {
+    const next = PICTURES.includes(name) ? name : 'day';
+    if (next === picture) return;
+    picture = next;
+    const mips = picture === 'night';
+    if (target.texture.generateMipmaps !== mips) {
+      target.texture.generateMipmaps = mips;
+      target.texture.minFilter = mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+      /* The renderer looks at these only when it makes the target anew. */
+      target.dispose();
+      haveFrame = false;
+    }
+    layout();
+  }
+
   function aim(camera, aspect) {
     if (Math.abs(camera.aspect - aspect) > 1e-6) {
       camera.aspect = aspect;
@@ -144,17 +178,19 @@ export function createVideoLook(renderer) {
   }
 
   return {
-    render(scene, camera, timeSeconds) {
+    render(scene, camera, timeSeconds, still = false) {
       if (!active()) {
+        if (still) return false;
         aim(camera, width / height);
         renderer.setRenderTarget(null);
         renderer.setViewport(0, 0, width, height);
         renderer.render(scene, camera);
-        return;
+        return true;
       }
       /* With no signal the screen shows snow over the last picture that
        * arrived, so the scene is not drawn again. */
-      if (staticAmount < 1 || !haveFrame) {
+      const drawn = (staticAmount < 1 && !still) || !haveFrame;
+      if (drawn) {
         aim(camera, rect.width / rect.height);
         renderer.setRenderTarget(target);
         renderer.render(scene, camera);
@@ -165,12 +201,16 @@ export function createVideoLook(renderer) {
       uniforms.uFrame.value = frame;
       uniforms.uStatic.value = staticAmount;
       uniforms.uWeak.value = weak;
-      uniforms.uThermal.value = thermal ? 1 : 0;
+      uniforms.uThermal.value = picture === 'thermal' ? 1 : 0;
+      uniforms.uNight.value = picture === 'night' ? 1 : 0;
+      uniforms.uGain.value = nightGain(lightLevel.value);
+      uniforms.uDark.value = darkness(lightLevel.value);
       renderer.setRenderTarget(null);
       /* The clear covers the whole canvas (black bars beside a 4:3
        * picture); the viewport, measured from the bottom, places the pass. */
       renderer.setViewport(rect.x, height - rect.y - rect.height, rect.width, rect.height);
       renderer.render(passScene, passCamera);
+      return drawn;
     },
     setStatic(amount) {
       const was = active();
@@ -181,10 +221,10 @@ export function createVideoLook(renderer) {
       const q = Number(quality);
       weak = Number.isFinite(q) ? 1 - Math.min(1, Math.max(0, q)) : 0;
     },
+    setPicture,
     setThermal(on) {
-      if (thermal === Boolean(on)) return;
-      thermal = Boolean(on);
-      layout();
+      if (on) setPicture('thermal');
+      else if (picture === 'thermal') setPicture('day');
     },
     setSize(w, h) {
       width = Math.max(1, w);

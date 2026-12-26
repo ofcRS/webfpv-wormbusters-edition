@@ -22,7 +22,8 @@
  *             distance, two metres above the ground
  *           bracket { locked, x, y, z, height, width }: z is his middle.
  *             locked: holding the key would work, so they close and go red
- *           area { x, y, radius }, line
+ *           area { x, y, radius }, line: English, one of dossier.js OPERATOR's,
+ *             said here
  *   view  { project(point) -> { x, y, visible, behind },   CSS pixels
  *           ground(x, y) -> z,
  *           pos: { x, y, z }, heading,   the drone's, as in the telemetry
@@ -41,6 +42,7 @@ import { DOT } from './osdfont.js';
 import { gridCell, createLabel, pixelRatio } from './osdink.js';
 import { ndcToWindow, placeArrow, bracketBox, groundPoint, metresLabel } from './guideplace.js';
 import { wrapText } from './osdformat.js';
+import { say } from '../i18n/index.js';
 
 /* The arrow, pointing right, in the display's own dots. */
 const ARROW = [
@@ -254,7 +256,7 @@ export function createGuideLayer(container) {
     ringEdge.setAttribute('d', d);
   }
 
-  function say(text) {
+  function speak(text) {
     if (text === said) return;
     said = text;
     const words = wrapText(text).slice(0, 2);
@@ -302,7 +304,7 @@ export function createGuideLayer(container) {
       if (cue.area) showArea(cue.area, view);
       visible(ring, Boolean(cue.area));
       visible(ringEdge, Boolean(cue.area));
-      say(view.quiet || !cue.line ? '' : cue.line);
+      speak(view.quiet || !cue.line ? '' : say(cue.line));
     },
     hide,
     get rect() { return rect; },

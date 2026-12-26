@@ -1,8 +1,8 @@
 /*
  * browser-check.js: load the game in headless Chromium and play it from the
- * keyboard, in two pages at the same time. Fails on any console error
- * or warning, a missing file, or a screen that does not follow. Needs the
- * dev server running (`bun run dev`).
+ * keyboard and from a made-up radio, in four pages at the same time. Fails on
+ * any console error or warning, a missing file, or a screen that does not
+ * follow. Needs the dev server running (`bun run dev`).
  *
  *   THE START   what somebody sees who has never been here, all of it by
  *               real key presses: one key from the page to flying, the first
@@ -18,6 +18,13 @@
  *   AND AGAIN   a radio that only lies there; reading for a long time before
  *               the first key, a key held from one bird to the next, and
  *               failing a sortie that was cleared before
+ *
+ *   THE RADIO   a sortie and the next one with nothing but sticks and switches,
+ *               as an EdgeTX radio sends them: setting a switch on its sheet,
+ *               one left on that must not set a bird off, setting it off,
+ *               skipping; the radio unplugged in the air; one switch with three
+ *               positions for day, thermal and night; a hunt at night; the hit from a moment before
+ *   THE WORDS   another language on the start sheet and in the air
  *
  *   bun run check:browser [screenshot.png]
  *
@@ -38,6 +45,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { generateTerrain } from '../src/world/terrain.js';
 import { placeHunt } from '../src/targets/hunt.js';
+import { openLevel } from '../src/mission/ladder.js';
+import { say, setLang } from '../src/i18n/index.js';
 
 const URL = process.env.GAME_URL || 'http://127.0.0.1:8000/';
 const PICTURE = process.argv[2];
@@ -66,6 +75,9 @@ function findSeed(kind, wanted) {
 /* Two men too far apart for one warhead, neither of whom gives up. */
 const PAIR = findSeed('field', (p) => p.length === 2 && Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) > 7.5 && p.every((m) => m.nerve > 0.4));
 const MEEK = findSeed('field', (p) => p.length === 1 && p[0].nerve < 0.25);
+/* An open hunt that is at night, and one that is not. */
+const DARK_HEAT = 2;
+const seedOf = (light) => Array.from({ length: 60 }, (_, i) => i + 1).find((seed) => openLevel(DARK_HEAT, seed, { pace: 'quick' }).light === light);
 
 /* The papers do not take a key sooner than this after they open, ms. */
 const REPORT_MS = 700;
@@ -93,13 +105,14 @@ async function newPage(browser) {
 function player(page) {
   const press = (key) => page.keyboard.press(key);
   const wait = (ms) => page.waitForTimeout(ms);
-  const onScreen = (name, timeout = 20000) => page.waitForFunction((want) => window.game && window.game.screen === want, name, { timeout, polling: 30 });
+  const onScreen = (name, timeout = 20000) => page.waitForFunction((want) => window.game && window.game.screen === want && !window.game.building, name, { timeout, polling: 30 });
   const picture = (tag) => (PICTURE ? page.screenshot({ path: PICTURE.replace(/\.png$/, `-${tag}.png`) }) : null);
   const read = () => page.evaluate(() => {
     const g = window.game;
     const shown = (selector) => { const e = document.querySelector(selector); return e && getComputedStyle(e).display !== 'none'; };
     return {
       screen: g.screen, level: g.level.id, seed: g.seed, mode: g.telemetry.mode, armed: g.telemetry.armed, waiting: g.waiting, thermal: g.thermal.on, altitude: g.telemetry.altitude,
+      picture: g.picture, replaying: g.replaying, source: g.telemetry.source, osd: document.querySelector('.readout').textContent,
       throttle: g.telemetry.throttle, birds: { ...g.mission.birds }, air: Boolean(g.mission.launch.air), strike: g.mission.lastStrike,
       outcome: g.mission.result?.outcome ?? null, settings: g.settings.values, cue: g.cue, guide: shown('.guide-layer'),
       prompt: document.querySelector('.coach-mirror').textContent,
@@ -149,7 +162,7 @@ function player(page) {
 
 async function playTheStart(browser) {
   const page = await newPage(browser);
-  const { press, wait, onScreen, picture, read, button, straightOn, onward, cleared, waste } = player(page);
+  const { press, wait, onScreen, picture, read, button, straightOn, onward, cleared } = player(page);
   await page.goto(URL);
   await onScreen('briefing');
   const opened = Date.now();
@@ -167,34 +180,60 @@ async function playTheStart(browser) {
   check(up.guide && up.cue.arrow && up.cue.bracket?.id === 'washer', 'nothing shows the way to the washing machine');
   check(/↑ +FLY INTO IT/.test(up.prompt), `nobody says which key: ${up.prompt}`);
   check(up.waiting && up.mode === 'ANGLE', 'the first bird does not wait for a key');
-  /* This bird is lost on purpose: throttle off. */
+  /* This bird is lost on purpose: throttle off. How long until the next, by the
+   * clock and as the game counts, which takes a long frame for a tenth of a
+   * second: three other pages want the machine too. */
+  await page.evaluate(() => {
+    window.lost = { wall: 0, game: 0 };
+    let last = null;
+    const look = (now) => {
+      const between = window.game.screen === 'impact' || window.game.screen === 'spotter';
+      if (last !== null) {
+        window.lost.wall += now - last;
+        window.lost.game += Math.min(100, now - last);
+        if (!between) return;
+      }
+      if (between) last = now;
+      requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+  });
   await page.keyboard.down('KeyX');
   await wait(100);
   await page.keyboard.up('KeyX');
   await onScreen('impact');
-  const lostAt = Date.now();
-  await onScreen('spotter');
   await onScreen('flying');
-  const toNextBird = Date.now() - lostAt;
+  await wait(50);
+  const lost = await page.evaluate(() => window.lost);
+  const toNextBird = Math.round(lost.wall);
   /* Reading costs nothing: it hangs there, and the arrow still hits. */
   await wait(3000);
   const again = await read();
   check(again.waiting && Math.abs(again.altitude - up.altitude) < 0.05, `it did not wait: ${up.altitude} m, then ${again.altitude} m`);
   check(again.birds.used === 2 && again.armed && again.altitude > 2, 'the next bird is not in the air');
-  check(toNextBird < 1500, `a lost bird took ${toNextBird} ms to replace`);
+  check(lost.game < 1500 && lost.wall < 2500, `a lost bird took ${toNextBird} ms to replace, ${Math.round(lost.game)} of the game's`);
   await straightOn();
   const one = await read();
   check(one.strike.verdict === 'destroyed', `one key held did not reach the washing machine: ${JSON.stringify(one.strike)}`);
+  /* An Enter too many is not an answer. Pressed from inside the page, the moment
+   * the report opens: from out here it may come late enough to be a real one. */
+  const unread = await page.evaluate(() => new Promise((done) => {
+    const look = () => {
+      if (window.game.screen !== 'result') return requestAnimationFrame(look);
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter', bubbles: true, cancelable: true }));
+      return done({ screen: window.game.screen, building: window.game.building });
+    };
+    look();
+  }));
+  check(unread.screen === 'result' && !unread.building, 'a second Enter took the report away unread');
   await onScreen('result');
   const firstCleared = Date.now() - opened;
   const report = await read();
-  await picture('first-report');
   check(report.outcome === 'cleared' && report.text.includes('NEXT') && report.text.includes('Man, standing'), 'the report does not lead on');
 
-  /* The second one, a man, the same way. An Enter too many is not an answer. */
-  await press('Enter');
-  await wait(100);
-  check((await read()).screen === 'result', 'a second Enter took the report away unread');
+  await picture('first-report');
+
+  /* The second one, a man, the same way. */
   await onward();
   check((await read()).level === 'standing', 'Enter on the report is not the next sortie');
   await press('Enter');
@@ -229,29 +268,42 @@ async function playTheStart(browser) {
   await page.locator('.screen.open .option', { hasText: 'quick' }).click();
   await wait(200);
   check((await read()).air, 'quick pace did not come back');
+  return { toFlying, firstCleared, toNextBird, secondCleared };
+}
 
-  /* Any sortie from the strip; three failures, and it can be skipped. */
-  await page.locator('.screen.open .coupon').nth(5).click();
-  await wait(200);
+/* Any sortie from the strip; three failures, and it can be skipped. */
+async function playTheStrip(browser) {
+  const page = await newPage(browser);
+  const { press, onScreen, read, onward, waste } = player(page);
+  await page.goto(URL);
+  await onScreen('briefing');
+  /* The page must not stand still while the map is built: the click returns at
+   * once with the ring moved, and the last sortie is still in the picture. */
+  const picked = await page.evaluate(() => {
+    const coupon = document.querySelectorAll('.screen.open .coupon')[5];
+    coupon.click();
+    return { ring: coupon.classList.contains('in-hand'), building: window.game.building, level: window.game.level.id };
+  });
+  check(picked.ring && picked.building && picked.level !== 'two', `a click on the strip holds the page up: ${JSON.stringify(picked)}`);
+  await onScreen('briefing');
   check((await read()).level === 'two', 'the strip does not pick a sortie');
   await press('Enter');
   for (let failed = 1; failed <= 3; failed += 1) {
     await waste();
-    const lost = await read();
-    check(lost.buttons.some((b) => b.startsWith('SKIP')) === (failed === 3), `after ${failed} failures: ${lost.buttons}`);
+    const { buttons } = await read();
+    check(buttons.some((b) => b.startsWith('SKIP')) === (failed === 3), `after ${failed} failures: ${buttons}`);
     await onward(failed < 3 ? 'KeyR' : 'KeyN');
   }
   check((await read()).level === 'shooter', 'skipping does not go on to the next one');
 
   await page.locator('.screen.open .coupon').last().click();
-  await wait(200);
+  await onScreen('briefing');
   const open = await read();
   check(open.level === 'open' && open.birds.total === 4 && open.text.includes('LAUNCH'), 'the open hunt has no order');
   await page.goto(`${URL}?seed=77`);
   await onScreen('briefing');
   const seeded = await read();
   check(seeded.level === 'open' && seeded.seed === 77, '?seed= does not open that hunt');
-  return { toFlying, firstCleared, toNextBird, secondCleared };
 }
 
 /* Long reading, a held key, and a failure at something done before. */
@@ -336,6 +388,245 @@ async function playWithARadio(browser) {
   check(sticks[0] === 'ACRO', `a radio in use does not fly acro: ${sticks}`);
 }
 
+/* ==== An EdgeTX radio, and no key at all. ==== */
+
+const RADIO = 'RadioMaster Pocket Joystick (Vendor: 1209 Product: 4f54)';
+/* What EdgeTX sends for a switch or a stick in the middle: never quite 0, which
+ * would mean that nothing has been heard of it yet. */
+const MIDDLE = 0.0004885;
+/* Which of its axes and buttons does what here. */
+const [PITCH, PICTURES, TRIGGER] = [1, 4, 5];
+const [GO, GIVE_UP] = [0, 1];
+
+async function radioPage(browser, storage = {}) {
+  const page = await newPage(browser);
+  await page.addInitScript(({ id, middle, stored }) => {
+    /* Sticks in the order AETR, throttle down; every switch up. */
+    const pad = {
+      id, index: 0, connected: true, mapping: '', timestamp: 0, axes: [middle, middle, -1, middle, -1, -1, -1, -1],
+      buttons: Array.from({ length: 24 }, () => ({ pressed: false, value: 0 })),
+    };
+    window.pad = pad;
+    window.unplugged = false;
+    navigator.getGamepads = () => (window.unplugged ? [] : [pad]);
+    for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, JSON.stringify(value));
+  }, { id: RADIO, middle: MIDDLE, stored: storage });
+  const axis = (index, value) => page.evaluate(([i, v]) => { window.pad.axes[i] = v; }, [index, value]);
+  const push = async (index) => {
+    const down = (on) => page.evaluate(([i, o]) => { window.pad.buttons[i] = { pressed: o, value: o ? 1 : 0 }; }, [index, on]);
+    await down(true);
+    await page.waitForTimeout(90);
+    await down(false);
+  };
+  return { page, axis, push, ...player(page) };
+}
+const onButton = (index) => ({ input: 'button', index, at: 1, momentary: true });
+const onSwitch = (index, at) => ({ input: 'axis', index, at, momentary: false });
+const SWITCHES = `fpvstrike.switches.v1:${RADIO}`;
+
+async function playWithSwitches(browser) {
+  const { page, axis, push, wait, onScreen, picture, read } = await radioPage(browser, {
+    [SWITCHES]: { go: onButton(GO), giveup: onButton(GIVE_UP), thermal: onSwitch(PICTURES, 0), night: onSwitch(PICTURES, 1) },
+  });
+  let keys = 0;
+  await page.exposeFunction('keyPressed', () => { keys += 1; });
+  await page.addInitScript(() => window.addEventListener('keydown', () => window.keyPressed(), true));
+  await page.goto(URL);
+  await onScreen('briefing');
+  /* The one that is missing, with the mouse and the switch itself. */
+  const line = page.locator('.screen.open .switch-line button');
+  check((await line.textContent()).includes('4'), 'the start sheet does not count the switches');
+  await line.click();
+  await onScreen('switches');
+  await page.locator('.switch-sheet li').first().locator('.set').click();
+  await wait(350);
+  await axis(TRIGGER, 1);
+  await page.waitForFunction(() => window.game.switches.count === 5, null, { timeout: 5000 });
+  await wait(100);
+  await picture('switches');
+  const row = await page.locator('.switch-sheet li').first().textContent();
+  check(row.includes(`switch ${TRIGGER + 1}, down`), `the sheet does not say which switch it is: ${row}`);
+  await page.locator('.switch-sheet .go').click();
+  await onScreen('briefing');
+  await wait(ORDER_MS);
+
+  /* It was left on. The bird goes up all the same, and stays up. */
+  await push(GO);
+  await onScreen('flying');
+  await axis(PITCH, 0.1);
+  await wait(1200);
+  await axis(PITCH, MIDDLE);
+  const up = await read();
+  check(up.screen === 'flying' && up.birds.used === 1 && !up.strike && up.source === 'gamepad', `a switch left on: ${up.screen}, bird ${up.birds.used}, ${JSON.stringify(up.strike)}`);
+
+  /* One switch, three pictures; the display names them. */
+  for (const [at, name, words] of [[MIDDLE, 'thermal', 'WHT HOT'], [1, 'night', 'NVG'], [-1, 'day', null]]) {
+    await axis(PICTURES, at);
+    await page.waitForFunction((want) => window.game.picture === want, name, { timeout: 3000 }).catch(() => {});
+    await wait(150);
+    const seen = await read();
+    await picture(`switch-${name}`);
+    check(seen.picture === name && seen.thermal === (name === 'thermal'), `the switch at ${at} gives ${seen.picture}, not ${name}`);
+    check(words ? seen.osd.includes(words) : !/WHT HOT|NVG/.test(seen.osd), `the display at ${name}: ${seen.osd}`);
+  }
+
+  /* Given up: the next bird is out without a change of screen, and the switch is
+   * still on. */
+  await push(GIVE_UP);
+  await page.waitForFunction(() => window.game.mission.birds.used === 2 && window.game.screen === 'flying');
+  await wait(500);
+  check((await read()).birds.used === 2, 'a switch left on set the second bird off');
+  /* Back and on again is what sets it off. In the air near the machine. */
+  await page.evaluate(() => {
+    const { sim, mission } = window.game;
+    sim.setPose(mission.target.x, mission.target.y, mission.target.z + 4.5);
+    sim.rest();
+  });
+  await axis(PITCH, 0.2);
+  await wait(420);
+  await axis(PITCH, MIDDLE);
+  await axis(TRIGGER, -1);
+  await wait(100);
+  await axis(TRIGGER, 1);
+  await onScreen('spotter');
+  const hit = await read();
+  await picture('replay');
+  check(hit.strike.kind === 'trigger' && hit.strike.verdict === 'destroyed', `the switch did not set it off beside the machine: ${JSON.stringify(hit.strike)}`);
+  check(hit.replaying && hit.strike.replay, 'the hit is not shown from a moment before');
+  await wait(400);
+  await push(GO);
+  await onScreen('result', 1500);
+  await wait(REPORT_MS);
+  await push(GO);
+  await onScreen('briefing');
+  await wait(ORDER_MS);
+  check((await read()).level === 'standing', 'the switch does not lead on to the next sortie');
+  await push(GO);
+  await onScreen('flying');
+  await wait(300);
+  const next = await read();
+  check(next.birds.used === 1 && next.screen === 'flying', 'the next sortie does not fly');
+
+  /* Its cable comes out in the air: everything stops, and the sheet says why. */
+  await axis(PITCH, 0.1);
+  await wait(200);
+  await page.evaluate(() => { window.unplugged = true; });
+  await onScreen('paused', 1500);
+  check(await page.locator('.pause-sheet .why').isVisible(), 'the pause does not say that the radio is gone');
+  await page.evaluate(() => { window.unplugged = false; });
+  await wait(700);
+  check(!(await page.locator('.pause-sheet .why').isVisible()), 'the radio is back, and the pause does not know');
+  await push(GO);
+  await onScreen('flying');
+  check((await read()).birds.used === 1, 'the bird did not wait for the radio');
+  check(keys === 0, `${keys} keys were pressed in a sortie without a keyboard`);
+}
+
+/* At night: the picture he starts with, what the light is, and a man hit. */
+async function playAtNight(browser) {
+  const { page, press, wait, onScreen, picture, read } = await radioPage(browser, { 'fpvstrike.progress.v1': { current: 'open', heat: DARK_HEAT, sorties: {} } });
+  await page.goto(`${URL}?seed=${seedOf('night')}`);
+  await onScreen('briefing');
+  const order = await read();
+  check(order.picture === 'night' && order.text.includes('None until seven'), `the night hunt: ${order.picture}, ${order.text}`);
+  await press('Enter');
+  await onScreen('flying');
+  await wait(300);
+  await picture('night');
+  await press('KeyN');
+  await wait(150);
+  await picture('night-day-camera');
+  check((await read()).picture === 'day', 'N does not switch night vision off');
+  await press('KeyT');
+  await press('KeyN');
+  await wait(100);
+  check((await read()).picture === 'night', 'N does not go from the thermal picture to night vision');
+  /* Falling on the first man, motors off. */
+  await page.evaluate(() => {
+    const { sim, people } = window.game;
+    const [p] = people.list;
+    sim.setPose(p.x, p.y, p.z + p.height + 1.8);
+    sim.rest();
+  });
+  await page.keyboard.down('KeyX');
+  await wait(60);
+  await page.keyboard.up('KeyX');
+  await onScreen('spotter');
+  /* Nothing of the end may be told before it has been shown. */
+  const before = await page.evaluate(() => new Promise((done) => {
+    const seen = { frames: 0, told: 0, camera: 0 };
+    const eye = window.game.view.camera.position;
+    let last = null;
+    const look = () => {
+      if (!window.game.replaying) return done(seen);
+      seen.frames += 1;
+      if (window.game.telemetry.notice || !document.querySelector('.readout').textContent.includes('REPLAY')) seen.told += 1;
+      if (last) seen.camera = Math.max(seen.camera, eye.distanceTo(last));
+      last = eye.clone();
+      return requestAnimationFrame(look);
+    };
+    look();
+  }));
+  check(before.frames > 5 && before.told === 0, `the replay: ${JSON.stringify(before)}`);
+  await wait(200);
+  check((await read()).screen === 'spotter', 'the spotter does not stay after the replay');
+  await picture('night-hit');
+  await press('Enter');
+  await page.waitForFunction(() => window.game.screen !== 'spotter', null, { timeout: 1500 });
+  /* By day it is off again. */
+  await page.evaluate((seed) => window.game.startMission(seed), seedOf(null));
+  await page.waitForFunction(() => window.game.screen === 'briefing' && !window.game.building);
+  check((await read()).picture === 'day', 'night vision stays on for a hunt by day');
+}
+
+/* ==== The words. ==== */
+
+/* What a language says for it: whatever the table has, English until then. */
+function inLang(code, key, values) {
+  setLang(code);
+  const words = say(key, values);
+  setLang('en');
+  return words;
+}
+
+async function playTheWords(browser) {
+  const page = await newPage(browser);
+  const { press, wait, onScreen, picture, read } = player(page);
+  const choose = (name) => page.locator('.screen.open .flags button', { hasText: name }).first().click();
+  await page.goto(URL);
+  await onScreen('briefing');
+  for (const [name, code] of [['Українська', 'uk'], ['Русский', 'ru']]) {
+    await choose(name);
+    const sheet = await read();
+    await picture(`start-${code}`);
+    check(sheet.settings.lang === code && sheet.text.includes(inLang(code, 'FLY##the big button')) && !sheet.text.includes('White goods'), `the start sheet in ${code}: ${sheet.text}`);
+    check(sheet.screen === 'briefing' && sheet.level === 'whitegoods', 'a flag does more than change the language');
+  }
+  await press('Enter');
+  await onScreen('flying');
+  await wait(300);
+  /* In the air, straight from the pause sheet; the same bird goes on. */
+  const bird = (code) => inLang(code, 'BIRD {n}##corner of the display', { n: 1 }).toUpperCase();
+  check((await read()).osd.includes(bird('ru')), 'the display does not say it in Russian');
+  await press('Escape');
+  await onScreen('paused');
+  await choose('Українська');
+  await press('Escape');
+  await onScreen('flying');
+  await wait(200);
+  const air = await read();
+  await picture('flying-uk');
+  check(air.osd.includes(bird('uk')) && air.birds.used === 1, `the display does not say it in Ukrainian: ${air.osd}`);
+  /* And under way, without a sheet. */
+  await page.evaluate(() => window.game.settings.set({ lang: 'en' }));
+  await wait(200);
+  check((await read()).osd.includes('BIRD 1') && (await page.evaluate(() => document.documentElement.lang)) === 'en', 'the display did not go back to English in the air');
+  await page.evaluate(() => window.game.settings.set({ lang: 'ru' }));
+  await page.reload();
+  await onScreen('briefing');
+  check((await read()).settings.lang === 'ru', 'the language was not kept');
+}
+
 /* ==== The hunt, at real pace. ==== */
 
 async function playTheHunt(browser) {
@@ -343,7 +634,7 @@ async function playTheHunt(browser) {
 
   const press = (key) => page.keyboard.press(key);
   const wait = (ms) => page.waitForTimeout(ms);
-  const onScreen = (name, timeout = 15000) => page.waitForFunction((want) => window.game && window.game.screen === want, name, { timeout });
+  const onScreen = (name, timeout = 15000) => page.waitForFunction((want) => window.game && window.game.screen === want && !window.game.building, name, { timeout });
   const picture = (tag) => (PICTURE ? page.screenshot({ path: PICTURE.replace(/\.png$/, `-${tag}.png`) }) : null);
   const read = () => page.evaluate(() => {
     const g = window.game;
@@ -357,7 +648,10 @@ async function playTheHunt(browser) {
       men: g.people.list.map((p) => ({ x: p.x, y: p.y, health: p.health, pose: p.pose, captured: p.captured })),
     };
   });
-  const start = (seed, kind) => page.evaluate(([s, k]) => window.game.startMission(s, { kind: k }), [seed, kind]);
+  const start = async (seed, kind) => {
+    await page.evaluate(([s, k]) => window.game.startMission(s, { kind: k }), [seed, kind]);
+    await page.waitForFunction(() => !window.game.building);
+  };
   const armIt = async () => {
     await page.keyboard.down('KeyW');
     await page.waitForFunction(() => window.game.telemetry.armed);
@@ -576,10 +870,24 @@ async function playTheHunt(browser) {
 }
 
 const began = Date.now();
-const browser = await chromium.launch({ executablePath: findChrome(), headless: true });
+/* Seconds each part took. */
+const took = {};
+/* On a Mac the graphics card draws; without it four pages would be one too many. */
+const browser = await chromium.launch({ executablePath: findChrome(), headless: true, args: process.platform === 'darwin' ? ['--use-angle=metal'] : [] });
+async function timed(name, part) {
+  const from = Date.now();
+  const seen = await part(browser);
+  took[name] = Math.round((Date.now() - from) / 1000);
+  return seen;
+}
 try {
-  const [start, hunt] = await Promise.all([playTheStart(browser).then(async (seen) => { await playWithARadio(browser); return seen; }), playTheHunt(browser).then(async (seen) => { await playItAgain(browser); return seen; })]);
-  console.log({ milliseconds: start, ...hunt, seconds: Math.round((Date.now() - began) / 1000) });
+  const [start, hunt] = await Promise.all([
+    timed('start', playTheStart).then(async (seen) => { await timed('words', playTheWords); return seen; }),
+    timed('hunt', playTheHunt),
+    timed('again', playItAgain),
+    timed('radio', playWithARadio).then(() => timed('switches', playWithSwitches)).then(() => timed('night', playAtNight)).then(() => timed('strip', playTheStrip)),
+  ]);
+  console.log({ milliseconds: start, ...hunt, took, seconds: Math.round((Date.now() - began) / 1000) });
 } catch (err) {
   problems.push(err.stack);
 } finally {

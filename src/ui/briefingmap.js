@@ -7,10 +7,13 @@
  *
  *   drawBriefingMap(canvas, { terrain, mission })
  *
- * The canvas is drawn at its current width and height in device pixels.
+ * The canvas is drawn at its current width and height in device pixels, and
+ * lettered in the language of the moment.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
+import { say } from '../i18n/index.js';
 
 const INK = '#23262b';
 const PEN = '#27356e';
@@ -175,7 +178,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     pencilCircle(ctx, tx, ty, r, unit);
     const above = ty - r - 14 * unit > 12 * unit;
     caption = above ? ty - r - 14 * unit : ty + r + 16 * unit;
-    label(ctx, 'IN HERE, ROUGHLY', tx, caption, RED, 'center');
+    label(ctx, say('IN HERE, ROUGHLY'), tx, caption, RED, 'center');
   }
 
   /* Launch point: a ring and an arrowhead along the drone's heading. */
@@ -201,7 +204,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   /* The circle close by has a label of its own: this one goes to the side of
    * the ring that is further from it. */
   if (targetArea && caption !== null && Math.abs(caption - (ly + up * unit)) < 22 * unit) up = caption < ly ? 20 : -24;
-  label(ctx, 'YOU', lx + (right ? 12 : -12) * unit, ly + up * unit, PEN, right ? 'left' : 'right');
+  label(ctx, say('YOU##on the map, where the drone starts'), lx + (right ? 12 : -12) * unit, ly + up * unit, PEN, right ? 'left' : 'right');
 
   /* North arrow, top right. */
   const nx = size - 24 * unit;
@@ -217,7 +220,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   ctx.closePath();
   ctx.fill();
   ctx.textAlign = 'center';
-  ctx.fillText('N', nx, ny - 21 * unit);
+  ctx.fillText(say('N##north, on the map'), nx, ny - 21 * unit);
 
   /* Scale bar, bottom left: one kilometre in two halves. */
   const bar = 1000 * k;
@@ -235,5 +238,5 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   ctx.textAlign = 'center';
   ctx.fillText('500', bx + bar / 2, by - 9 * unit);
   ctx.textAlign = 'right';
-  ctx.fillText('1000 m', bx + bar + 4 * unit, by - 9 * unit);
+  ctx.fillText(say('{n} m', { n: 1000 }), bx + bar + 4 * unit, by - 9 * unit);
 }

@@ -4,10 +4,14 @@
  * (tests/osd.test.js). src/ui/osd.js draws what this returns.
  *
  * Only glyphs from src/ui/osdfont.js may appear in the strings: Latin and
- * Cyrillic capitals, digits, punctuation and the icons.
+ * Cyrillic capitals, digits, punctuation and the icons. Everything here is
+ * in the player's language, except what a real display shows in Latin letters
+ * in any country: the flight modes, THR, KM/H, M, V, WHT HOT, NVG.
  *
  * Fields the hunt adds to the telemetry (all optional): bird, birds
- * (Infinity when nobody is counting), link (0..1), thermal, spotter, notice. notice is { text, sub } or null: text is
+ * (Infinity when nobody is counting), link (0..1), picture ('day' | 'thermal' |
+ * 'night'; without it, thermal: true or false), spotter, replaying (its picture
+ * is still that of a moment before the hit), notice. notice is { text, sub } or null: text is
  * the warning under the craft name, sub the words shouted from the ground,
  * under the crosshair, or at the bottom of the spotter's picture. noticeFor(event) makes one from a person event of
  * src/targets/people.js, or from one of main.js's own: { type: 'captured' }
@@ -17,8 +21,13 @@
  * in a drone that levels itself; shoutLowAt decides it. Which of them shows at
  * any moment is src/ui/notices.js.
  *
+ * WHAT THEY SHOUT is Russian in every language. Under it stands what it means,
+ * but not for a player who reads Russian.
+ *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
+import { say, mark, lang } from '../i18n/index.js';
 
 export const ICON = Object.freeze({ battery: '▮', home: '⌂', up: '↑' });
 
@@ -103,22 +112,30 @@ export function createHomeTracker() {
 }
 
 /* What the display calls each thing that ended, or touched, a flight. */
-const CONTACT_WORDS = { shot: 'SHOT DOWN', trigger: 'DETONATED', person: 'CONTACT', washer: 'CONTACT' };
+const CONTACT_WORDS = { shot: mark('SHOT DOWN'), trigger: mark('DETONATED'), person: mark('CONTACT'), washer: mark('CONTACT') };
+const CRASH_WORDS = { ground: mark('CRASH GROUND'), tree: mark('CRASH TREE'), house: mark('CRASH HOUSE'), vehicle: mark('CRASH VEHICLE') };
+const TOUCH_WORDS = { ground: mark('TOUCH GROUND'), tree: mark('TOUCH TREE'), house: mark('TOUCH HOUSE'), vehicle: mark('TOUCH VEHICLE') };
 
 const NOTICE_TEXT = {
-  spotted: 'HE HEARS YOU',
-  shot: 'TAKING FIRE',
-  droneHit: 'HE HIT IT',
-  surrender: 'HANDS UP',
-  captured: 'HE WILL WAIT',
-  dismount: 'THEY ARE OUT',
-  died: 'HE STOPPED',
-  stopped: 'IT STOPPED',
-  strayed: 'THAT ONE FLEW OFF',
+  spotted: mark('HE HEARS YOU'),
+  shot: mark('TAKING FIRE'),
+  droneHit: mark('HE HIT IT'),
+  surrender: mark('HANDS UP'),
+  captured: mark('HE WILL WAIT'),
+  dismount: mark('THEY ARE OUT'),
+  died: mark('HE STOPPED'),
+  stopped: mark('IT STOPPED'),
+  strayed: mark('THAT ONE FLEW OFF'),
 };
-export const BOTH_DIED = 'THEY STOPPED';
+export const BOTH_DIED = mark('THEY STOPPED');
 /* What the two keys do to a man with his hands up. */
-export const SURRENDER_CHOICE = 'HANDS UP  [E] PRISONER  [F] SET IT OFF';
+export const SURRENDER_CHOICE = mark('HANDS UP  [E] PRISONER  [F] SET IT OFF');
+/* The same in the player's language. The name of a switch is longer than a
+ * key, so with those each has a line of its own. */
+export function surrenderChoice(caps = null) {
+  if (!caps) return say(SURRENDER_CHOICE);
+  return [say('HANDS UP'), say('[{key}] PRISONER', { key: caps.take }), say('[{key}] SET IT OFF', { key: caps.off })].join('\n');
+}
 
 /* Whether shouted words go to the foot of the picture. y is where the man
  * looked for is, 0 at its top and 1 at its foot, or null when he is not in
@@ -129,10 +146,17 @@ export function shoutLowAt(y, was = false) {
   return y < (was ? 0.56 : 0.46);
 }
 
+/* What he shouts, and under it what it means. */
+function shouted({ ru, en }) {
+  if (lang() === 'ru') return ru;
+  const meaning = say(en);
+  return meaning === ru ? ru : `${ru}\n${meaning}`;
+}
+
 export function noticeFor(event) {
   const line = event.line;
-  const sub = !line ? '' : typeof line === 'string' ? line : `${line.ru}\n${line.en}`;
-  const text = NOTICE_TEXT[event.type] ?? '';
+  const sub = !line ? '' : typeof line === 'string' ? line : shouted(line);
+  const text = say(NOTICE_TEXT[event.type] ?? '');
   return text || sub ? { text, sub } : null;
 }
 
@@ -164,18 +188,23 @@ const LINK_LOW = 0.35;
 
 /* Tops out at 99, as a link does, which also keeps it to two digits. */
 export function formatLink(link) {
-  return `LINK ${String(Math.min(99, Math.max(0, Math.round(link * 100)))).padStart(2)}%`;
+  return say('LINK {n}%', { n: String(Math.min(99, Math.max(0, Math.round(link * 100)))).padStart(2) });
 }
 
-/* The lines under the crosshair, most urgent first. */
+/* So long into its flight a bird says that its sticks are not calibrated,
+ * seconds. After that he knows, and the pause menu has it too. */
+const UNCALIBRATED_SECONDS = 5;
+
+/* The lines under the name of the drone, most urgent first. */
 export function warnings(t) {
   const out = [];
-  if (t.armState === 'wait-low') out.push('LOWER THROTTLE');
-  else if (t.armState === 'ready') out.push('RAISE THROTTLE TO ARM');
-  if (t.source === 'gamepad' && t.device && !t.calibrated) out.push('NOT CALIBRATED');
+  if (t.armState === 'wait-low') out.push(say('LOWER THROTTLE'));
+  else if (t.armState === 'ready') out.push(say('RAISE THROTTLE TO ARM'));
+  const early = t.armState !== 'armed' || t.time < UNCALIBRATED_SECONDS;
+  if (early && t.source === 'gamepad' && t.device && !t.calibrated) out.push(say('NOT CALIBRATED'));
   if (t.lastContact && t.time >= t.lastContact.time && t.time - t.lastContact.time < 3) {
     const { crash, kind } = t.lastContact;
-    out.push(CONTACT_WORDS[kind] ?? `${crash ? 'CRASH' : 'TOUCH'} ${String(kind).toUpperCase()}`);
+    out.push(say(CONTACT_WORDS[kind] ?? (crash ? CRASH_WORDS : TOUCH_WORDS)[kind] ?? (crash ? mark('CRASH') : mark('TOUCH'))));
   }
   return out;
 }
@@ -189,20 +218,22 @@ export function warnings(t) {
  * from the centre). Text at 'l' starts there, at 'r' ends there, at 'c' is
  * centred, unless `align` ('l' | 'r') says which end sits on the point.
  * `slant` draws the text leaning, which the craft name and the warhead do.
- * Laid out to fit the narrowest grid, 30 columns by 16 rows: the name and
- * the warhead on the centre line, every number in a corner, and the middle
- * of the picture left alone, because that is where he is.
+ * Laid out to fit the narrowest grid, 30 columns by 16 rows: every number in
+ * a corner, and all the words on the centre line at the top, over the sky: the
+ * name, the warhead, then warnings and notices. The middle and the foot of the
+ * picture are left alone, because that is where he is, with the arrow or the
+ * brackets and the metres of src/ui/guide.js. Only what he shouts goes there.
  *
- * Where the machine keeps itself level, the warhead goes up under the name:
- * from a hover he comes into the picture at the foot of it, on the centre
- * line. In assisted flight it minds the throttle and the cells too, so those
- * two are left out.
+ * In assisted flight the machine minds the throttle and the cells too, so
+ * those two are left out.
  */
 const NAME = 'WORMBUSTERS';
-const WARHEAD = 'BLINK 10';
+/* Rows of words over the sky, under the name and the warhead: as many as end
+ * above the flight mode, which is higher in acro. */
+const ROWS = { level: 4, acro: 3 };
 
 function noticeItems(t) {
-  const items = wrapText(t.notice?.text).slice(0, 2)
+  const items = wrapText(t.notice?.text).slice(0, 3)
     .map((text, i) => ({ text, ax: 'c', ay: 't', dx: 0, dy: 2.75 + i * 1.1 }));
   if (t.spotter) {
     /* What was done lies in the middle of this picture: nothing over it. */
@@ -210,35 +241,41 @@ function noticeItems(t) {
     return items.concat(said.map((text, i) => ({ text, ax: 'c', ay: 'b', dx: 0, dy: 0.75 + (said.length - 1 - i) * 1.1 })));
   }
   const shouted = wrapText(t.notice?.sub);
-  const rows = items.length;
-  /* What he shouts is not written across him: in a level drone it goes
-   * under the warning at the top, or above the numbers at the foot. */
-  const high = t.mode !== 'ACRO';
-  [...warnings(t), ...(high ? [] : shouted)].slice(0, 3).forEach((text, i) => {
-    items.push({ text, ax: 'c', ay: 'm', dx: 0, dy: 1.75 + i * 1.1 });
-  });
-  if (high) {
+  const level = t.mode !== 'ACRO';
+  const most = level ? ROWS.level : ROWS.acro;
+  const add = (text) => {
+    if (items.length < most) items.push({ text, ax: 'c', ay: 't', dx: 0, dy: 2.75 + items.length * 1.1 });
+  };
+  /* In the air news of him go before news of the drone. */
+  if (items.length === 0 || t.armState !== 'armed') warnings(t).forEach(add);
+  /* What he shouts is not written across him: in a level drone it goes under
+   * all that, or above the numbers at the foot. */
+  if (!level) shouted.slice(0, 3).forEach((text, i) => items.push({ text, ax: 'c', ay: 'm', dx: 0, dy: 1.75 + i * 1.1 }));
+  else if (!t.shoutLow) shouted.slice(0, 2).forEach(add);
+  else {
     const said = shouted.slice(0, 2);
-    /* On the ground the foot of the picture is for how to arm it. */
-    said.forEach((text, i) => items.push(t.shoutLow && t.armState === 'armed'
-      ? { text, ax: 'c', ay: 'b', dx: 0, dy: 3.9 + (said.length - 1 - i) * 1.1 }
-      : { text, ax: 'c', ay: 't', dx: 0, dy: 2.75 + (rows + i) * 1.1 }));
+    said.forEach((text, i) => items.push({ text, ax: 'c', ay: 'b', dx: 0, dy: 3.9 + (said.length - 1 - i) * 1.1 }));
   }
   return items;
 }
 
 /* With no limit there is nothing to divide by. */
-const birdText = (t) => (t.birds === Infinity ? `BIRD ${t.bird ?? 1}` : `BIRD ${t.bird ?? 1}/${t.birds ?? 1}`);
+const birdText = (t) => (t.birds === Infinity ? say('BIRD {n}##corner of the display', { n: t.bird ?? 1 }) : say('BIRD {n}/{total}', { n: t.bird ?? 1, total: t.birds ?? 1 }));
+
+/* What the camera shows, as a real display names it; by day it says nothing. */
+const PICTURE_WORDS = { thermal: 'WHT HOT', night: 'NVG' };
+const pictureWord = (t) => PICTURE_WORDS[t.picture ?? (t.thermal ? 'thermal' : 'day')] ?? '';
 
 const MODE_WORDS = { ANGLE: 'ANGL', ASSISTED: 'ASSIST' };
 
 /* The second drone, looking straight down at what the first one did. */
 function spotterItems(t) {
   return [
-    { text: 'SPOTTER', ax: 'c', ay: 't', dx: 0, dy: 0.75, slant: true },
+    { text: say('SPOTTER'), ax: 'c', ay: 't', dx: 0, dy: 0.75, slant: true },
     { text: birdText(t), ax: 'l', ay: 't', dx: 1, dy: 0.75 },
-    { text: 'SPENT', ax: 'l', ay: 't', dx: 1, dy: 1.75 },
-    { text: t.thermal ? 'WHT HOT' : 'DAY', ax: 'r', ay: 't', dx: 1, dy: 0.75 },
+    /* What came of it is not told before it has been seen. */
+    { text: t.replaying ? say('REPLAY') : say('SPENT'), ax: 'l', ay: 't', dx: 1, dy: 1.75 },
+    { text: pictureWord(t) || say('DAY'), ax: 'r', ay: 't', dx: 1, dy: 0.75 },
     ...noticeItems(t),
   ];
 }
@@ -250,7 +287,7 @@ export function osdItems(t, homeMetres) {
   const level = t.mode !== 'ACRO';
   const items = [
     { text: NAME, ax: 'c', ay: 't', dx: 0, dy: 0.75, slant: true },
-    { text: `${WARHEAD} ${t.armState === 'armed' ? 'ARMED' : 'READY'}`, ax: 'c', ay: level ? 't' : 'b', dx: 0, dy: 1.75, slant: true },
+    { text: t.armState === 'armed' ? say('BLINK 10 ARMED') : say('BLINK 10 READY'), ax: 'c', ay: 't', dx: 0, dy: 1.75, slant: true },
     { text: birdText(t), ax: 'l', ay: 't', dx: 1, dy: 0.75 },
     { text: formatTime(t.time), ax: 'l', ay: 't', dx: 1, dy: 1.75 },
     { text: link >= LINK_LOW || Math.floor(t.time * 3) % 2 === 0 ? formatLink(link) : '', ax: 'r', ay: 't', dx: 1, dy: 0.75 },
@@ -267,7 +304,8 @@ export function osdItems(t, homeMetres) {
     { text: `${ICON.up}${formatAltitude(t.altitude)}M`, ax: 'r', ay: 'b', dx: 1, dy: 1.75 },
     { text: `${ICON.home}${formatDistance(homeMetres)}M`, ax: 'r', ay: 'b', dx: 1, dy: 0.75 },
   ];
-  if (t.thermal) items.push({ text: 'WHT HOT', ax: 'r', ay: 'm', dx: 1, dy: level ? -0.6 : -1.5 });
+  const picture = pictureWord(t);
+  if (picture) items.push({ text: picture, ax: 'r', ay: 'm', dx: 1, dy: level ? -0.6 : -1.5 });
   items.push(...noticeItems(t));
   return items;
 }

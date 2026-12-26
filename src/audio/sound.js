@@ -203,6 +203,12 @@ export function thumpDelay(distance) {
   return clamp(num(distance, 330), 0, 1200) / SOUND_SPEED;
 }
 
+/* 1 right beside it, 0 from 120 metres on: how much of the bang is more than
+ * a thump. */
+export function thumpNear(distance) {
+  return clamp(1 - num(distance, 330) / 120, 0, 1);
+}
+
 /* Seconds between two ticks, near and far, and the metres that go with it. */
 const TICK_FAST = 0.16;
 const TICK_SLOW = 1.5;

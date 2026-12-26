@@ -6,6 +6,9 @@
  *
  * Whichever device moved last is the one flown: touching a stick takes
  * over from the keyboard, pressing a flight key takes over from the radio.
+ * Only the sticks count: a switch is no reason to hand a bird over, and nor is
+ * a radio that shows up while the keyboard is flying one. stickAxes says which
+ * raw axes they are, for switches.js, which has the others.
  *
  * setAssisted(on) says what the throttle means. Off, it is a throttle. On,
  * it is a climb command: 0.5 hold, 1 climb, 0 sink. The keyboard's springs
@@ -34,6 +37,10 @@ const MEETS = 0.04;
 /* A stick this far off its middle is being flown. */
 const OFF_CENTRE = 0.12;
 
+/* Nobody gets a throttle from the middle to here within one frame. */
+const AT_AN_END = 0.95;
+const CHANNELS = ['roll', 'pitch', 'yaw', 'throttle'];
+
 /* Merely touching window.localStorage can throw; the mapping functions put up
  * with null. */
 function browserStorage() {
@@ -51,7 +58,10 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   let padId = null;
   let mapping = null;
   let calibrated = false;
-  let lastAxes = null;
+  /* Raw axes of the sticks, null without a device, and where each was when it
+   * last counted as touched. */
+  let stickAxes = null;
+  const lastSticks = [0, 0, 0, 0];
   let lastPresses = 0;
   let source = 'keyboard';
   let assisted = false;
@@ -59,13 +69,40 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   let touched = false;
   let pressesBefore = 0;      // keyboard.presses at the last clear
 
+  function use(next, axes) {
+    mapping = next;
+    stickAxes = CHANNELS.map((channel) => mapping[channel].axis);
+    remember(axes);
+  }
+
+  function remember(axes) {
+    for (let i = 0; i < stickAxes.length; i += 1) lastSticks[i] = axes[stickAxes[i]];
+  }
+
   function adopt(pad) {
     padId = pad.id;
     const stored = loadMapping(storage, pad.id);
     calibrated = stored !== null;
-    mapping = stored ?? defaultMapping(pad.mapping === 'standard');
-    lastAxes = Array.from(pad.axes);
-    source = 'gamepad';
+    use(stored ?? defaultMapping(pad.mapping === 'standard'), pad.axes);
+    /* Browsers show a radio when anything on it moves, a switch included. */
+    if (!keyboard.down && keyboard.presses === pressesBefore) source = 'gamepad';
+  }
+
+  /* Whether somebody has moved a stick. */
+  function sticksMoved(axes) {
+    for (let i = 0; i < stickAxes.length; i += 1) {
+      const raw = axes[stickAxes[i]];
+      if (!(Math.abs(raw - lastSticks[i]) > TOUCH)) continue;
+      /* The first word of a throttle that lies at an end: 0 only meant that
+       * nothing had been heard from it. */
+      if (CHANNELS[i] === 'throttle' && lastSticks[i] === 0 && Math.abs(raw) > AT_AN_END) {
+        lastSticks[i] = raw;
+        continue;
+      }
+      remember(axes);
+      return true;
+    }
+    return false;
   }
 
   const input = {
@@ -79,6 +116,10 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       return pad ? { id: pad.id, name: gamepadName(pad), calibrated: pad.id === padId && calibrated } : null;
     },
 
+    /* The raw axes the sticks are on, or null. The same array until the
+     * mapping changes. */
+    get stickAxes() { return stickAxes; },
+
     /* Raw axes of the connected device (for the calibration screen), or null. */
     rawAxes() {
       const pad = findGamepad(nav);
@@ -91,7 +132,7 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       if (!pad) return false;
       saveMapping(storage, pad.id, next);
       padId = pad.id;
-      mapping = next;
+      use(next, pad.axes);
       calibrated = true;
       return true;
     },
@@ -103,15 +144,10 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       const pad = findGamepad(nav);
       if (pad) {
         if (pad.id !== padId) adopt(pad);
-        for (let i = 0; i < pad.axes.length; i += 1) {
-          if (Math.abs(pad.axes[i] - lastAxes[i]) > TOUCH) {
-            source = 'gamepad';
-            lastAxes = Array.from(pad.axes);
-            break;
-          }
-        }
+        if (sticksMoved(pad.axes)) source = 'gamepad';
       } else if (padId !== null) {
         padId = null;
+        stickAxes = null;
         source = 'keyboard';
       }
       if (keyboard.presses !== lastPresses) {

@@ -121,6 +121,13 @@ test('warnings follow the arm state and the stick mapping', () => {
   expect(warnings(telemetry({ time: 11, lastContact: { ...contact, crash: false } }))).toEqual(['TOUCH TREE']);
 });
 
+test('that the sticks are not calibrated is said on the ground and for the first seconds of a flight', () => {
+  const radio = { source: 'gamepad', device: 'Radio', calibrated: false };
+  expect(warnings(telemetry({ ...radio, time: 60, armState: 'ready' }))).toContain('NOT CALIBRATED');
+  expect(warnings(telemetry({ ...radio, time: 4 }))).toEqual(['NOT CALIBRATED']);
+  expect(warnings(telemetry({ ...radio, time: 6 }))).toEqual([]);
+});
+
 test('the link figure stops at 99 and blinks when it is weak', () => {
   expect(formatLink(1)).toBe('LINK 99%');
   expect(formatLink(0.42)).toBe('LINK 42%');
@@ -167,6 +174,12 @@ test('the display carries every required element', () => {
   expect(text).toContain('RAISE THROTTLE TO ARM');
   expect(osdItems(telemetry(), 0).map((i) => i.text)).toContain('BLINK 10 ARMED');
   expect(osdItems(telemetry({ thermal: true }), 0).map((i) => i.text)).toContain('WHT HOT');
+  /* What main.js says of the picture goes before the old yes or no. */
+  const says = (extra) => osdItems(telemetry(extra), 0).map((i) => i.text).filter((text) => text === 'WHT HOT' || text === 'NVG');
+  expect(says({ picture: 'thermal' })).toEqual(['WHT HOT']);
+  expect(says({ picture: 'night' })).toEqual(['NVG']);
+  expect(says({ picture: 'day', thermal: true })).toEqual([]);
+  expect(says({})).toEqual([]);
 });
 
 test('the spotter has its own display, without the numbers of a dead drone', () => {
@@ -183,6 +196,12 @@ test('what is said on the spotter view stays off the middle, where he lies', () 
   expect(ru.dy).toBeGreaterThan(en.dy + 1);
 });
 
+test('the replay does not say what came of the bird before it has been seen', () => {
+  const text = (replaying) => osdItems(telemetry({ spotter: true, replaying, bird: 1, birds: 3 }), 0).map((i) => i.text);
+  expect(text(true)).toEqual(['SPOTTER', 'BIRD 1/3', 'REPLAY', 'DAY']);
+  expect(text(false)).toEqual(['SPOTTER', 'BIRD 1/3', 'SPENT', 'DAY']);
+});
+
 /* Nothing may be drawn over anything else, on the narrowest grid. */
 function boxes(items, columns) {
   return items.map((it) => {
@@ -193,7 +212,14 @@ function boxes(items, columns) {
   });
 }
 
-for (const mode of ['ANGLE', 'ASSISTED']) for (const shoutLow of [false, true]) test(`every item fits a 30 column grid and uses only glyphs the font has: ${mode}, words ${shoutLow ? 'low' : 'high'}`, () => {
+test('where he is, only he has words: warnings and the warhead lie over the sky', () => {
+  for (const mode of ['ANGLE', 'ACRO']) for (const armState of ['wait-low', 'ready', 'armed']) {
+    const now = telemetry({ mode, armState, time: 1, source: 'gamepad', device: 'Radio', calibrated: false });
+    for (const item of osdItems(now, 0)) if (item.ax === 'c') expect([item.text, item.ay, item.dy < 5]).toEqual([item.text, 't', true]);
+  }
+});
+
+for (const mode of ['ANGLE', 'ASSISTED', 'ACRO']) for (const shoutLow of [false, true]) test(`every item fits a 30 column grid and uses only glyphs the font has: ${mode}, words ${shoutLow ? 'low' : 'high'}`, () => {
   const worst = telemetry({
     time: 5999, heading: 1, speed: 99, altitude: 99.9, volts: 25.2, amps: 199.9, throttle: 1, mode,
     armState: 'ready', source: 'gamepad', device: 'Radio', calibrated: false,

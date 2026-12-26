@@ -4,7 +4,7 @@
  *
  *   createSettings(storage?) -> {
  *     values,              { videoLook, letterbox, cameraTiltDeg, sound,
- *                            flight, help, pace }
+ *                            flight, help, pace, lang }
  *     set(patch),          change some, store, tell the subscribers
  *     subscribe(fn),       fn(values) now and after every change
  *     radio(calibrated),   whether what flies is a calibrated radio. A
@@ -12,6 +12,10 @@
  *                          'acro' with one and 'angle' without
  *   }
  *   nextOf(FLIGHTS, 'angle') -> 'acro'     the next in a list, round and round
+ *
+ * lang is one of LANGS (src/i18n/index.js). Whoever has never chosen gets the
+ * browser's. It is set here, before any subscriber hears of it: nobody else
+ * calls setLang.
  *
  * flight, help and pace are three separate things, and none of them is
  * called easy. 'acro', 'off' and 'real' together are the game without any
@@ -25,6 +29,7 @@
  */
 
 import { CAMERA_TILT_DEG } from '../config/flight.js';
+import { LANGS, browserLang, setLang } from '../i18n/index.js';
 
 const KEY = 'fpvstrike.picture.v1';
 
@@ -43,6 +48,7 @@ export const DEFAULTS = Object.freeze({
   flight: 'angle',
   help: 'auto',
   pace: 'quick',
+  lang: 'en',
 });
 
 /* What each may be, in the order the screens and the M key offer them. The
@@ -56,7 +62,7 @@ export const nextOf = (list, value) => list[(list.indexOf(value) + 1) % list.len
 
 /* Whatever was stored, as a complete and valid settings object. */
 export function sanitize(raw) {
-  const out = { ...DEFAULTS };
+  const out = { ...DEFAULTS, lang: browserLang() };
   if (!raw || typeof raw !== 'object') return out;
   if (typeof raw.videoLook === 'boolean') out.videoLook = raw.videoLook;
   if (typeof raw.letterbox === 'boolean') out.letterbox = raw.letterbox;
@@ -64,6 +70,7 @@ export function sanitize(raw) {
   if (FLIGHTS.includes(raw.flight)) out.flight = raw.flight;
   if (HELPS.includes(raw.help)) out.help = raw.help;
   if (PACES.includes(raw.pace)) out.pace = raw.pace;
+  if (LANGS.includes(raw.lang)) out.lang = raw.lang;
   if (typeof raw.cameraTiltDeg === 'number' && Number.isFinite(raw.cameraTiltDeg)) {
     out.cameraTiltDeg = Math.min(TILT_MAX_DEG, Math.max(TILT_MIN_DEG, Math.round(raw.cameraTiltDeg)));
   }
@@ -105,10 +112,15 @@ export function createSettings(storage = browserStorage()) {
   const stored = readStored(storage);
   let values = sanitize(stored);
   /* The flight mode is stored only once the player has picked one, so that a
-   * radio plugged in later still counts. */
+   * radio plugged in later still counts; and so is the language. */
   let chosen = FLIGHTS.includes(stored?.flight);
+  let spoken = LANGS.includes(stored?.lang);
   const subscribers = [];
-  const tell = () => { for (const fn of subscribers) fn({ ...values }); };
+  const tell = () => {
+    setLang(values.lang);
+    for (const fn of subscribers) fn({ ...values });
+  };
+  setLang(values.lang);
   return {
     get values() {
       return { ...values };
@@ -116,8 +128,9 @@ export function createSettings(storage = browserStorage()) {
     set(patch) {
       values = sanitize({ ...values, ...patch });
       if (FLIGHTS.includes(patch.flight)) chosen = true;
+      if (LANGS.includes(patch.lang)) spoken = true;
       /* JSON leaves out what is undefined. */
-      saveSettings(storage, chosen ? values : { ...values, flight: undefined });
+      saveSettings(storage, { ...values, flight: chosen ? values.flight : undefined, lang: spoken ? values.lang : undefined });
       tell();
     },
     radio(calibrated) {

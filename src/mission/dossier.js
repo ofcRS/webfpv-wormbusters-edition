@@ -20,9 +20,10 @@
  *   closing(result, seed) -> { ledger: [[label, value]], line }
  *                          result is the mission's; result.vehicle (a key of
  *                          VEHICLE_TYPES or null) names what was struck off
- *   intelLine(kind, count, seed, vehicle) -> string
+ *   intelLine(kind, count, seed, vehicle) -> string, English
  *                          vehicle: which one, for a line true of it alone
- *   shout(situation, seed, n, company) -> { ru, en }
+ *   shout(situation, seed, n, company) -> { ru, en }, what he shouts and
+ *                          what it means in English
  *                          situation: a person event type; n counts up, and
  *                          the same words do not come twice in a row. company
  *                          is how many men are about: one man alone does not
@@ -31,7 +32,8 @@
  *                          or 'escaped': the clerk has no file on him
  *   nextLine(strike, people, seed) -> string   between two birds; '' when
  *                          there is nothing to be funny about
- *   HANDS_UP               the one line for a man killed after surrendering
+ *   HANDS_UP               the one line for a man killed after surrendering;
+ *                          English, whoever shows it says it
  *
  * and for the ladder (docs/superpowers/specs/2026-12-25-gentle-start-design.md)
  *
@@ -44,11 +46,20 @@
  *                          same seed, so the first sheet is the one below;
  *                          again, how often it has been read, turns the page. closing() knows a hunt for it by
  *                          result.kind === 'washer'
- *   operatorLine(situation, seed, n, thing) -> string, eight words at most,
+ *   operatorLine(situation, seed, n, thing) -> English, eight words at most,
  *                          from the second operator. thing: true when it is
  *                          the washing machine and not a man. The situations
  *                          are the keys of OPERATOR; '' for any other
  *   heatLine(before, after, seed) -> string    after an open hunt
+ *
+ * THREE LANGUAGES. Every line is chosen in English, so a seed is the same
+ * hunt in all of them, and then said (src/i18n/index.js) in the player's. A
+ * file and an account are written at once, in the language of the moment:
+ * whoever shows them for longer asks again, with the same seed. A file keeps
+ * `place` and `married` in English for closing(). Three things are handed on
+ * by somebody who holds them (the mission, the guide, the men) and so come in
+ * English for the screen to say: intelLine, operatorLine and shout. The
+ * objects of levelWords are always in the language of the moment.
  *
  * NO CONTRADICTIONS. A person is drawn first (age, family, prison) and every
  * line says what it needs of him, in a short condition string:
@@ -69,6 +80,7 @@
  */
 
 import { createRng } from '../util/rng.js';
+import { say, count as counted, term, number } from '../i18n/index.js';
 
 /* ---- Names and places. First name and patronymic initial, no more. ---- */
 
@@ -792,8 +804,10 @@ const POOL = {
 };
 const PHOTO_POOL = Object.fromEntries(Object.entries(PHOTO).map(([name, pair]) => [name, pair.map(entries)]));
 
-/* For tests/dossier.test.js: how much there is, and the raw text. */
+/* For tests/dossier.test.js and src/i18n/catalogue.js: how much there is, and
+ * the raw text. More of it, from further down: MORE. */
 export const MATERIAL = Object.freeze({
+  names: [...new Set([...NAMES_YOUNG, ...NAMES_MIDDLE, ...NAMES_OLD])], initials: INITIALS, regions: REGIONS,
   before: BEFORE, reason: REASON, service: SERVICE, pocket: [...POCKET, ...Object.values(PHOTO).flat(2)], message: MESSAGE,
   paid: [...PAID, ...PAID_GIFT], prisoner: PRISONER, lost: LOST, intel: INTEL, shouts: SHOUTS,
 });
@@ -846,12 +860,13 @@ function makeMan(rng) {
 
 function familyWords(man) {
   const out = [];
-  if (man.facts.has('wife')) out.push('Wife.');
-  if (man.facts.has('ex')) out.push('Divorced.');
-  if (man.child) out.push(`${man.child.girl ? 'Daughter' : 'Son'}, ${man.child.years}.`);
-  if (man.facts.has('grand')) out.push('Grandchildren, two.');
-  if (man.facts.has('mum')) out.push('Mother.');
-  return out.length > 0 ? out.join(' ') : 'None given.';
+  if (man.facts.has('wife')) out.push(say('Wife.'));
+  if (man.facts.has('ex')) out.push(say('Divorced.'));
+  if (man.child?.girl) out.push(counted(man.child.years, null, 'Daughter, {n}.'));
+  else if (man.child) out.push(counted(man.child.years, null, 'Son, {n}.'));
+  if (man.facts.has('grand')) out.push(say('Grandchildren, two.'));
+  if (man.facts.has('mum')) out.push(say('Mother.'));
+  return out.length > 0 ? out.join(' ') : say('None given.');
 }
 
 function writeFile(rng, used) {
@@ -885,9 +900,13 @@ function writeFile(rng, used) {
   const [messageTo, message] = draw(rng, POOL.message, man, used);
   const paid = draw(rng, pocketImage === 'gift' ? POOL.gift : POOL.paid, man, used)[0];
   const prisoner = draw(rng, POOL.prisoner, man, used)[0];
+  const place = `${region} region`;
   return {
-    name: `${first} ${rng.pick(INITIALS)}.`, age, region: `${region} region`, family: familyWords(man),
-    before, reason, service, pocket, pocketImage, pocketPhoto, messageTo, message, paid, prisoner,
+    name: say('{first} {initial}.', { first: term(first), initial: term(`${rng.pick(INITIALS)}##initial`) }),
+    age, region: say(place), family: familyWords(man),
+    before: say(before), reason: say(reason), service: say(service), pocket: pocket.map((text) => say(text)),
+    pocketImage, pocketPhoto, messageTo: say(messageTo), message: say(message), paid: say(paid), prisoner: say(prisoner),
+    place, married: facts.has('wife'),
   };
 }
 
@@ -902,7 +921,7 @@ export function makeFile(seed, id) {
 export function lostNote(fate, seed, id) {
   const pool = LOST[fate] ?? LOST.escaped;
   /* Both men may have got away: count on from one start. */
-  return pool[(createRng(seed, `lost ${fate}`).int(0, pool.length - 1) + id * 3) % pool.length];
+  return say(pool[(createRng(seed, `lost ${fate}`).int(0, pool.length - 1) + id * 3) % pool.length]);
 }
 
 export function intelLine(kind, count, seed, vehicle = null) {
@@ -939,13 +958,17 @@ const SAME_MONEY = {
 const VEHICLE_ROW = {
   moto: ['Motorcycle', 'two instalments outstanding'],
   van: ['UAZ van', 'heater had just been fixed'],
-  tank: ['T-72B3, $3,000,000', `struck off by one at $${BIRD_PRICE}`],
+  tank: ['T-72B3, {price}', 'struck off by one at {bird}'],
   apc: ['BTR-82A', 'eight wheels, to be shared out'],
 };
 
-const dollars = (n) => `$${String(Math.round(n)).replace(/\B(?=(\d{3})+$)/g, ',')}`;
-const minutes = (s) => `${Math.floor(s / 60)} min ${String(Math.floor(s % 60)).padStart(2, '0')} s`;
-const flying = (n) => `Drones, ${n} at ${dollars(BIRD_PRICE)}`;
+const TANK_PRICE = 3000000;
+
+const dollars = (n) => say('${n}', { n: number(Math.round(n)) });
+const minutes = (s) => say('{min} min {sec} s', { min: Math.floor(s / 60), sec: String(Math.floor(s % 60)).padStart(2, '0') });
+const flying = (n) => counted(n, null, 'Drones, {n} at {price}', { price: dollars(BIRD_PRICE) });
+const flown = (time) => [say('Flying time'), minutes(time)];
+const vehicleRow = (row) => row.map((text) => say(text, { price: dollars(TANK_PRICE), bird: dollars(BIRD_PRICE) }));
 
 function tally(result) {
   const people = result.people ?? [];
@@ -965,54 +988,63 @@ function makeLedger(result, t, rng) {
   if (t.shamed) {
     return [
       [flying(t.birds), dollars(t.birds * BIRD_PRICE)],
-      ['Flying time', minutes(time)],
-      ['Dead', String(t.dead.length)],
-      ['Of these, surrendering', String(t.dead.filter((p) => p.surrendered).length)],
+      flown(time),
+      [say('Dead'), String(t.dead.length)],
+      [say('Of these, surrendering'), String(t.dead.filter((p) => p.surrendered).length)],
     ];
   }
   const rows = [[flying(t.birds), dollars(t.birds * BIRD_PRICE)]];
   if (t.dead.length > 0) {
-    rows.push(['Per man, ours', dollars((t.birds * BIRD_PRICE) / t.dead.length)]);
+    rows.push([say('Per man, ours'), dollars((t.birds * BIRD_PRICE) / t.dead.length)]);
     rows.push(rng.pick([
-      ['Per man, theirs', '$21,000 up front'],
-      ['Per man, theirs', 'a bonus, a rifle, a bus ticket'],
-      ['Per man, theirs, if they pay', '$61,000'],
-      ['Per man, theirs, if listed as missing', '$0'],
+      [say('Per man, theirs'), say('{price} up front', { price: dollars(21000) })],
+      [say('Per man, theirs'), say('a bonus, a rifle, a bus ticket')],
+      [say('Per man, theirs, if they pay'), dollars(61000)],
+      [say('Per man, theirs, if listed as missing'), dollars(0)],
     ]));
   } else if (t.captured.length === 0) {
-    rows.push(['Per man', rng.pick(['cannot divide by zero', 'not applicable', 'to follow'])]);
+    rows.push([say('Per man'), rng.pick([say('cannot divide by zero'), say('not applicable'), say('to follow')])]);
   }
-  if (t.wrecked && VEHICLE_ROW[result.vehicle]) rows.push(VEHICLE_ROW[result.vehicle]);
+  if (t.wrecked && VEHICLE_ROW[result.vehicle]) rows.push(vehicleRow(VEHICLE_ROW[result.vehicle]));
   if (t.captured.length > 0) {
-    rows.push(['Points, alive', `${POINTS_ALIVE * t.captured.length}`]);
-    rows.push([`Points, had ${t.captured.length === 1 ? 'he' : 'they'} been dead`, String(POINTS_DEAD * t.captured.length)]);
+    const alone = t.captured.length === 1;
+    rows.push([say('Points, alive'), String(POINTS_ALIVE * t.captured.length)]);
+    rows.push([alone ? say('Points, had he been dead') : say('Points, had they been dead'), String(POINTS_DEAD * t.captured.length)]);
     rows.push(rng.pick([
-      ['Soup', t.captured.length === 1 ? 'one, then another' : 'two, then two more'],
-      ['Blankets issued', `${t.captured.length}, grey`],
-      ['Guard', 'three shifts a day until further notice'],
-      ['Cigarettes, requisitioned', '11'],
+      [say('Soup'), alone ? say('one, then another') : say('two, then two more')],
+      [say('Blankets issued'), counted(t.captured.length, null, '{n}, grey')],
+      [say('Guard'), say('three shifts a day until further notice')],
+      [say('Cigarettes, requisitioned'), '11'],
     ]));
   } else if (t.dead.length > 0) {
+    const points = { points: POINTS_DEAD * t.dead.length };
     rows.push(rng.pick([
-      ['Points credited', `${POINTS_DEAD * t.dead.length}. A new drone is 14`],
-      ['Points credited', `${POINTS_DEAD * t.dead.length}. A coffee machine is 90`],
-      ['Points credited', `${POINTS_DEAD * t.dead.length}, less 2 for style`],
+      [say('Points credited'), say('{points}. A new drone is 14', points)],
+      [say('Points credited'), say('{points}. A coffee machine is 90', points)],
+      [say('Points credited'), say('{points}, less 2 for style', points)],
     ]));
   }
   const extra = [
-    ['Same money elsewhere', rng.pick(SAME_MONEY[Math.min(3, Math.max(1, t.birds))])],
-    ['Propellers returned', `0 of ${4 * t.birds}`],
-    ['Flying time', minutes(time)],
-    ['Operator wear', 'not recorded'],
+    [say('Same money elsewhere'), say(rng.pick(SAME_MONEY[Math.min(3, Math.max(1, t.birds))]))],
+    [say('Propellers returned'), say('0 of {n}', { n: 4 * t.birds })],
+    flown(time),
+    [say('Operator wear'), say('not recorded')],
   ];
-  if (t.dead.length > 0) extra.push(['Flying / forms', `${Math.max(1, Math.round(time / 60))} min / ${40 * t.dead.length} min`], ['Condolences', 'other department']);
-  else extra.push(['Snow, disturbed', `${6 * Math.max(1, t.birds)} square metres`], ['Tea', 'cold']);
-  if (t.birds === 0) return [['Drones', 'none'], ...extra.slice(3, 4), ['Tea', 'cold']];
+  if (t.dead.length > 0) {
+    extra.push(
+      [say('Flying / forms'), say('{flying} min / {forms} min', { flying: Math.max(1, Math.round(time / 60)), forms: 40 * t.dead.length })],
+      [say('Condolences'), say('other department')],
+    );
+  } else {
+    extra.push([say('Snow, disturbed'), counted(6 * Math.max(1, t.birds), null, '{n} square metres')], [say('Tea'), say('cold')]);
+  }
+  if (t.birds === 0) return [[say('Drones'), say('none##of drones, in the account')], ...extra.slice(3, 4), [say('Tea'), say('cold')]];
   while (rows.length < 6 && extra.length > 0) rows.push(extra.splice(rng.int(0, extra.length - 1), 1)[0]);
   return rows.slice(0, 6);
 }
 
-/* Closing lines: [text or fn(result, tally), when(result, tally)]. */
+/* Closing lines: [text, when(result, tally), values(result, tally)]. A value
+ * called n is counted. */
 const one = (t) => t.people.length === 1;
 const CLOSING = [
   ['The field is empty. It was mostly empty before.', (r, t) => r.kind === 'field' && t.dead.length > 0],
@@ -1027,13 +1059,13 @@ const CLOSING = [
   ['Wash your hands. That is a regulation.'],
   ['The channel is asking for a better angle.'],
   ['Twenty-two thousand people will like this by morning.'],
-  [(r, t) => `There is a vacancy in the ${t.dead[0].file.region}.`, (r, t) => t.dead.length === 1 && t.dead[0].file],
-  [(r, t) => `He was ${t.dead[0].file.age}. The drone was four days old.`, (r, t) => t.dead.length === 1 && t.dead[0].file],
+  ['There is a vacancy in the {region}.', (r, t) => t.dead.length === 1 && t.dead[0].file, (r, t) => ({ region: term(t.dead[0].file.place) })],
+  ['He was {n}. The drone was four days old.', (r, t) => t.dead.length === 1 && t.dead[0].file, (r, t) => ({ n: t.dead[0].file.age })],
   ['Two birds left over. They do not keep.', (r, t) => t.birds === 1 && (r.birdsTotal ?? 3) === 3],
   ['The second one saw the first one. We mention it for completeness.', (r, t) => t.dead.length === 2 && t.birds > 1],
   ['Both on one bird. Accounts would like to shake your hand.', (r, t) => t.dead.length === 2 && t.birds === 1],
   ['It took the cold to finish it. The cold does not get points.', (r, t) => t.dead.some((p) => p.how === 'bled')],
-  ['You may write to the widow. Nobody has.', (r, t) => one(t) && t.dead[0]?.file?.family?.startsWith('Wife')],
+  ['You may write to the widow. Nobody has.', (r, t) => one(t) && t.dead[0]?.file?.married],
   ['There are dogs at the wreck already. They like the heat.', (r, t) => t.wrecked],
   ['The next order is already on the printer. It is the same map.'],
 ];
@@ -1099,9 +1131,16 @@ function closingPool(result, t) {
   return t.dead.length === t.people.length ? CLOSING : CLOSING_HALF;
 }
 
-export const CLOSING_COUNT = [
-  CLOSING, CLOSING_LIVE, CLOSING_BOTH_LIVE, CLOSING_MIXED, CLOSING_HALF, CLOSING_NOTHING, CLOSING_LEFT, CLOSING_FLAT,
-].reduce((n, list) => n + list.length, 0);
+const CLOSINGS = {
+  dead: CLOSING, taken: CLOSING_LIVE, bothTaken: CLOSING_BOTH_LIVE, mixed: CLOSING_MIXED,
+  half: CLOSING_HALF, nothing: CLOSING_NOTHING, left: CLOSING_LEFT, flat: CLOSING_FLAT,
+};
+export const CLOSING_COUNT = Object.values(CLOSINGS).reduce((n, list) => n + list.length, 0);
+
+function sayClosing([text, , values], result, t) {
+  const gaps = values?.(result, t);
+  return gaps && 'n' in gaps ? counted(gaps.n, null, text, gaps) : say(text, gaps);
+}
 
 export function closing(result, seed) {
   if (result.kind === 'washer') return washerClosing(result, seed);
@@ -1110,8 +1149,8 @@ export function closing(result, seed) {
   const open = closingPool(result, t).filter(([, when]) => !when || when(result, t));
   /* A line written for exactly this ending comes before one that fits any. */
   const exact = open.filter(([, when]) => when);
-  const [text] = rng.pick(exact.length > 0 && rng.chance(0.6) ? exact : open);
-  return { ledger: makeLedger(result, t, rng), line: typeof text === 'function' ? text(result, t) : text };
+  const last = rng.pick(exact.length > 0 && rng.chance(0.6) ? exact : open);
+  return { ledger: makeLedger(result, t, rng), line: sayClosing(last, result, t) };
 }
 
 /* ---- The ladder: ten sorties, then everything. ---- */
@@ -1174,7 +1213,13 @@ const LEVEL_WORDS = {
   },
 };
 
-export const levelWords = (id) => (Object.hasOwn(LEVEL_WORDS, id) ? LEVEL_WORDS[id] : LEVEL_WORDS.open);
+const SAID_WORDS = Object.fromEntries(Object.entries(LEVEL_WORDS).map(([id, words]) => [id, {
+  get title() { return say(words.title); },
+  get order() { return say(words.order); },
+  get adds() { return say(words.adds); },
+}]));
+
+export const levelWords = (id) => (Object.hasOwn(SAID_WORDS, id) ? SAID_WORDS[id] : SAID_WORDS.open);
 
 /* ---- The washing machine. ---- */
 
@@ -1214,11 +1259,11 @@ export function washerFile(seed, again = 0) {
   const first = again === 0 ? MITTEN : rng.pick(WASHER.drum);
   const second = rng.pick(WASHER.drum.filter((t) => t !== first));
   return {
-    name: 'Washing machine', age: 9, region: 'A kitchen, third floor', family: 'Dryer. Whereabouts unknown.',
-    before: rng.pick(WASHER.before), reason: rng.pick(WASHER.reason), service: rng.pick(WASHER.service),
-    pocket: [first, second],
-    messageTo: 'On the display, blinking', message: rng.pick(WASHER.message),
-    paid: [first, second].includes(MITTEN) ? ASKS : rng.pick(WASHER.paid), lost: rng.pick(WASHER.lost),
+    name: say('Washing machine'), age: 9, region: say('A kitchen, third floor'), family: say('Dryer. Whereabouts unknown.'),
+    before: say(rng.pick(WASHER.before)), reason: say(rng.pick(WASHER.reason)), service: say(rng.pick(WASHER.service)),
+    pocket: [say(first), say(second)],
+    messageTo: say('On the display, blinking'), message: say(rng.pick(WASHER.message)),
+    paid: say([first, second].includes(MITTEN) ? ASKS : rng.pick(WASHER.paid)), lost: say(rng.pick(WASHER.lost)),
   };
 }
 
@@ -1226,14 +1271,14 @@ function washerClosing(result, seed) {
   const rng = createRng(seed, 'closing');
   const birds = Math.max(0, result.birdsUsed ?? 0);
   const done = result.outcome === 'cleared';
-  const ledger = birds === 0 ? [['Drones', 'none']] : [[flying(birds), dollars(birds * BIRD_PRICE)]];
-  if (birds > 0) ledger.push(['Same money elsewhere', birds === 1 ? 'a washing machine' : `${birds} washing machines`]);
+  const ledger = birds === 0 ? [[say('Drones'), say('none##of drones, in the account')]] : [[flying(birds), dollars(birds * BIRD_PRICE)]];
+  if (birds > 0) ledger.push([say('Same money elsewhere'), counted(birds, 'a washing machine', '{n} washing machines')]);
   ledger.push(
-    ['Points credited', done ? '0. It was civilian' : '0'],
-    ['Load, last known', '5 kg, cottons'],
-    ['Flying time', minutes(result.flightTime ?? 0)],
+    [say('Points credited'), done ? say('0. It was civilian') : '0'],
+    [say('Load, last known'), say('5 kg, cottons')],
+    flown(result.flightTime ?? 0),
   );
-  return { ledger, line: rng.pick(done ? WASHER.closing : WASHER.left) };
+  return { ledger, line: say(rng.pick(done ? WASHER.closing : WASHER.left)) };
 }
 
 /* ---- The second operator: sits beside the pilot, watches the same picture,
@@ -1285,8 +1330,10 @@ export const HEAT_LINES = Object.freeze({
 
 export function heatLine(before, after, seed) {
   const key = after > before ? 'up' : after < before ? 'down' : after >= HEAT_MAX ? 'top' : 'none';
-  const word = after > before ? 'up' : after < before ? 'down' : 'still';
-  return `Heat ${word}, ${after} of ${HEAT_MAX}. ${createRng(seed, 'heat').pick(HEAT_LINES[key])}`;
+  const heat = { n: after, max: HEAT_MAX };
+  const moved = after > before ? say('Heat up, {n} of {max}.', heat)
+    : after < before ? say('Heat down, {n} of {max}.', heat) : say('Heat still, {n} of {max}.', heat);
+  return `${moved} ${say(createRng(seed, 'heat').pick(HEAT_LINES[key]))}`;
 }
 
 /* ---- Between two birds. ---- */
@@ -1317,5 +1364,11 @@ export function nextLine(strike, people, seed) {
   else if (list.some((p) => p.health === 'dead')) key = 'half';
   else if (list.some((p) => p.captured)) key = 'kept';
   else if (key !== 'shot' && key !== 'vehicle' && nearest !== undefined && nearest < 14) key = 'near';
-  return rng.pick(NEXT[key] ?? NEXT.ground);
+  return say(rng.pick(NEXT[key] ?? NEXT.ground));
 }
+
+/* The rest of the raw text, for src/i18n/catalogue.js. */
+export const MORE = Object.freeze({
+  closings: CLOSINGS, next: NEXT, sameMoney: SAME_MONEY, vehicles: VEHICLE_ROW, levels: LEVEL_WORDS,
+  washer: { ...WASHER, asks: [ASKS] },
+});

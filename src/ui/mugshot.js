@@ -3,10 +3,14 @@
  * height lines, flash on, looking straight at the camera. Drawn here, since
  * nobody was willing to pose.
  *
- *   washerMugshot() -> SVG element, 3:2, sized by whoever holds it
+ *   washerMugshot() -> SVG element, 3:2, sized by whoever holds it. Its name
+ *                      for whoever cannot see it is in the language of the
+ *                      moment
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
+
+import { say } from '../i18n/index.js';
 
 const LINES = [22, 42, 62, 82, 102, 122].map((y, i) => (
   `<path d="M0 ${y}H180" stroke="#5f5a50" stroke-width="${i % 2 ? 0.5 : 1}"/>`
@@ -48,7 +52,7 @@ export function washerMugshot() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 180 120');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', 'Police photograph of a washing machine');
+  svg.setAttribute('aria-label', say('Police photograph of a washing machine'));
   svg.innerHTML = PICTURE.replaceAll('ID-', `mug${copies}-`);
   return svg;
 }

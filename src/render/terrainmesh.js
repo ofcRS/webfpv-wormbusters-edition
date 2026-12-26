@@ -5,6 +5,11 @@
  * INTERFACE (docs/interfaces.md, "Terrain meshes")
  *
  *   buildTerrainMeshes(terrain) -> THREE.Group      userData.seed is set
+ *   terrainMeshSteps(terrain)      the same as a generator: it yields between
+ *                                  parts, a few milliseconds of work each,
+ *                                  and returns the group. What it yields is
+ *                                  a texture worth sending to the graphics
+ *                                  card ahead of time, or nothing
  *
  * terrain is generateTerrain's data (src/world/terrain.js), in the physics
  * frame; every position is converted through src/render/frame.js. The group
@@ -30,7 +35,7 @@
  */
 
 import * as THREE from 'three';
-import { buildGroundGeometries } from './groundmesh.js';
+import { groundSteps } from './groundmesh.js';
 import { createGroundMaterial } from './groundmaterial.js';
 import { paintCover } from './groundtexture.js';
 import { buildRoadMesh } from './roadmesh.js';
@@ -51,15 +56,31 @@ function createHook(onDraw) {
 }
 
 export function buildTerrainMeshes(terrain) {
+  const steps = terrainMeshSteps(terrain);
+  for (;;) {
+    const { done, value } = steps.next();
+    if (done) return value;
+  }
+}
+
+export function* terrainMeshSteps(terrain) {
   const group = new THREE.Group();
   group.userData.seed = terrain.seed;
   const cover = paintCover(terrain);
+  yield cover;
   const weeds = buildWeeds(terrain, cover.image);
+  yield;
   const ground = createGroundMaterial(terrain, cover);
-  for (const geometry of buildGroundGeometries(terrain)) group.add(new THREE.Mesh(geometry, ground));
+  yield ground.map;
+  for (const geometry of groundSteps(terrain)) {
+    group.add(new THREE.Mesh(geometry, ground));
+    yield;
+  }
   const roads = buildRoadMesh(terrain);
   if (roads) group.add(roads);
+  yield;
   const trees = buildTrees(terrain.trees, terrain.seed);
+  yield;
   group.add(...trees.meshes, ...weeds.meshes, ...buildHouseMeshes(terrain.houses, terrain.seed));
   group.add(createHook((camera) => {
     trees.follow(camera);

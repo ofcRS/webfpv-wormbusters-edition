@@ -16,6 +16,9 @@
  *                             he watches, or null
  *                       near  metres to the camera: far off, the eyes and
  *                             the lids are not drawn
+ *     restart(),      the next pose is taken at once instead of moved into; call
+ *                     it with dt 0 then. A rifle he had let go of stays where
+ *                     it lies, if he has let go of it in that pose too
  *     mouth(out),     where his breath comes from, in the group's frame
  *     muzzle(out),    the rifle's muzzle, in the group's frame
  *   }
@@ -264,6 +267,10 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
       const hurt = person.health === 'dead' ? 0.34 : person.health === 'wounded' ? 0.24 : 0;
       blood += (hurt - blood) * (dt > 0 ? 1 - Math.exp(-dt * 2) : 1);
       stain.value.set(blood, person.health === 'dead' ? 0.25 : 0);
+    },
+
+    restart() {
+      current = null;
     },
 
     mouth(out) {

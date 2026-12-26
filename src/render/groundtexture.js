@@ -36,11 +36,12 @@ const DETAIL_PIXELS = 512;
 const v = new THREE.Vector3();
 
 /* A canvas whose drawing units are Three.js x and z metres. */
-function mapCanvas(pixels, size) {
+function mapCanvas(pixels, size, { read = false } = {}) {
   const canvas = document.createElement('canvas');
   canvas.width = pixels;
   canvas.height = pixels;
-  const ctx = canvas.getContext('2d');
+  /* One that is read back is kept off the graphics card, which is slow to answer. */
+  const ctx = canvas.getContext('2d', { willReadFrequently: read });
   const scale = pixels / size;
   ctx.setTransform(scale, 0, 0, scale, pixels / 2, pixels / 2);
   ctx.lineJoin = 'round';
@@ -103,9 +104,11 @@ function blotchCanvas(seed, pixels, lattice) {
   canvas.height = pixels;
   const ctx = canvas.getContext('2d');
   const image = ctx.createImageData(pixels, pixels);
+  const broad = tileNoise(seed, pixels / lattice);
+  const mottle = tileNoise(seed + 1, (pixels * 4) / lattice);
   for (let y = 0; y < pixels; y += 1) {
     for (let x = 0; x < pixels; x += 1) {
-      const n = 0.65 * tileNoise(seed, x / lattice, y / lattice, pixels / lattice) + 0.35 * tileNoise(seed + 1, (x * 4) / lattice, (y * 4) / lattice, (pixels * 4) / lattice);
+      const n = 0.65 * broad(x / lattice, y / lattice) + 0.35 * mottle((x * 4) / lattice, (y * 4) / lattice);
       const g = Math.round(255 * Math.min(1, Math.max(0, 0.5 + (n - 0.5) * 1.6)));
       const i = (y * pixels + x) * 4;
       image.data[i] = g; image.data[i + 1] = g; image.data[i + 2] = g; image.data[i + 3] = 255;
@@ -180,7 +183,9 @@ export function paintGroundMap(terrain) {
 
   /* Broad stains across field boundaries, then a finer mottle. */
   ctx.save();
-  ctx.imageSmoothingQuality = 'high';
+  /* Smoother than this takes the graphics card half a second and cannot be told
+   * apart: the blotches are soft already. */
+  ctx.imageSmoothingQuality = 'low';
   ctx.globalCompositeOperation = 'soft-light';
   ctx.globalAlpha = 0.42;
   ctx.drawImage(blotchCanvas(rng.next(), 256, 32), -half, -half, size, size);
@@ -324,7 +329,7 @@ export function paintCover(terrain) {
   const size = terrain.size;
   const half = size / 2;
   const rng = createRng(terrain.seed, 'snow-cover');
-  const { canvas, ctx } = mapCanvas(COVER_PIXELS, size);
+  const { canvas, ctx } = mapCanvas(COVER_PIXELS, size, { read: true });
   const rgb = ([r, g, b]) => `rgb(${r},${g},${b})`;
   ctx.fillStyle = rgb(COVER.fallow);
   ctx.fillRect(-half, -half, size, size);
@@ -426,18 +431,29 @@ export function paintCover(terrain) {
   return texture;
 }
 
-/* Value noise that repeats every `period` lattice cells. */
-function tileNoise(seed, x, y, period) {
-  const fx = Math.floor(x);
-  const fy = Math.floor(y);
-  const tx = x - fx;
-  const ty = y - fy;
-  const sx = tx * tx * (3 - 2 * tx);
-  const sy = ty * ty * (3 - 2 * ty);
-  const at = (i, j) => hash2(seed, ((i % period) + period) % period, ((j % period) + period) % period) / 4294967296;
-  const top = at(fx, fy) + (at(fx + 1, fy) - at(fx, fy)) * sx;
-  const bottom = at(fx, fy + 1) + (at(fx + 1, fy + 1) - at(fx, fy + 1)) * sx;
-  return top + (bottom - top) * sy;
+/* Value noise that repeats every `period` lattice cells, as a function of
+ * x, y >= 0. The lattice is hashed once and then only looked up: a texture asks
+ * for the same few corners over and over. */
+function tileNoise(seed, period) {
+  const corner = new Float64Array(period * period);
+  for (let j = 0; j < period; j += 1) {
+    for (let i = 0; i < period; i += 1) corner[j * period + i] = hash2(seed, i, j) / 4294967296;
+  }
+  return (x, y) => {
+    const fx = Math.floor(x);
+    const fy = Math.floor(y);
+    const tx = x - fx;
+    const ty = y - fy;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sy = ty * ty * (3 - 2 * ty);
+    const i = fx % period;
+    const right = (fx + 1) % period;
+    const row = (fy % period) * period;
+    const next = ((fy + 1) % period) * period;
+    const top = corner[row + i] + (corner[row + right] - corner[row + i]) * sx;
+    const bottom = corner[next + i] + (corner[next + right] - corner[next + i]) * sx;
+    return top + (bottom - top) * sy;
+  };
 }
 
 export function paintDetail(seed) {
@@ -446,21 +462,28 @@ export function paintDetail(seed) {
   const s1 = rng.next();
   const s2 = rng.next();
   const data = new Uint8Array(n * n * 4);
+  const fine4 = tileNoise(s1, n / 4);
+  const fine16 = tileNoise(s1 + 7, n / 16);
+  const patch16 = tileNoise(s2, n / 16);
+  const patch64 = tileNoise(s2 + 3, n / 64);
+  const clod8 = tileNoise(s2 + 11, n / 8);
+  const tuft5 = tileNoise(s1 + 31, Math.round(n / 5));
+  const tuft32 = tileNoise(s1 + 37, n / 32);
   for (let y = 0; y < n; y += 1) {
     for (let x = 0; x < n; x += 1) {
       /* R: clods and tufts, a few centimetres to half a metre when the
        * tile is 7 m. G: patches, for the same tile laid much larger. */
       const speck = hash2(s1, x, y) / 4294967296;
-      const fine = 0.3 * speck + 0.35 * tileNoise(s1, x / 4, y / 4, n / 4) + 0.35 * tileNoise(s1 + 7, x / 16, y / 16, n / 16);
-      const patch = 0.5 * tileNoise(s2, x / 16, y / 16, n / 16) + 0.5 * tileNoise(s2 + 3, x / 64, y / 64, n / 64);
+      const fine = 0.3 * speck + 0.35 * fine4(x / 4, y / 4) + 0.35 * fine16(x / 16, y / 16);
+      const patch = 0.5 * patch16(x / 16, y / 16) + 0.5 * patch64(x / 64, y / 64);
       const i = (y * n + x) * 4;
       data[i] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + (fine - 0.5) * 1.9)));
       data[i + 1] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + (patch - 0.5) * 2.1)));
       /* B: scattered clods and stones, a hand across. */
-      const clod = tileNoise(s2 + 11, x / 8, y / 8, n / 8) * (0.7 + 0.3 * speck);
+      const clod = clod8(x / 8, y / 8) * (0.7 + 0.3 * speck);
       data[i + 2] = Math.round(255 * Math.min(1, Math.max(0, (clod - 0.66) / 0.1)));
       /* A: tufts, sharper than R, for weeds through the snow. */
-      const tuft = 0.6 * tileNoise(s1 + 31, x / 5, y / 5, Math.round(n / 5)) + 0.4 * tileNoise(s1 + 37, x / 32, y / 32, n / 32);
+      const tuft = 0.6 * tuft5(x / 5, y / 5) + 0.4 * tuft32(x / 32, y / 32);
       data[i + 3] = Math.round(255 * Math.min(1, Math.max(0, 0.5 + (tuft - 0.5) * 2)));
     }
   }

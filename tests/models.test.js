@@ -14,7 +14,7 @@ import * as vendored from '../vendor/three/three.module.min.js';
 import { fixtureTerrain } from './fixtures/terrain.js';
 
 mock.module('three', () => vendored);
-const { MODEL_NAMES, parseGlb, loadModels, model, joinPieces } = await import('../src/render/models.js');
+const { MODEL_NAMES, FIRST_MODELS, parseGlb, loadModels, model, joinPieces } = await import('../src/render/models.js');
 const { placeHunt } = await import('../src/targets/hunt.js');
 const { buildSoldierParts } = await import('../src/render/soldierparts.js');
 const { createWasherMesh } = await import('../src/render/washermesh.js');
@@ -216,4 +216,8 @@ test('litter lies by the men, off their way, and always the same', async () => {
   const hunt = placeHunt(terrain, 1, { kind: 'field' });
   expect(createLitter(terrain, hunt, 1).group.children.length).toBe(1);
   expect(createLitter(terrain, { people: [] }, 1).group.children.length).toBe(0);
+});
+
+test('the vehicles are the only thing the first order does not wait for', () => {
+  expect(MODEL_NAMES.filter((name) => !FIRST_MODELS.includes(name))).toEqual(['t72b3', 'btr82a', 'uaz452', 'moto']);
 });

@@ -3,9 +3,10 @@
 The map of the modules and the rules between them. Every file repeats its
 own interface in its header comment, in more detail; where the two disagree,
 the header is right and this page is a bug. The game design is in
-`docs/superpowers/specs/2026-12-24-hunt-design.md` and, for the ladder, help
-and pace, `2026-12-25-gentle-start-design.md`; `docs/design-notes.md` says why
-and what of it is not built.
+`docs/superpowers/specs/2026-12-24-hunt-design.md`, for the ladder, help and
+pace `2026-12-25-gentle-start-design.md`, and for switches, night vision, the
+replay and the languages `2026-12-26-controls-night-languages-replay-design.md`;
+`docs/design-notes.md` says why and what of it is not built.
 
 ## Rules
 
@@ -27,12 +28,16 @@ and what of it is not built.
   `src/util/rng.js`.
 - `main.js` wires modules, owns the screen and the clock, and holds no game
   rules.
+- **Every word on the screen goes through `say()`** (`src/i18n/index.js`), as a
+  whole English sentence in single quotes. `tests/i18n.test.js` holds the rest.
 - **Every person is invented.** No real names, faces, units or insignia, in
-  words, models or images.
+  words, models or images. The one exception is the flag beside the Russian
+  language (`src/ui/flags.js`), which the owner chose.
 
 ## The data flow
 
-    once: loadModels()                             the Blender models
+    once: loadModels(FIRST_MODELS)                 the Blender models; the vehicles follow by themselves,
+                                                   and a sortie that has one waits for them
 
     level = levelById(id), or openLevel(heat, seed, { pace })
     seed  = level.seed
@@ -47,19 +52,32 @@ and what of it is not built.
       flight.spawn(mission.launch, { air: mission.launch.air })  the first bird
 
     every frame, in main.js
+      input.sample(dt) -> sticks; switches.sample(screen, bird) -> what was flipped
       flight.advance(steps, sticks, onContact)     while flying
-      flight.coast(steps)                          in 'spotter' and 'next'
+      huntScene.record(flight)                     after it, for the replay
+      huntScene.play(dt)                           while the replay runs, and then the world stands still
+      flight.coast(steps)                          in 'spotter' and 'next' otherwise
       people.takeEvents()                          -> notices, shots, sound
       mission.dispatch({ type: 'frame', time, telemetry })
       the screen follows mission.state
-      camera: poseFpvCamera with telemetry.cameraTilt, or poseSpotter for the second drone
+      camera: poseFpvCamera with telemetry.cameraTilt, or spotterAim.pose for the second drone
       huntScene.update, osd.update, audio.update
       guide.update -> cue; coach.update, guideLayer.update(cue)   while flying
       videoLook.render
 
-`startSortie(level, { kind })` runs the top block. A retry calls it with the
+`startSortie(level, { kind, go })` runs the top block; `go` flies at once. With
+the seed in hand (a retry, another pace) it is done when the call returns.
+Another map is built by `buildSortie`, some 12 ms of work at the end of every
+frame, so that a click never stops the page: the order shows after a frame or
+two, and until `adopt` puts the new sortie in place everything still belongs to
+the last one. `window.game.building` is true meanwhile, FLY pressed early waits
+for it, and another choice drops it. Do not add slow work to one step of it:
+yield between the parts.
+
+A retry calls it with the
 same level, which gives the same men in the same places. The next bird calls
-only `flight.spawn(mission.launch, { keepWorld: true, air })`: the men and the
+only `flight.spawn(mission.launch, { keepWorld: true, air })` and
+`huntScene.newBird()`: the men and the
 vehicle go on from where they are. `main.js` does that whenever the mission
 says `flying` with a bird that has not been put out yet, so quick pace, where
 the mission goes on by itself, and real pace are the same rule.
@@ -74,9 +92,11 @@ where they are drawn. Nobody else calls `people.step`.
 ## Screens and keys: `src/main.js`
 
 Screens are the mission's states (`briefing`, `flying`, `impact`, `spotter`,
-`next`, `result`) plus `loading`, `paused` and `calibrate`. The world goes on
-in `flying`, `spotter` and `next`; it stands still during `impact`, so that
-the spotter's view opens on the blast.
+`next`, `result`) plus `loading`, `paused`, `calibrate` and `switches`, which
+goes back to the pause menu or the order, wherever it was opened. A radio that was
+flying and is gone pauses the flight, and the sheet says why. The world goes
+on in `flying`, `spotter` and `next`; it stands still during `impact` and while
+the spotter's view shows the hit from a moment before.
 
 | Key | Where | Does |
 |---|---|---|
@@ -85,20 +105,24 @@ the spotter's view opens on the blast.
 | flight keys, Enter, Space, a click | spotter | on to the next bird, quick pace only |
 | F | flying | sets the warhead off |
 | E | flying | accepts the surrender of the nearest man with his hands up |
-| T | flying, spotter, next | thermal picture |
+| T, N | flying, spotter, next | thermal picture, night vision; each back to day |
 | M | flying, paused | the next flight mode, through `settings` |
 | Space | flying | arm, disarm; nothing for a bird that started in the air |
 | R | flying, paused | gives this bird up |
 | R | next | ends the hunt |
-| Esc | flying, paused, calibrate | pause and back |
+| Esc | flying, paused, calibrate, switches | pause and back |
+
+The radio's switches do the same things through the same functions (`SWITCHED`
+in `main.js`, `src/input/switches.js` below).
 
 The flight keys are in `src/input/keyboard.js`. They count only while
 `flying`, but one held down through a pause or a lost bird goes on counting
 afterwards; the keyboard throttle keeps its place through a pause, is cut when a
 bird is parked and set to hover when one starts in the air. In the browser
 console `window.game` has `sim`, `flight`, `telemetry`, `view`, `audio`,
-`thermal`, `settings`, `progress`, `level`, `cue`, `waiting`, `mission`, `terrain`,
-`hunt`, `people`, `screen`, `seed`, `startLevel(id)` and
+`thermal`, `settings`, `progress`, `switches`, `level`, `cue`, `waiting`,
+`building` (another sortie is on its way), `picture`, `replaying`, `mission`,
+`terrain`, `hunt`, `people`, `screen`, `seed`, `startLevel(id)` and
 `startMission(seed, { kind })`, which is an open hunt.
 `scripts/browser-check.js` uses it.
 
@@ -120,6 +144,8 @@ open hunt at real pace has `men: null` and is the hunt with nothing turned.
 `birds` may be Infinity. `launch.glide`: every bird starts at just the height
 from which the up arrow alone comes down on the target (`plan.js`). An open hunt from `?seed=` does not touch `current`.
 `lock` is for a flight mode that does not exist yet; main.js hands the guide 0.
+`light` is null, 'evening' or, from heat 1 on in about one open hunt of three,
+'night'; the seed decides, and the ten sorties never have it.
 
 ## Help: `src/mission/guide.js`, `src/ui/guide.js`, `src/ui/coach.js`
 
@@ -141,8 +167,12 @@ lessons back, except the key that sets the warhead off, and `view.quiet` keeps
 the operator's line away while a prompt or a notice is up. `now` also carries
 `waiting`, `lost` (birds so far), `bearing` of the arrow, `astray`, `last` and
 `approach`, which is `approachOf(telemetry, target)`: when and by how much the
-bird will pass him if nobody touches anything. Height is taught only when it
-is the height that is wrong, turning only when he is not ahead. Both layers and the
+bird will pass him if nobody touches anything, and `above` (metres over the
+ground) and `climb`: a radio pilot who hangs above 40 m is told once where down is. Height is taught only when it
+is the height that is wrong, turning only when he is not ahead. With the radio
+flying and `switches` in `now`, a prompt names the switch instead of the key;
+`used(action)` says that one was used. `dark` offers the thermal picture, `blind`
+(night, and the day camera on) night vision. Both layers and the
 display need `setPicture(videoLook.picture)` whenever it changes.
 
 ## Terrain: `src/world/terrain.js`
@@ -220,6 +250,9 @@ craters, carve, launch).
 ## Terrain meshes: `src/render/terrainmesh.js`
 
     buildTerrainMeshes(terrain) -> THREE.Group      // userData.seed is set
+    terrainMeshSteps(terrain)                       // the same, as a generator that stops
+                                                    // between parts; it yields a texture when
+                                                    // one is ready to be sent, and returns the group
 
 Static: nothing has to call into it per frame. Trees swap between geometry
 and cards and weeds are planted round the camera from a hook that runs when
@@ -236,15 +269,22 @@ map. Weeds are not solid. Trees are drawn as wood that fills their collision
 capsule (`treeshape.js`).
 
 Sky, fog and light belong to `src/render/scene.js` and `src/render/sky.js`.
-`pickSky(seed)` chooses flat white, dark lead or a low yellow evening. The
+`pickSky(seed)` chooses flat white, dark lead or a low yellow evening;
+`skyFor(seed, light)` gives a sortie the one it asks for, and `SKIES.night` is
+only ever had that way. `lightLevel.value` is 1 by day and a few hundredths at
+night. Lambert materials go dark by themselves; whatever is drawn without lights
+has to be told: `dimUnlit(material)` for a `MeshBasicMaterial`, `lightLevel` as
+a uniform for a `ShaderMaterial`. The
 fog is `THREE.FogExp2`: an object keeps `exp(-(FOG_DENSITY * d)^2)` of its
 own colour at distance d. `FOG_DENSITY` is 0.001, so `FOG_NEAR` (5 % gone)
 is about 230 m and `FOG_FAR` (99 % gone) about 2150 m. A custom
 `ShaderMaterial` needs `fog: true` and the fog chunks.
 
-    view.setWorld(terrainGroup, movers, { seed })   // movers: one group or an array
+    view.setWorld(terrainGroup, movers, { seed, light })   // movers: one group or an array; light: level.light
 
-swaps in a new hunt, disposes the old one and sets the sky.
+swaps in a new hunt and sets the sky. What is in both worlds stays. The old one
+is kept until `view.tidy()`, which `main.js` calls once the new one has been
+drawn: freed earlier, its shaders would be thrown away and compiled again.
 
 ## The hunt: `src/targets/hunt.js`
 
@@ -377,6 +417,11 @@ without going off. Then `impact` for 1 s, `spotter` for 6 s, and `next` if a
 man is left and a bird is, else `result`. When the last man dies or is
 captured while a bird is up or waiting, the hunt ends at once.
 
+A strike with something to see is shown from `REPLAY.lead` (1.2 s) before it, and
+`spotter` lasts that much longer at both paces: `lastStrike.replay` is
+`{ lead, seconds }`, or null for a bird shot down, given up or flown off, for
+one that flew under 0.3 s, and at quick pace for one that hit nobody and nothing.
+
 In quick pace there is no `next`: `impact` (0.25 s), `spotter` (2.5 s after a
 hit on somebody, 0.9 s after a miss), and `flying` again by itself, with
 `mission.launch` already the new one. The washing machine goes when it is
@@ -384,7 +429,7 @@ struck or the warhead goes off within 6 m of it, which is where the F prompt
 comes up. A bird more than 150 m up, or more than 100 m past the map edge, for
 3 s has flown off: it is lost without a bang, and the next one is up.
 
-    strike = { bird, kind, impactSpeed, casualties, where, verdict, cause, nearest }
+    strike = { bird, kind, impactSpeed, casualties, where, verdict, cause, nearest, replay }
              // kind: a contact kind, 'left' for a bird given up, or 'strayed'
     result = { outcome, kind, vehicle, birdsUsed, birdsTotal, target?, flightTime, distance, people, strikes, ledger, line }
              // outcome: 'cleared' | 'partial' | 'nothing' | 'abandoned'
@@ -416,7 +461,21 @@ whole ones on the map in `tests/fixtures/terrain.js`.
       shot(event, drone),                    // a person event of type 'shot'
       strike(contact, strike),               // the contact and mission.lastStrike
       setThermal(on),
+      newBird(), record(flight, contact?),   // for the replay: see below
+      holding, startReplay(aspect), replaying, play(dt), endReplay(),
     }
+
+**The hit from a moment before.** `record` is called after every
+`flight.advance`, and once more with the contact event before the mission hears
+of it, while the men are still as they were. `strike` then holds back everything
+it would show (`holding`), and nobody may tell: main.js leaves
+`people.takeEvents()` alone until then. `startReplay` opens the spotter's view
+with the bird on its way in; `play(dt)` returns true in the one frame that gets
+to the contact, in which blast, wreck and blood appear and the world goes on.
+`endReplay()` is for whoever does not wait. `replay.js` keeps the last two
+seconds in fixed buffers, `replaycam.js` finds the place to look from,
+`dronemesh.js` is the bird as seen from outside. `tracks.js` must go on growing
+at the end only: the replay hides what was not there yet.
 
 It decides which effect belongs to which event and puts together:
 
@@ -429,7 +488,7 @@ It decides which effect belongs to which event and puts together:
 | `littermesh.js` | `createLitter(terrain, hunt)` -> `{ group }`: what the men have put down where they start |
 | `models.js` | `loadModels()` once at boot; `model(name)` -> `{ nodes }` or null; `joinPieces` |
 | `tracks.js` | `createTracks(terrain, hunt)` -> `{ group, update(list, vehiclePoses) }` |
-| `effects.js` | `createEffects(terrain)` -> `{ group, blast, blood, shot, burn, setThermal, update(dt, camera) }`, made of `particles.js` and `marks.js` |
+| `effects.js` | `createEffects(terrain)` -> `{ group, blast, blood, shot, burn, setThermal, update(dt, camera) }`, made of `particles.js` and `marks.js`; `blast(pos, { size, ground, clears, near })`, with `near` for a camera close by: less flash and less smoke, so that what was hit can be seen |
 | `meshkit.js` | the tool the men and the vehicles are built with |
 
 The models are `assets/models/*.glb`, made by `branding/models/*.py` in
@@ -440,7 +499,8 @@ truck exists only in code.
 
 `src/render/spottercam.js`: `poseSpotter(camera, focus, t)` looks down on a
 point; `focus.view` is how many metres of ground it closes in to.
-`createSpotterAim()` chooses both: the body, close, with whoever is beside
+`createSpotterAim()` -> `{ begin(focus, wentOff, thing, replay), pose(camera, list, dt, paper) }`
+goes through the replay, rises from it without a cut and then chooses both: the body, close, with whoever is beside
 it; the washing machine, from nearer and from low; with nobody dead, or once the slip for the next bird is out, the hole
 drawn towards the nearest man who can still move. The slip covers the lower
 part of the picture, so everything is then held higher in it.
@@ -452,17 +512,24 @@ part of the picture, so everything is then held higher in it.
 Everything under a marked object is drawn with a heat material while thermal
 is on, in values far above daylight; the video pass knows hot from cold by
 that alone. A mesh may carry `userData.heat`, a factor on `heatFn`'s answer.
-`thermal.setOn`, `videoLook.setThermal`, `huntScene.setThermal` and
-`osd.setPicture` have to be called together; `toggleThermal` in `main.js`
-does it.
+
+## Day, thermal, night: `src/render/picture.js`
+
+    createPicture({ thermal, videoLook, onChange }) -> { name, set(name), toggle(name), begin(scene, { light, same }) }
+
+One picture at a time, `'day' | 'thermal' | 'night'`, for T, N, the switches and
+the start of a sortie alike. It calls `thermal.setOn`, `videoLook.setPicture` and
+`huntScene.setThermal` together; nobody else does. `begin` decides what a sortie
+starts with: a retry keeps the picture, a night starts with night vision unless
+the thermal one is on, a day with neither.
 
 ## Video look: `src/render/videolook.js`
 
     createVideoLook(renderer) -> {
-      render(scene, camera, timeSeconds),
+      render(scene, camera, timeSeconds, still) -> bool,  // still: keep the last picture; true if the scene was drawn
       setStatic(amount),        // 0..1; 1 is snow
       setLink(quality),         // 1 strong .. 0 about to go; always short of static
-      setThermal(on),           // white-hot; drawn through the look even if it is off
+      setPicture(name),         // 'day' | 'thermal' | 'night'; the last two are drawn through the look even if it is off
       setSize(width, height),   // CSS pixels
       setEnabled(on),           // false: a clean picture; static at 1 is still drawn
       setLetterbox(on),         // true: a centred 4:3 frame
@@ -479,7 +546,9 @@ does it.
 
 All synthesised. Browsers start sound only from a key or a click, so `unlock`
 is called on every one; before it nothing exists and every call does
-nothing. `play` names: `arm`, `blast`, `spotterBlast`, `shot`, `droneHit`,
+nothing. A switch on the radio is neither, so whoever touches nothing else hears
+nothing. `play` names: `arm`, `blast`, `spotterBlast` (`{ distance }`: nearer
+after a replay), `shot`, `droneHit`,
 `surrender`, `notice`, `lock`, `cleared`, `report`. The `result` screen starts
 `report` by itself. `near` is called every frame while flying with the metres
 to the target, for the ticks of the search, or null for silence. `sound.js` is the arithmetic, tested under Bun.
@@ -489,17 +558,21 @@ to the target, for the ticks of the search, or null for silence. `sound.js` is t
     createOsd(container) -> { update(telemetry), setVisible(on), setPicture({ barrel, letterbox }) }
 
 What it says is decided in `osdformat.js` and `horizon.js` (pure, tested).
-What is shouted goes under the crosshair in acro and to the bottom edge on the
-spotter's view. Where the drone levels itself it goes into the half of the
+The state of the warhead and the warnings (throttle, NOT CALIBRATED, contacts) are
+in the top rows in every mode, and in the air a notice goes before a warning. That
+the sticks are not calibrated is said until the bird is armed and for its first five
+seconds. What is shouted goes under the crosshair in acro and to the bottom edge on
+the spotter's view. Where the drone levels itself it goes into the half of the
 picture he is not in: `shoutLow`, which `shoutLowAt` decides. The horizon line
-gives way to words. The font (`osdfont.js`) has Latin and Cyrillic capitals. A hidden `.readout`
+gives way to words. The font (`osdfont.js`) has Latin and Cyrillic capitals, the Ukrainian ones too. A hidden `.readout`
 element mirrors the text for `scripts/browser-check.js`. Which single warning
 is up comes from `src/ui/notices.js`:
 
-    createNotices() -> { push(event, time), current(time, waiting), clear() }
+    createNotices() -> { push(event, time), current(time, waiting, caps), clear() }
 
 A surrender is two steps: his words for 1.4 s, then the choice of keys for as
-long as he stands there. Besides the men's events, `main.js` pushes
+long as he stands there, or of switches: `caps` is `handsCaps(switches)` of
+`src/ui/switches.js`. Besides the men's events, `main.js` pushes
 `captured`, `stopped` (the washing machine) and `strayed`.
 
 Telemetry is one reused object; do not keep references to it:
@@ -521,19 +594,27 @@ Telemetry is one reused object; do not keep references to it:
 | `lastContact` | latest contact event or null |
 | `bird`, `birds` | this bird's number and how many there are |
 | `link` | 0..1, `linkQuality` |
-| `thermal`, `spotter` | the white-hot picture; the second drone's display instead of this one's |
+| `picture`, `thermal` | 'day', 'thermal' or 'night'; and whether it is the second |
+| `spotter` | the second drone's display instead of this one's |
+| `replaying` | its picture is still from before the hit: REPLAY, and not yet SPENT |
 | `notice` | `{ text, sub }` or null: the warning, and what was shouted |
 | `shoutLow` | the shouted words go to the foot of the picture |
 
 ## Paper: start, order, next bird, report
 
-    createStart(container, settings) -> { show({ mission, terrain, seed, level, levels, progress, onLaunch, onPick }), hide() }
+    createStart(container, settings, { switches, radio }) -> { show({ mission, terrain, seed, level, levels, progress, onLaunch, onPick }), hide(), update() }
     createNextBird(container) -> { show({ mission, people, seed, onLaunch, onAbandon }), hide() }
     createResult(container)   -> { show({ result, seed, level, next, offerSkip, heat, done, again, onNext, onRetry, onSkip }), press(code), hide() }
-    createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings) -> { show({ device, pace }), hide() }
+    createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings, { switches }) -> { show({ device, pace, lost }), update(device), hide() }
 
-`container` is `#screens`. `dom.js` has `el` and `makeScreen`; the look is in
-`styles.css`. A ladder sortie in quick pace gets a slip beside the live
+`container` is `#screens`. `dom.js` has `el`, `makeScreen` and `said`; the look is
+in `styles.css`. `switches` is a function that makes the line about the radio's
+switches (`createSwitchLine`), called once for every sheet that has it. `radio`
+is `createSwitches`' own object: the keys on an order are named by the switches that
+are set, and `update()`, every frame while the order is shown, keeps them right.
+`device` is `input.device`; `lost` says that the radio went away in the air, until
+`update` is handed one again. `flags.js` is the row with the three languages. A sheet too
+high for the window is drawn smaller, down to 0.78, before it scrolls. A ladder sortie in quick pace gets a slip beside the live
 picture; the open hunt, and any sortie at real pace, gets the whole order with
 its map (`briefing.js`), which reads only `mission.launch`, `targetArea`,
 `brief` and `birds`, never the hunt, so it cannot give anyone away.
@@ -550,7 +631,8 @@ that does not load is replaced by the words "No photograph".
 
     createSettings(storage) -> { values, set(patch), subscribe(fn), radio(calibrated) }
     values = { videoLook, letterbox, cameraTiltDeg, sound,
-               flight: 'angle' | 'acro', help: 'auto' | 'always' | 'off', pace: 'quick' | 'real' }
+               flight: 'angle' | 'acro', help: 'auto' | 'always' | 'off', pace: 'quick' | 'real',
+               lang: 'en' | 'uk' | 'ru' }
 
 They reach the modules through one `settings.subscribe` block in `main.js`.
 Flight and help change in the air; the pace of a sortie is fixed when it is
@@ -560,9 +642,28 @@ the table. `radio(true)` makes `acro` the mode of a player who never chose.
 more once the bird's controls have been touched: a radio that only lies on the
 desk changes nothing, and nothing changes in the air.
 
+## Languages: `src/i18n/`
+
+    say(text, values), count(n, one, many, values), term(text), mark(text), number(n, digits)
+    lang(), setLang(code), onLang(fn), LANGS
+
+The English sentence is the key; `uk.js` and `ru.js` are plain tables, and what
+one lacks is shown in English. `settings.lang` is the choice, and `createSettings`
+the only caller of `setLang`; a player who has not chosen gets the browser's
+language. Whatever is written once listens with `onLang` or is made with `said`,
+so a change shows at once on any screen and changes nothing else. The same seed
+picks the same line in every language: `mission` and `guide` keep their lines in
+English, and they are said where they are shown. The men shout in Russian in all
+three.
+
+`bun src/i18n/catalogue.js` lists everything the game can say with its limits,
+`bun src/i18n/catalogue.js uk` what a table still lacks, and
+`bun src/i18n/catalogue.js check uk` what is wrong with it. It reads `say()` calls
+out of the source, so the key has to be a literal in single quotes.
+
 ## Input: `src/input/input.js`
 
-    createInput() -> { sample(dt), source, touched, device, rawAxes(), setMapping(m), release(),
+    createInput() -> { sample(dt), source, touched, device, stickAxes, rawAxes(), setMapping(m), release(),
                        clear({ air }), setGentle(on), setAssisted(on) }
 
 `touched`: a flight key or a stick has been used since the last `clear`. A key
@@ -572,7 +673,34 @@ but do not forget which keys are down.
 `setGentle` slows the throttle and yaw keys and is on in `angle`. After
 `clear({ air: true })` the throttle is at hover, and a radio's stick takes over
 once it has come up to meet it. `setAssisted` turns the throttle into a climb
-command; no flight mode reads it that way yet, and nothing calls it.
+command; no flight mode reads it that way yet, and nothing calls it. Only a stick
+makes the radio the thing that flies, never a switch; `stickAxes` are the raw axes
+they are on.
+
+## Switches: `src/input/switches.js`, `src/ui/switches.js`
+
+    createSwitches({ sticks }) -> { sample(screen, bird) -> { events, picture }, live(action), device,
+                       bindings, count, learn(action), learning, found, displaced,
+                       set(action, binding), clear(action), revision }
+    ACTIONS = detonate, thermal, night, prisoner, go, giveup     // bindings.js
+    binding = { input: 'axis' | 'button', index, at, momentary }
+
+`sample` is called once a frame on **every** screen, right after `input.sample`:
+that is how it knows which switches were left on. **A bird never goes off by
+itself**: an action fires on arriving at its place, and not until it has been
+seen elsewhere on this screen, with this bird, since the radio was plugged in.
+`events` are actions to carry out now. `picture` is asked for once per move by a
+switch that stays put, so the keyboard wins until it moves again. `go` waits
+`GO_AFTER` on a sheet that has just opened, as Enter does.
+
+`padreader.js` decides when to believe what the browser says of an axis,
+`switchlearn.js` finds the control somebody moves, `bindings.js` keeps them per
+device. EdgeTX sends channels 1 to 8 as axes and 9 to 32 as buttons 1 to 24; a
+switch no mix uses sends nothing, and the sheet says what to do about it.
+
+    createSwitchSheet(container, switches, { onClose }) -> { show(), hide(), update(), escape() }
+    createSwitchLine(switches, { onOpen }) -> { nodes, update() }
+    switchCap(switches, action), handsCaps(switches)      // their names on the display
 
 ## Physics, for anyone who needs more
 

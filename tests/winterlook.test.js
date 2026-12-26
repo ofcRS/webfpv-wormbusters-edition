@@ -137,7 +137,8 @@ test('the spotter hangs high over the focus and looks nearly straight down', () 
     expect(down.y).toBeLessThan(-0.95);
     const seen = simPosToThree(focus.x, focus.y, focus.z, new THREE.Vector3()).project(camera);
     expect(Math.hypot(seen.x, seen.y)).toBeLessThan(0.1);
-    expect(camera.fov).toBeLessThanOrEqual(last);
+    /* It hovers, so the picture breathes by a hair. */
+    expect(camera.fov).toBeLessThanOrEqual(last + 0.05);
     last = camera.fov;
     widest = Math.max(widest, camera.fov);
   }
@@ -155,5 +156,6 @@ test('the sky is one of the presets, always the same for a seed, and varies', ()
     expect(pickSky(seed)).toBe(pickSky(seed));
     seen.add(pickSky(seed));
   }
-  expect(seen).toEqual(new Set(Object.values(SKIES)));
+  /* The night is for a sortie to ask for (tests/night.test.js). */
+  expect(seen).toEqual(new Set([SKIES.white, SKIES.lead, SKIES.evening]));
 });

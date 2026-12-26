@@ -122,7 +122,7 @@ function cardTexture({ ratio, pieces }) {
   const canvas = document.createElement('canvas');
   canvas.width = wide * CARD_VIEWS;
   canvas.height = CARD_PIXELS;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.lineCap = 'round';
   const css = (c) => `#${c.getHexString()}`;
   const dark = css(bark.clone().multiplyScalar(0.85));

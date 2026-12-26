@@ -22,7 +22,13 @@
  * container is the #screens element.
  *
  *   reportChoices({ outcome, open, offerSkip, done }) -> [{ id, label, codes, key }]
- * is the pure part: which buttons, the first of them the big one.
+ * is the pure part: which buttons, the first of them the big one. label is
+ * English, marked for translation.
+ *
+ * LANGUAGE. The mission has written the files, the account and the last line
+ * into its result in the language of that moment. Here they are written once
+ * more from the same seed (dossier.js), so that a change of language changes
+ * the whole report.
  *
  * WHAT A FILE SHOWS depends on how it ended. Dead: everything, and what came
  * after. Captured: everything, and how he is getting on. Dead with his hands
@@ -35,24 +41,24 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen } from './dom.js';
-import { HANDS_UP, lostNote, washerFile, levelWords, heatLine } from '../mission/dossier.js';
+import { el, makeScreen, said } from './dom.js';
+import { HANDS_UP, makeFile, closing, lostNote, washerFile, levelWords, heatLine } from '../mission/dossier.js';
 import { washerMugshot } from './mugshot.js';
-import { FATE_STAMP, WASHER_STAMP, headline, howWords, strikeWords, clock, pad } from './words.js';
+import { fateStamp, washerStamp, kindWord, headline, howWords, strikeWords, clock, pad } from './words.js';
+import { say, count, mark, onLang } from '../i18n/index.js';
 
 const POCKETS = new URL('../../assets/pockets/', import.meta.url);
-const KIND = { field: 'field', treeline: 'tree line', trench: 'trench', moto: 'motorcycle', van: 'van', armour: 'armour', washer: 'appliance' };
 
 /* A cleared sortie goes on, a failed one is flown again; the open hunt
  * always goes on, there being nothing to finish. One that was cleared some
  * other day may be left as it is. */
 export function reportChoices({ outcome, open = false, offerSkip = false, done = false }) {
   if (outcome === 'cleared' || open) {
-    return [{ id: 'next', label: 'NEXT', codes: ['Enter'], key: 'ENTER' }, { id: 'retry', label: 'RETRY', codes: ['KeyR'], key: 'R' }];
+    return [{ id: 'next', label: mark('NEXT'), codes: ['Enter'], key: 'ENTER' }, { id: 'retry', label: mark('RETRY'), codes: ['KeyR'], key: 'R' }];
   }
-  const out = [{ id: 'retry', label: 'RETRY', codes: ['Enter', 'KeyR'], key: 'ENTER' }];
-  if (done) out.push({ id: 'next', label: 'NEXT', codes: ['KeyN'], key: 'N' });
-  else if (offerSkip) out.push({ id: 'skip', label: 'SKIP', codes: ['KeyN'], key: 'N' });
+  const out = [{ id: 'retry', label: mark('RETRY'), codes: ['Enter', 'KeyR'], key: 'ENTER' }];
+  if (done) out.push({ id: 'next', label: mark('NEXT'), codes: ['KeyN'], key: 'N' });
+  else if (offerSkip) out.push({ id: 'skip', label: mark('SKIP'), codes: ['KeyN'], key: 'N' });
   return out;
 }
 
@@ -69,51 +75,56 @@ function photograph(name, note) {
   return frame;
 }
 
+/* The questions of the form, and what is known. */
+const particulars = ({ region = '', family = '', before = '', reason = '', service = '' }) => [
+  [say('From'), region], [say('Family'), family], [say('Before'), before], [say('Signed for'), reason], [say('Service'), service],
+];
+
 function fileSheet(man, seed) {
-  const f = man.file;
+  const f = makeFile(seed, man.id);
   const flat = man.fate === 'dead' && man.surrendered;
   const known = man.fate === 'dead' || man.fate === 'captured';
   /* The family's kitchen table is only for the family of a dead man. */
   const photo = man.fate === 'dead' && !flat ? f.pocketImage : f.pocketPhoto;
   const sheet = el('article', { className: `paper file ${man.fate}` });
-  const stamp = flat ? [] : [el('span', { className: 'rubber' }, FATE_STAMP[man.fate])];
+  const stamp = flat ? [] : [el('span', { className: 'rubber' }, fateStamp(man.fate))];
 
   const left = el('div', { className: 'evidence' });
   if (known) {
     left.append(
-      photograph(photo, 'No photograph'),
-      el('h3', {}, photo === 'gift' ? 'Received by the family' : 'Pockets'),
+      photograph(photo, say('No photograph')),
+      el('h3', {}, photo === 'gift' ? say('Received by the family') : say('Pockets')),
       el('ul', {}, ...(photo === 'gift' ? [f.paid] : f.pocket).map((t) => el('li', {}, t))),
     );
-    if (photo === 'gift') left.append(el('h3', {}, 'Pockets'), el('ul', {}, ...f.pocket.slice(2).map((t) => el('li', {}, t))));
+    if (photo === 'gift') left.append(el('h3', {}, say('Pockets')), el('ul', {}, ...f.pocket.slice(2).map((t) => el('li', {}, t))));
   } else if (man.fate === 'wounded') {
-    left.append(photograph(f.pocketPhoto, 'No photograph'), el('h3', {}, 'Dropped'), el('ul', {}, el('li', {}, f.pocket[0])));
+    left.append(photograph(f.pocketPhoto, say('No photograph')), el('h3', {}, say('Dropped')), el('ul', {}, el('li', {}, f.pocket[0])));
   } else {
-    left.append(photograph(null, 'No photograph'), el('h3', {}, 'Pockets'), el('ul', {}, el('li', {}, 'With him.')));
+    left.append(photograph(null, say('No photograph')), el('h3', {}, say('Pockets')), el('ul', {}, el('li', {}, say('With him.'))));
   }
 
   const right = el('div', { className: 'particulars' });
   if (known) {
     right.append(
-      el('p', { className: 'who' }, el('b', {}, f.name), ` ${f.age}`),
+      el('p', { className: 'who' }, el('b', {}, f.name), ' ', count(f.age, null, '{n}##his age, after his name')),
       el('dl', { className: 'form' }, ...rows([
-        ['From', f.region], ['Family', f.family], ['Before', f.before], ['Signed for', f.reason], ['Service', f.service],
-        [man.fate === 'dead' ? 'Cause' : 'Taken', howWords(man)],
+        ...particulars(f),
+        [man.fate === 'dead' ? say('Cause') : say('Taken##how he was captured'), howWords(man)],
       ])),
       el('blockquote', {}, el('cite', {}, f.messageTo), f.message),
     );
-    if (flat) right.append(el('p', { className: 'hands-up' }, HANDS_UP));
-    else if (man.fate === 'captured') right.append(el('p', { className: 'after' }, el('i', {}, 'Remarks'), f.prisoner));
-    else if (photo !== 'gift') right.append(el('p', { className: 'after' }, el('i', {}, 'Paid'), f.paid));
+    if (flat) right.append(el('p', { className: 'hands-up' }, say(HANDS_UP)));
+    else if (man.fate === 'captured') right.append(el('p', { className: 'after' }, el('i', {}, say('Remarks')), f.prisoner));
+    else if (photo !== 'gift') right.append(el('p', { className: 'after' }, el('i', {}, say('Paid')), f.paid));
   } else {
     right.append(
-      el('p', { className: 'who unknown' }, el('b', {}, 'Not known')),
-      el('dl', { className: 'form blank' }, ...rows([['From', ''], ['Family', ''], ['Before', ''], ['Signed for', ''], ['Service', ''], ['Cause', howWords(man)]])),
-      el('p', { className: 'after' }, el('i', {}, 'Remarks'), lostNote(man.fate, seed, man.id)),
+      el('p', { className: 'who unknown' }, el('b', {}, say('Not known'))),
+      el('dl', { className: 'form blank' }, ...rows([...particulars({}), [say('Cause'), howWords(man)]])),
+      el('p', { className: 'after' }, el('i', {}, say('Remarks')), lostNote(man.fate, seed, man.id)),
     );
-    if (man.surrendered && man.fate === 'wounded') right.append(el('p', { className: 'hands-up' }, HANDS_UP));
+    if (man.surrendered && man.fate === 'wounded') right.append(el('p', { className: 'hands-up' }, say(HANDS_UP)));
   }
-  sheet.append(el('header', {}, el('span', {}, 'Personal file'), el('span', {}, `Form 9, sheet ${man.id + 1}`)), ...stamp, left, right);
+  sheet.append(el('header', {}, el('span', {}, say('Personal file')), el('span', {}, say('Form 9, sheet {n}', { n: man.id + 1 }))), ...stamp, left, right);
   return sheet;
 }
 
@@ -122,22 +133,22 @@ function washerSheet(result, seed, again) {
   const f = washerFile(seed, again);
   const done = result.outcome === 'cleared';
   const sheet = el('article', { className: `paper file washer ${done ? 'dead' : 'escaped'}` });
-  const bird = result.birdsUsed === 1 ? 'Bird 1. It did not move.' : `Bird ${result.birdsUsed}. It had not moved for any of them.`;
+  const bird = result.birdsUsed === 1 ? say('Bird 1. It did not move.') : say('Bird {n}. It had not moved for any of them.', { n: result.birdsUsed });
   sheet.append(
-    el('header', {}, el('span', {}, 'Personal file'), el('span', {}, 'Form 9, sheet 1. No form exists for appliances')),
-    el('span', { className: 'rubber' }, WASHER_STAMP[done ? 'dead' : 'escaped']),
+    el('header', {}, el('span', {}, say('Personal file')), el('span', {}, say('Form 9, sheet 1. No form exists for appliances'))),
+    el('span', { className: 'rubber' }, washerStamp(done ? 'dead' : 'escaped')),
     el('div', { className: 'evidence' },
       el('div', { className: 'photo mugshot' }, washerMugshot()),
-      el('h3', {}, done ? 'In the drum' : 'Believed to be in the drum'),
+      el('h3', {}, done ? say('In the drum') : say('Believed to be in the drum')),
       el('ul', {}, ...f.pocket.map((t) => el('li', {}, t)))),
     el('div', { className: 'particulars' },
-      el('p', { className: 'who' }, el('b', {}, f.name), `, ${f.age}`),
+      el('p', { className: 'who' }, el('b', {}, f.name), count(f.age, null, ', {n}##its age, after its name')),
       el('dl', { className: 'form' }, ...rows([
-        ['From', f.region], ['Family', f.family], ['Before', f.before], ['Signed for', f.reason], ['Service', f.service],
-        ['Cause', done ? bird : 'None.'],
+        ...particulars(f),
+        [say('Cause'), done ? bird : say('None.')],
       ])),
       el('blockquote', {}, el('cite', {}, f.messageTo), f.message),
-      el('p', { className: 'after' }, el('i', {}, done ? 'Paid' : 'Remarks'), done ? f.paid : f.lost)),
+      el('p', { className: 'after' }, el('i', {}, done ? say('Paid') : say('Remarks')), done ? f.paid : f.lost)),
   );
   return sheet;
 }
@@ -156,37 +167,53 @@ export function createResult(container) {
     container, '',
     el('header', { className: 'report-head' }, title, where),
     sheets,
-    el('section', { className: 'paper ledger' }, el('h2', {}, 'Account'), ledger),
+    el('section', { className: 'paper ledger' }, el('h2', {}, said('Account')), ledger),
     el('section', { className: 'end' }, line, warmth, log, onward, choices),
   );
-  screen.panel.firstElementChild.remove();       // the plain menu heading
   screen.panel.classList.add('desk', 'report');
   screen.panel.parentElement.classList.add('opaque');
 
+  let shown = null;
+  function write() {
+    const { result, seed, level = null, next = null, again = 0, heat = null } = shown;
+    const men = result.people;
+    const account = closing(result, seed);
+    const flown = { kind: kindWord(result.kind), time: clock(result.flightTime) };
+    title.textContent = headline(result);
+    where.textContent = level && level.id !== 'open'
+      ? say('{title}, {kind}, {time} in the air', { title: levelWords(level.id).title, ...flown })
+      : say('Hunt {number}, {kind}, {time} in the air', { number: pad(seed, 6), ...flown });
+    sheets.replaceChildren(...(result.kind === 'washer' ? [washerSheet(result, seed, again)] : men.map((m) => fileSheet(m, seed))));
+    ledger.replaceChildren(...rows(account.ledger));
+    /* With no limit of birds only the last few are worth the paper. */
+    log.replaceChildren(...result.strikes.slice(-5).map((s) => el('li', {}, say('Bird {n}: {what}', { n: s.bird, what: strikeWords(s) }))));
+    warmth.textContent = heat ? heatLine(heat.before, heat.after, seed) : '';
+    line.textContent = account.line;
+    const goesOn = buttons[0]?.id === 'next' && next && next.id !== level?.id;
+    onward.replaceChildren(...(goesOn ? [el('b', {}, `${levelWords(next.id).title}. `), levelWords(next.id).order] : []));
+    buttons.forEach(({ label, face }) => { face.textContent = say(label); });
+  }
+  onLang(() => shown && write());
+
+  /* What there is to press: reportChoices', each with its text node. */
+  let buttons = [];
   /* code of a key -> what it does now. */
   let keys = new Map();
 
   return {
-    show({ result, seed, level = null, next = null, offerSkip = false, done = false, again = 0, heat = null, onNext, onRetry, onSkip }) {
-      const men = result.people;
+    show(options) {
+      const { result, level = null, offerSkip = false, done = false, onNext, onRetry, onSkip } = options;
       const does = { next: onNext, retry: onRetry, skip: onSkip };
-      screen.panel.classList.toggle('single', men.length < 2);
-      title.textContent = headline(result);
-      where.textContent = `${level && level.id !== 'open' ? levelWords(level.id).title : `Hunt ${pad(seed, 6)}`}, ${KIND[result.kind] ?? result.kind}, ${clock(result.flightTime)} in the air`;
-      sheets.replaceChildren(...(result.kind === 'washer' ? [washerSheet(result, seed, again)] : men.map((m) => fileSheet(m, seed))));
-      ledger.replaceChildren(...rows(result.ledger));
-      /* With no limit of birds only the last few are worth the paper. */
-      log.replaceChildren(...result.strikes.slice(-5).map((s) => el('li', {}, `Bird ${s.bird}: ${strikeWords(s)}`)));
-      warmth.textContent = heat ? heatLine(heat.before, heat.after, seed) : '';
-      line.textContent = result.line;
-      const offered = reportChoices({ outcome: result.outcome, open: level?.id === 'open', offerSkip, done });
-      const goesOn = offered[0].id === 'next' && next && next.id !== level?.id;
-      onward.replaceChildren(...(goesOn ? [el('b', {}, `${levelWords(next.id).title}. `), levelWords(next.id).order] : []));
+      shown = options;
+      screen.panel.classList.toggle('single', result.people.length < 2);
+      buttons = reportChoices({ outcome: result.outcome, open: level?.id === 'open', offerSkip, done })
+        .map((choice) => ({ ...choice, face: document.createTextNode('') }));
       keys = new Map();
-      choices.replaceChildren(...offered.map(({ id, label, codes, key }, i) => {
+      choices.replaceChildren(...buttons.map(({ id, face, codes, key }, i) => {
         for (const code of codes) keys.set(code, does[id]);
-        return el('button', { className: i === 0 ? 'go first' : 'go', onclick: () => does[id]() }, label, el('kbd', {}, key));
+        return el('button', { className: i === 0 ? 'go first' : 'go', onclick: () => does[id]() }, face, el('kbd', {}, key));
       }));
+      write();
       screen.show();
       choices.firstElementChild.focus();
     },
@@ -196,6 +223,7 @@ export function createResult(container) {
       return Boolean(act);
     },
     hide() {
+      shown = null;
       keys = new Map();
       screen.hide();
     },

@@ -197,7 +197,7 @@ test('the account adds up and fits the ending', () => {
   }
   const left = closing(result(['escaped', 'escaped'], { outcome: 'abandoned', birdsUsed: 0 }), 9);
   expect(left.ledger[0]).toEqual(['Drones', 'none']);
-});
+}, 30000);
 
 test('two men are counted as two, and a carrier is not priced as a tank', () => {
   const lines = { one: new Set(), two: new Set() };

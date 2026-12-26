@@ -15,7 +15,8 @@
  *   'arm'           the bird is ready: one short dull beep
  *   'blast'         the warhead, as its own microphone hears it
  *   'spotterBlast'  the same thing from the second drone; { distance } metres
- *                   sets how late it arrives (default 330)
+ *                   sets how late it arrives (default 330), and how much of
+ *                   it does when it hangs near
  *   'shot'          a rifle; { distance } metres, or { id } to measure from
  *                   that person to the drone, so a people event can be passed
  *                   as it is
@@ -42,7 +43,7 @@
  */
 
 import {
-  createMixer, createTicker, shotTiming, thumpDelay, reportPlan, motorPartials,
+  createMixer, createTicker, shotTiming, thumpDelay, thumpNear, reportPlan, motorPartials,
   limitCurve, driveCurve, clipCurve, fillNoise, fillCrackle,
 } from './sound.js';
 
@@ -341,8 +342,9 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
     /* One thump, late, and the end of the matter. */
     spotterBlast(at, opts) {
       const t = at + thumpDelay(opts.distance);
-      tone(t, { attack: 0.012, decay: 0.11, peak: 0.15, hz: 138, to: 52, glide: 0.25 }, master);
-      hiss(t, { attack: 0.009, decay: 0.09, peak: 0.42, type: 'lowpass', hz: 420, to: 130 }, master);
+      const near = thumpNear(opts.distance);
+      tone(t, { attack: 0.012 - 0.009 * near, decay: 0.11 + 0.05 * near, peak: 0.15 + 0.35 * near, hz: 138, to: 52, glide: 0.25 }, master);
+      hiss(t, { attack: 0.009 - 0.007 * near, decay: 0.09, peak: 0.42 + 0.4 * near, type: 'lowpass', hz: 420 + 1500 * near, to: 130 }, master);
       hiss(t + 0.03, { attack: 0.08, decay: 0.3, peak: 0.05, type: 'lowpass', hz: 230 }, master);
     },
 
@@ -445,12 +447,20 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
 
 const FROZEN = new Set(['paused', 'calibrate']);
 
+const ignore = () => {};
+
+/* Opening the loudspeaker can take a browser from a tenth of a second to a
+ * whole one, and this runs in the key press that starts a flight. Where the
+ * browser can, the context is made without one, which takes no time, and gets
+ * it afterwards, while the picture goes on. */
 function openContext() {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
-  return Context ? new Context({ latencyHint: 'interactive' }) : null;
+  if (!Context) return null;
+  const later = 'setSinkId' in Context.prototype;
+  const ctx = new Context({ latencyHint: 'interactive', ...(later ? { sinkId: { type: 'none' } } : {}) });
+  if (later) ctx.setSinkId('').catch(ignore);
+  return ctx;
 }
-
-const ignore = () => {};
 
 /* The two arguments are for tests. */
 export function createAudio(makeContext = openContext, makeGraph = createSoundGraph) {

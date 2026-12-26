@@ -5,7 +5,8 @@
  * Order inside the pass, following the real signal chain:
  *   lens      barrel distortion and vignette (happens before the sensor)
  *   camera    small dynamic range: crushed blacks, clipped highlights
- *             or, with uThermal, a white-hot heat picture instead
+ *             or, with uThermal, a white-hot heat picture instead, or,
+ *             with uNight, an image intensifier
  *   link      soft horizontal detail with ringing edges, smeared colour,
  *             false colour in fine detail, noise, line jitter, tearing, a
  *             rolling interference bar; all grow with uStatic, and uWeak
@@ -24,6 +25,16 @@
  * light (HOT_FLOOR and up), so one pass tells them from the rest. All else
  * is cold and gets its brightness inverted: snow and sky dark, bare wood
  * and dead grass a little lighter.
+ *
+ * NIGHT VISION. The same light as the day camera gets, amplified: nothing in
+ * it is hot, a man is a shape. The gain follows the light there is, but never
+ * all the way, so at night the snow lies in the middle of the scale and by day
+ * everything is crowded against the top of it, washed out. Past the top it
+ * spills over: BLOOM reads the scene's small mip levels, which videolook.js
+ * has made only while this picture is on. The sparkle is made in the tube, one
+ * scene pixel in size, finer than the link's noise, and there is more of it
+ * the less light there is. The tube is round and its phosphor green, which also
+ * tells it from the grey of the thermal picture at a glance.
  *
  * The scene arrives in linear light (a half-float target); the pass works
  * on display values and writes them straight to the canvas.
@@ -86,7 +97,36 @@ export const LOOK = Object.freeze({
   snow: 0.86,
   /* Thermal: brightness of the coldest and the warmest cold thing. */
   thermalCold: [0.03, 0.56],
+  /* The day camera's own noise in the dark, added to noise at night. */
+  darkNoise: 0.07,
+  /* Night vision. How strongly it sees red, green and blue: mostly what lies
+   * beyond red, where the snow is bright and a coat is not. */
+  nightSense: [0.5, 0.4, 0.1],
+  /* Amplification on a white day, and how much of the missing light it makes
+   * up for in the dark: 1 would be all of it. */
+  nightGain: 11,
+  nightReach: 0.385,
+  /* Bloom: how bright, after the gain, a thing has to be by day (half of that
+   * at night), and how much. */
+  nightBloomFrom: 3.2,
+  nightBloom: 0.3,
+  /* Tube noise on a white day and at night; the share of pixels that spark. */
+  nightNoise: [0.05, 0.2],
+  nightSparks: 0.012,
+  /* Phosphor, dim and bright, as RGB. */
+  phosphor: [[0.12, 0.86, 0.3], [0.74, 1, 0.7]],
+  /* The rim of the tube, from the middle in half picture heights: where it
+   * begins to darken and where it is darkest, and how dark that is. */
+  tube: [0.85, 2.0],
+  tubeDark: 0.8,
 });
+
+/* Light at which it is as dark as this look knows (SKIES.night is there). */
+const DARKEST = 0.028;
+/* How dark it is, 0 a day .. 1 a night, from sky.js lightLevel. */
+export const darkness = (level) => Math.min(1, Math.max(0, Math.log(level) / Math.log(DARKEST)));
+/* What the intensifier multiplies that light by. */
+export const nightGain = (level) => LOOK.nightGain * level ** -LOOK.nightReach;
 
 const f = (v) => (Number.isInteger(v) ? `${v}.0` : String(v));
 
@@ -116,6 +156,9 @@ uniform float uScan;       /* scan line depth after the moire guard */
 uniform float uLines;      /* lines of the video picture */
 uniform float uWeak;       /* 0 strong link .. 1 about to go */
 uniform float uThermal;    /* 0 daylight camera, 1 thermal */
+uniform float uNight;      /* 1 night vision; never with uThermal */
+uniform float uGain;       /* nightGain: what night vision amplifies by */
+uniform float uDark;       /* 0 a day .. 1 a night */
 
 varying vec2 vUv;
 
@@ -148,6 +191,16 @@ const float BAR_SPEED = ${f(LOOK.barSpeed)};
 const float VIGNETTE = ${f(LOOK.vignette)};
 const float SNOW = ${f(LOOK.snow)};
 const vec3 LUMA = vec3(0.299, 0.587, 0.114);
+const float DARK_NOISE = ${f(LOOK.darkNoise)};
+const vec3 NIGHT_SENSE = vec3(${LOOK.nightSense.map(f).join(', ')});
+const float BLOOM_FROM = ${f(LOOK.nightBloomFrom)};
+const float BLOOM = ${f(LOOK.nightBloom)};
+const vec2 NIGHT_NOISE = vec2(${LOOK.nightNoise.map(f).join(', ')});
+const float SPARKS = ${f(LOOK.nightSparks)};
+const vec3 PHOSPHOR_DIM = vec3(${LOOK.phosphor[0].map(f).join(', ')});
+const vec3 PHOSPHOR_BRIGHT = vec3(${LOOK.phosphor[1].map(f).join(', ')});
+const vec2 TUBE = vec2(${LOOK.tube.map(f).join(', ')});
+const float TUBE_DARK = ${f(LOOK.tubeDark)};
 
 /* Integer hash (after PCG): 0..1, no visible pattern, same on every GPU. */
 float hash(float x, float y, float z) {
@@ -161,7 +214,11 @@ float hash(float x, float y, float z) {
 
 /* Linear light to display values: what the camera hands to the link. */
 vec3 tap(vec2 uv) {
-  vec3 light = max(texture(tScene, uv).rgb, 0.0);
+  vec3 light = max(textureLod(tScene, uv, 0.0).rgb, 0.0);
+  if (uNight > 0.5) {
+    float v = dot(light, NIGHT_SENSE) * uGain;
+    return vec3(pow(v / (1.0 + v), 1.0 / 2.2));
+  }
   vec3 day = pow(min(light, 1.2), vec3(1.0 / 2.2));
   if (uThermal < 0.5) return day;
   float v = max(light.r, max(light.g, light.b));
@@ -169,6 +226,19 @@ vec3 tap(vec2 uv) {
   float hot = clamp((v - HOT_FLOOR) / (HOT_FULL - HOT_FLOOR), 0.0, 1.0);
   /* Heat blooms: a hot edge pixel counts for more than its share. */
   return vec3(mix(cold, 0.24 + 0.82 * pow(hot, 0.8), smoothstep(1.3, HOT_FLOOR, v)));
+}
+
+/* What spills over round here, from one mip level of the scene. Four reads
+ * askew round the place, or the level's own squares would show; and never more
+ * than so much, or a blast would be a disc with a hard edge. */
+float spilt(vec2 uv, float level) {
+  vec2 texel = exp2(level) / uSource;
+  vec2 a = vec2(0.85, 0.35) * texel;
+  vec2 b = vec2(-0.35, 0.85) * texel;
+  vec3 sum = textureLod(tScene, uv + a, level).rgb + textureLod(tScene, uv - a, level).rgb
+    + textureLod(tScene, uv + b, level).rgb + textureLod(tScene, uv - b, level).rgb;
+  float over = max(dot(sum, NIGHT_SENSE) * 0.25 * uGain - BLOOM_FROM * (1.0 - 0.5 * uDark), 0.0);
+  return over / (1.0 + 0.25 * over);
 }
 
 void main() {
@@ -221,8 +291,9 @@ void main() {
   float lag = CHROMA_SHIFT * px;
   float carrierAt = 6.2831853 * (screen.x * CARRIER + line * 0.25 + uFrame * 0.25);
   float perPixel = 6.2831853 * CARRIER / uSource.x;
-  /* A thermal sensor has fewer pixels: the same taps, further apart. */
-  float spread = px * (1.0 + 0.7 * uThermal);
+  /* A thermal sensor has fewer pixels: the same taps, further apart. The
+   * intensifier's glass is not sharp either. */
+  float spread = px * (1.0 + 0.7 * uThermal + 0.3 * uNight);
   float y = 0.0;
   float yWide = 0.0;
   float ySum = 0.0;
@@ -266,9 +337,20 @@ void main() {
     float spill = 1.0 - smoothstep(0.13, 0.4, among);
     y = max(y, 0.92 * spill * smoothstep(HOT_FLOOR * 0.8, HOT_FLOOR + 0.3 * (HOT_FULL - HOT_FLOOR), glow));
   }
+  if (uNight > 0.5) {
+    /* In the dark a fire lights up the whole tube, not only its own rim. */
+    float spill = BLOOM * (spilt(uv, 2.5) + spilt(uv, 4.5) + uDark * (2.0 * spilt(uv, 5.5) + 4.0 * spilt(uv, 6.5)));
+    y += (1.0 - min(y, 1.0)) * spill / (1.0 + spill);
+    /* Every photon that arrives is a flash of its own: the darker, the more
+     * they are told apart. */
+    vec2 at = floor(uv * uSource);
+    float spark = hash(at.x, at.y, uFrame + 71.0);
+    y += (spark - 0.5) * mix(NIGHT_NOISE.x, NIGHT_NOISE.y, uDark) * (1.0 - 0.5 * y);
+    y += 0.4 * uDark * smoothstep(1.0 - SPARKS, 1.0, spark);
+  }
   vec3 chroma = wide - dot(wide, LUMA);
   /* Purple against green, and a weaker blue against yellow. */
-  chroma += CROSS * (1.0 - 0.6 * uThermal) * (cross.x * vec3(0.75, -0.62, 0.85) + cross.y * vec3(-0.25, -0.12, 0.8));
+  chroma += CROSS * (1.0 - 0.6 * uThermal - 0.75 * uNight) * (cross.x * vec3(0.75, -0.62, 0.85) + cross.y * vec3(-0.25, -0.12, 0.8));
   /* Colour is the first thing a weak signal loses. */
   float sat = SATURATION * (1.0 - smoothstep(0.25, 0.85, s)) * (1.0 - 0.9 * smoothstep(0.45, 0.8, fade));
   vec3 col = vec3(y) + chroma * sat;
@@ -278,7 +360,13 @@ void main() {
   col += uThermal * (hash(floor(screen.x * 320.0), 77.0, 1.0) - 0.5) * 0.022;
   col = clamp((col - BLACK) / (WHITE - BLACK), 0.0, 1.0);
   col = mix(col, col * col * (3.0 - 2.0 * col), CONTRAST);
-  col *= TINT;
+  if (uNight > 0.5) {
+    float lit = dot(col, LUMA);
+    col = lit * mix(PHOSPHOR_DIM, PHOSPHOR_BRIGHT, lit * lit) + 0.25 * (col - lit);
+    col *= 1.0 - TUBE_DARK * smoothstep(TUBE.x, TUBE.y, sqrt(r2));
+  } else {
+    col *= TINT;
+  }
 
   /* ---- lens: vignette ---- */
   col *= 1.0 - VIGNETTE * pow(r2 / c2, 1.25);
@@ -287,9 +375,10 @@ void main() {
   float nx = floor(vUv.x * uSource.x / NOISE_WIDTH);
   float n = hash(nx, line, uFrame) - 0.5;
   float n2 = hash(nx * 0.5, line + 4096.0, uFrame) - 0.5;
-  float grain = NOISE + s * 0.35 + fade * fade * 0.55;
+  float blind = uDark * (1.0 - uNight);
+  float grain = NOISE + DARK_NOISE * blind + s * 0.35 + fade * fade * 0.55;
   col += n * grain;
-  col += vec3(n2, -0.5 * n2, -n2) * (CHROMA_NOISE * (1.0 - s) * (1.0 - 0.6 * uThermal) * (1.0 + 2.0 * fade));
+  col += vec3(n2, -0.5 * n2, -n2) * (CHROMA_NOISE * (1.0 - s) * (1.0 - 0.6 * uThermal - 0.6 * uNight + blind) * (1.0 + 2.0 * fade));
 
   /* Rolling interference bar: brighter, noisier, drifting down. */
   float barAt = fract(vUv.y + uTime * BAR_SPEED);

@@ -14,6 +14,8 @@
  * and a level ring carries on past the far plane.
  *
  *   buildGroundGeometries(terrain) -> [THREE.BufferGeometry]
+ *   groundSteps(terrain)           the same ones, yielded one at a time, for
+ *                                  building without holding up a frame
  *
  * Positions, normals and map uv, in the Three.js frame via frame.js.
  *
@@ -58,12 +60,14 @@ function toGeometry(w) {
 /* One vertex at physics (x, y, h) with ground slopes gx, gy. */
 function vertex(w, size, x, y, h, gx, gy) {
   simPosToThree(x, y, h, v);
-  w.position.set([v.x, v.y, v.z], w.nv * 3);
+  const i = w.nv * 3;
+  w.position[i] = v.x; w.position[i + 1] = v.y; w.position[i + 2] = v.z;
   /* Canvas rows run down, texture v runs up. */
-  w.uv.set([v.x / size + 0.5, 0.5 - v.z / size], w.nv * 2);
+  w.uv[w.nv * 2] = v.x / size + 0.5;
+  w.uv[w.nv * 2 + 1] = 0.5 - v.z / size;
   const inv = 1 / Math.sqrt(gx * gx + gy * gy + 1);
   simDirToThree(-gx * inv, -gy * inv, inv, v);
-  w.normal.set([v.x, v.y, v.z], w.nv * 3);
+  w.normal[i] = v.x; w.normal[i + 1] = v.y; w.normal[i + 2] = v.z;
   w.nv += 1;
 }
 
@@ -76,7 +80,9 @@ function lattice(w, base, nx, ny) {
       const b = a + 1;
       const c = a + nx + 1;
       const d = c + 1;
-      w.index.set([a, b, d, a, d, c], w.ni);
+      const { index, ni } = w;
+      index[ni] = a; index[ni + 1] = b; index[ni + 2] = d;
+      index[ni + 3] = a; index[ni + 4] = d; index[ni + 5] = c;
       w.ni += 6;
     }
   }
@@ -124,6 +130,10 @@ function buildApron(terrain, cells) {
 }
 
 export function buildGroundGeometries(terrain) {
+  return [...groundSteps(terrain)];
+}
+
+export function* groundSteps(terrain) {
   const size = terrain.size;
   const half = size / 2;
   const cell = terrain.detail?.cell ?? 16;
@@ -137,6 +147,14 @@ export function buildGroundGeometries(terrain) {
   const side = RES[RES.length - 1] + 3;
   const g = new Float32Array(side * side);
 
+  /* Nearly every cell is a single square, and its neighbours ask for the same
+   * corners: the heights at all cell corners, one ring beyond the map. */
+  const wide = n + 3;
+  const corners = new Float32Array(wide * wide);
+  for (let iy = 0; iy < wide; iy += 1) {
+    for (let ix = 0; ix < wide; ix += 1) corners[iy * wide + ix] = heightAt(-half + (ix - 1) * cell, -half + (iy - 1) * cell);
+  }
+
   function emitCell(w, cx, cy) {
     const res = resAt(cx, cy);
     const step = cell / res;
@@ -144,7 +162,11 @@ export function buildGroundGeometries(terrain) {
     const y0 = -half + cy * cell;
     const m = res + 3;
     for (let iy = -1; iy <= res + 1; iy += 1) {
-      for (let ix = -1; ix <= res + 1; ix += 1) g[(iy + 1) * m + ix + 1] = heightAt(x0 + ix * step, y0 + iy * step);
+      for (let ix = -1; ix <= res + 1; ix += 1) {
+        g[(iy + 1) * m + ix + 1] = res === 1
+          ? corners[(cy + iy + 1) * wide + cx + ix + 1]
+          : heightAt(x0 + ix * step, y0 + iy * step);
+      }
     }
     const at = (ix, iy) => g[(iy + 1) * m + ix + 1];
     /* How many of this cell's steps make one step of each neighbour. */
@@ -174,7 +196,6 @@ export function buildGroundGeometries(terrain) {
     lattice(w, base, res, res);
   }
 
-  const geometries = [];
   const per = Math.ceil(n / CHUNKS);
   for (let by = 0; by < n; by += per) {
     for (let bx = 0; bx < n; bx += per) {
@@ -191,9 +212,8 @@ export function buildGroundGeometries(terrain) {
       for (let cy = by; cy < Math.min(n, by + per); cy += 1) {
         for (let cx = bx; cx < Math.min(n, bx + per); cx += 1) emitCell(w, cx, cy);
       }
-      geometries.push(toGeometry(w));
+      yield toGeometry(w);
     }
   }
-  geometries.push(buildApron(terrain, n));
-  return geometries;
+  yield buildApron(terrain, n);
 }

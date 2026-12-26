@@ -55,6 +55,13 @@ test('the height keys come up only when height is what is wrong', () => {
   expect(run(p, { approach: { seconds: 5, side: 0, over: -7 } }, 2).id).toBe('climb');
 });
 
+test('while the bird hangs there waiting, what it waits for stays on the screen', () => {
+  const p = createPrompts(memoryStorage());
+  const now = { level: 'whitegoods', mode: 'ANGLE', bearing: 0.02 };
+  expect(run(p, { ...now, waiting: true }, 60).id).toBe('fly');
+  expect(run(p, { ...now, waiting: false }, 20)).toBe(null);
+});
+
 test('the first two sorties need one key, and only that one is asked for', () => {
   for (const [level, words] of [['whitegoods', '↑  FLY INTO IT'], ['standing', '↑  FLY INTO HIM']]) {
     const p = createPrompts(memoryStorage());
@@ -183,6 +190,49 @@ test('a key pressed before the bird was there counts once it is', () => {
   expect(p.knows('fly')).toBe(true);
 });
 
+/* What src/input/switches.js says about a radio. */
+const SWITCHES = {
+  device: { id: 'radio', standard: false },
+  bindings: {
+    detonate: { input: 'axis', index: 4, at: 1, momentary: false }, thermal: { input: 'axis', index: 5, at: 0, momentary: false },
+    prisoner: { input: 'button', index: 2, at: 1, momentary: true }, giveup: { input: 'axis', index: 6, at: -1, momentary: false },
+  },
+};
+
+test('a prompt names the switch, if the radio flies and has one', () => {
+  const words = (now, seconds = 5) => promptWords(run(createPrompts({ ...memoryStorage(), getItem: () => '["fly","turn"]' }), now, seconds));
+  const radio = { source: 'gamepad', mode: 'ACRO', switches: SWITCHES };
+  expect(words({ ...radio, distance: 4 })).toBe('SWITCH 5 ↓  SET IT OFF');
+  expect(words({ ...radio, dark: true })).toBe('SWITCH 6 -  THERMAL. HE IS WARM');
+  expect(words({ ...radio, handsUp: true })).toBe('BUTTON 3  TAKE HIM PRISONER');
+  expect(words({ ...radio, astray: true })).toBe('SWITCH 7 ↑  NEXT BIRD');
+  /* Not set: the key. On the keyboard: the key. */
+  expect(words({ ...radio, distance: 4, switches: { ...SWITCHES, bindings: {} } })).toBe('F  SET IT OFF');
+  expect(words({ distance: 4, switches: SWITCHES })).toBe('F  SET IT OFF');
+  expect(words({ ...radio, distance: 4, switches: undefined })).toBe('F  SET IT OFF');
+});
+
+test('done with a switch is done', () => {
+  const p = createPrompts(memoryStorage());
+  p.used('detonate');
+  p.used('go');
+  expect(p.knows('trigger')).toBe(true);
+  /* As with the key: taking somebody counts only once there is somebody. */
+  p.used('prisoner');
+  expect(p.knows('take')).toBe(false);
+  run(p, { handsUp: true }, 0.1);
+  p.used('prisoner');
+  expect(p.knows('take')).toBe(true);
+});
+
+test('night vision is offered to whoever has the day camera at night, and first', () => {
+  const p = createPrompts(memoryStorage());
+  for (const code of ['ArrowUp', 'KeyA']) hold(p, code, 1);
+  expect(promptWords(run(p, { dark: true, blind: true }, 5))).toBe('N  NIGHT VISION');
+  p.key('KeyN', true);
+  expect(promptWords(run(p, { dark: true, blind: false }, 5))).toBe('T  THERMAL. HE IS WARM');
+});
+
 test('less help is offered once, in the open hunt, to whoever still has it', () => {
   const storage = memoryStorage();
   const p = createPrompts(storage);
@@ -201,11 +251,28 @@ test('a radio is taught its sticks, and throttle is not a lesson there', () => {
   expect(promptWords(run(p, now, 3))).toBe('LEFT STICK  TURN');
 });
 
+test('a radio pilot who only climbs is told once where down is', () => {
+  const p = createPrompts({ ...memoryStorage(), getItem: () => '["fly","turn"]' });
+  const now = { source: 'gamepad', mode: 'ANGLE' };
+  expect(run(p, { ...now, above: 15, climb: 3 }, 3)).toBe(null);
+  expect(promptWords(run(p, { ...now, above: 60, climb: 3 }, 1))).toBe('LEFT STICK  DOWN A LITTLE');
+  /* It goes as soon as he does it, and does not come back once he has. */
+  expect(run(p, { ...now, above: 55, climb: -2 }, 0.5)).toBe(null);
+  expect(p.knows('sink')).toBe(false);
+  run(p, { ...now, above: 50, climb: -2 }, 1);
+  expect(run(p, { ...now, above: 90, climb: 3 }, 3)).toBe(null);
+  /* Coming down from no height is no answer, and keys have a prompt of their own. */
+  const other = createPrompts(memoryStorage());
+  run(other, { ...now, above: 10, climb: -4 }, 3);
+  expect(other.knows('sink')).toBe(false);
+  expect(run(other, { above: 60, climb: 3, sticks: { roll: 0.5 } }, 3)?.id).not.toBe('sink');
+});
+
 test('every prompt is eight words or fewer and can be drawn', () => {
   const seen = new Set();
   for (const source of ['keyboard', 'gamepad']) {
     for (const mode of ['ASSISTED', 'ANGLE', 'ACRO']) {
-      for (const now of [{}, { canLock: true }, { distance: 3 }, { level: 'warm' }, { handsUp: true }, { level: 'open' }, HIGH, { bearing: 2 }, { astray: true }, { level: 'whitegoods', waiting: true }, { level: 'standing' }]) {
+      for (const now of [{}, { canLock: true }, { distance: 3 }, { level: 'warm' }, { handsUp: true }, { blind: true }, { distance: 3, switches: SWITCHES }, { astray: true, switches: SWITCHES }, { level: 'open' }, HIGH, { bearing: 2 }, { astray: true }, { level: 'whitegoods', waiting: true }, { level: 'standing' }, { above: 60, climb: 0 }]) {
         const p = createPrompts(null);
         for (let i = 0; i < 400; i += 1) {
           const prompt = p.update({ ...AIR, source, mode, ...now }, 0.1);

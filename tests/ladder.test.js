@@ -183,6 +183,21 @@ test('the open hunt gets harder with every step of heat, and stops at the top', 
   expect(openLevel(-3, 7)).toEqual(openLevel(0, 7));
 });
 
+test('about one open hunt in three is at night: from heat 1, by its seed, at either pace; the ten never', () => {
+  const seeds = Array.from({ length: 3000 }, (_, i) => 1 + i * 7919);
+  const dark = seeds.filter((seed) => openLevel(1, seed).light === 'night');
+  expect(dark.length / seeds.length).toBeGreaterThan(0.3);
+  expect(dark.length / seeds.length).toBeLessThan(0.37);
+  for (const seed of seeds.slice(0, 200)) {
+    expect(openLevel(0, seed).light).toBe(null);
+    const { light } = openLevel(1, seed);
+    expect([null, 'night']).toContain(light);
+    expect(openLevel(HEAT_MAX, seed).light).toBe(light);
+    expect(openLevel(3, seed, { pace: 'real' }).light).toBe(light);
+  }
+  for (const level of LEVELS) expect(level.light).not.toBe('night');
+});
+
 test('at real pace the open hunt is the hunt it always was', () => {
   const seed = 5;
   const terrain = generateTerrain(seed);

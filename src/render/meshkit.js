@@ -30,6 +30,7 @@
  */
 
 import * as THREE from 'three';
+import { dimUnlit } from './sky.js';
 
 function hash3(x, y, z) {
   let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 2147483647 ^ 0x5bd1e995);
@@ -185,7 +186,7 @@ export function overGroundMaterial(step) {
   material.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor = clamp(diffuseColor, 0.0, 1.0);');
   };
-  return material;
+  return dimUnlit(material);
 }
 
 /* The same idea in a shader: ownNoise(vec3) -> 0..1. */
