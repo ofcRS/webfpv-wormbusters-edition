@@ -21,6 +21,7 @@ const MIME = {
   '.glb': 'model/gltf-binary',
   '.diff': 'text/plain; charset=utf-8',
   '.md': 'text/markdown; charset=utf-8',
+  '.webmanifest': 'application/manifest+json',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',

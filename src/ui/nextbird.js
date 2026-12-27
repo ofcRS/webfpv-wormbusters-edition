@@ -17,7 +17,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen } from './dom.js';
+import { el, makeScreen, ready } from './dom.js';
 import { nextKey, washerFile } from '../mission/dossier.js';
 import { say, count as counted, mark, onLang } from '../i18n/index.js';
 
@@ -80,7 +80,7 @@ export function createNextBird(container) {
       launch.onclick = () => onLaunch();
       leave.onclick = () => onAbandon();
       screen.show();
-      launch.focus();
+      ready(launch);
     },
     hide() {
       shown = null;

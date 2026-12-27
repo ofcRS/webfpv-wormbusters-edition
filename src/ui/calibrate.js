@@ -15,7 +15,7 @@ import { deviceWords } from './words.js';
 import { createCalibration, CAL_STEPS } from '../input/calibration.js';
 import { say, mark, onLang } from '../i18n/index.js';
 
-export function createCalibrateScreen(container, actions) {
+export function createCalibrateScreen(container, actions, { glass = false } = {}) {
   const device = el('p', { className: 'dim' });
   const stepLine = el('p', { className: 'dim' });
   const prompt = el('p');
@@ -25,19 +25,21 @@ export function createCalibrateScreen(container, actions) {
   const screen = makeScreen(
     container, mark('Calibrate sticks'),
     device, stepLine, prompt, el('div', { className: 'bar' }, fill), axes, done,
-    el('button', { onclick: () => actions.onCancel() }, said('Cancel  [Esc]')),
+    el('button', { onclick: () => actions.onCancel() }, said(glass ? mark('Cancel') : mark('Cancel  [Esc]'))),
   );
   let radio = null;
   let cal = null;
   let finished = false;
-  onLang(() => { if (cal) device.textContent = deviceWords(radio); });
+  /* Whoever has thumbs flies with them, and needs to hear it only once. */
+  const showDevice = () => { device.textContent = radio || !glass ? deviceWords(radio) : ''; };
+  onLang(() => { if (cal) showDevice(); });
 
   return {
     show(deviceName) {
       cal = createCalibration();
       finished = false;
       radio = deviceName;
-      device.textContent = deviceWords(radio);
+      showDevice();
       screen.show();
     },
     update(rawAxes, dt) {

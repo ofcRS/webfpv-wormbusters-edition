@@ -78,6 +78,44 @@ carry. A gamepad with the browser's standard layout has all six. A new EdgeTX mo
 sends its four sticks and nothing else, so a switch that does nothing is not the
 player's mistake, and the game says at once what to press on the radio.
 
+## Two thumbs
+
+A phone has the two sticks of a radio and nothing that helps besides. What is there to
+be decided is only how far a thumb goes and what it means:
+
+- **The middle is where the thumb lands**, because nobody looks at his thumbs. The
+  throttle is the exception to springing back, as on a radio, and goes on from its
+  value under the next thumb.
+- **Millimetres, not shares of the screen.** A thumb is as long on a small phone.
+- **In `angle` the end comes early.** A key is all or nothing, and the first sorties
+  are made for the one it gives. Thumbs that went only 60 % of the way did not reach
+  him, until most of the way became nearly all of it.
+- **A slow throttle near the middle.** Fifty millimetres from end to end where a height
+  is held, and quicker further off.
+- **Yaw does not hear the throttle.** A thumb turns about its root, so its way up is
+  never straight; the middle of yaw goes along with it.
+- **The charge goes off when the finger lands, everything else when it lifts.** There is
+  no time for the one, and no hurry with the others. A thumb that rests on a button is
+  one that has missed its stick, and one that comes down again where it has just pushed
+  on over the charge gets to push on.
+- **The dot shows it.** Where a prompt asks for a thumb and there is none, the dot in
+  the ring goes the way that is meant. It is quicker read than any word.
+
+A scripted pilot flew the same sorties with keys and with thumbs, 30 times each, in the
+real physics without a browser; sorties cleared, `angle`, quick pace, no prompts:
+
+| | Keys | Thumbs | Keys, 0.5 s late | Thumbs, 0.5 s late | Thumbs, jerky | Thumbs, 60 % of the way |
+|---|---|---|---|---|---|---|
+| 3 Size 43 | 97 % | 100 % | 47 % | 73 % | 70 % | 63 % |
+| 4 Body heat | 87 | 87 | 37 | 80 | 83 | 63 |
+| 5 Hands | 87 | 97 | 13 | 97 | 90 | 63 |
+| Garden shed | 63 | 53 | 13 | 40 | 13 | 27 |
+| Removal firm | 77 | 77 | 3 | 43 | 23 | 30 |
+| The town is taken | 100 | 97 | 37 | 70 | 80 | 47 |
+
+The first two sorties are cleared by all of them. The numbers compare hands, not
+beginners: this pilot does not brake, and gets no better.
+
 ## Night, and why there are two ways to see in it
 
 Thermal finds a man and shows nothing of where he is. Night vision shows the

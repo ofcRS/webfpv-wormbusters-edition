@@ -36,7 +36,7 @@ const throwing = {
 
 test('defaults: analog look on, a 4:3 frame, the configured tilt, sound; and everything that helps', () => {
   expect(DEFAULTS).toEqual({
-    videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true, deathFrame: true, limbs: true,
+    videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true, vibration: true, deathFrame: true, limbs: true,
     flight: 'angle', help: 'auto', pace: 'quick', lang: 'en',
   });
   expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);

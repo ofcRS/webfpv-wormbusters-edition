@@ -3,15 +3,18 @@
  * round the camera. They are what gives a sense of speed two metres up, and
  * what a man lying down half disappears behind. Not solid.
  *
- *   buildWeeds(terrain, coverCanvas) -> { meshes, follow(camera) }
+ *   buildWeeds(terrain, coverCanvas, { share }) -> { meshes, follow(camera) }
  *
  * coverCanvas is what paintCover drew: G how thick they stand, B how tall.
+ * share, 0..1: of what would grow there, for a phone that has trouble with all of
+ * it (economy.js). They are most of the triangles of a picture.
  *
  * The map is cut into TILE metre squares and only the squares round the
  * camera are planted, always the same way for the same square. follow()
  * replants a square's worth of slots when the camera has left it behind.
  * Plants shrink into the ground before the edge of the planted area, so
- * none is seen to appear.
+ * none is seen to appear. Of the two whose plants have many blades and mostly do
+ * not grow where they might, only those that do are drawn.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -28,9 +31,9 @@ import { hash2 } from '../world/noise.js';
  * their tallest, which is under the shelter belts. */
 const SCRUB_FROM = 0.88;
 const PLANTS = {
-  scrub: { perTile: 25, reach: 7, tile: 12, height: [0.9, 2.1], wide: 0.75 },
+  scrub: { packed: true, perTile: 25, reach: 7, tile: 12, height: [0.9, 2.1], wide: 0.75 },
   tuft: { perTile: 95, reach: 6, tile: 8, height: [0.16, 0.95], wide: 0.75 },
-  stalk: { perTile: 26, reach: 7, tile: 12, height: [0.35, 1.5], wide: 0.6 },
+  stalk: { packed: true, perTile: 26, reach: 7, tile: 12, height: [0.35, 1.5], wide: 0.6 },
 };
 
 /* A blade: a sliver from the foot to a tip leaning away. `aside` widens it
@@ -163,8 +166,9 @@ function coverReader(canvas, size) {
   };
 }
 
-function createLayer(terrain, cover, name, geometry) {
-  const { perTile, reach, tile, height, wide } = PLANTS[name];
+function createLayer(terrain, cover, name, geometry, share) {
+  const { reach, tile, height, wide, packed = false } = PLANTS[name];
+  const perTile = Math.max(1, Math.round(PLANTS[name].perTile * share));
   const side = 2 * reach + 1;
   const tiles = side * side;
   const mesh = new THREE.InstancedMesh(geometry, weedMaterial(reach * tile), tiles * perTile);
@@ -174,6 +178,9 @@ function createLayer(terrain, cover, name, geometry) {
   mesh.frustumCulled = false;
   geometry.addEventListener('dispose', () => mesh.dispose());
   const held = new Array(tiles).fill('');
+  /* Every place there is; of a packed layer the mesh gets those that are taken. */
+  const matrices = packed ? new Float32Array(tiles * perTile * 16) : mesh.instanceMatrix.array;
+  const colours = packed ? new Float32Array(tiles * perTile * 3) : mesh.instanceColor.array;
   const ground = { thick: 0, tall: 0 };
   const position = new THREE.Vector3();
   const scale = new THREE.Vector3();
@@ -204,11 +211,26 @@ function createLayer(terrain, cover, name, geometry) {
         scale.set(w, h, w);
       }
       simPosToThree(x, y, terrain.heightAt(x, y) - 0.02, position);
-      matrix.compose(position, turn.setFromAxisAngle(up, spin * 6.2832), scale).toArray(mesh.instanceMatrix.array, at * 16);
-      colour.setHex(WEEDS[Math.floor(tone * WEEDS.length)]).toArray(mesh.instanceColor.array, at * 3);
+      matrix.compose(position, turn.setFromAxisAngle(up, spin * 6.2832), scale).toArray(matrices, at * 16);
+      colour.setHex(WEEDS[Math.floor(tone * WEEDS.length)]).toArray(colours, at * 3);
     }
+    if (packed) return;
     mesh.instanceMatrix.addUpdateRange(slot * perTile * 16, perTile * 16);
     mesh.instanceColor.addUpdateRange(slot * perTile * 3, perTile * 3);
+  }
+
+  function pack() {
+    let n = 0;
+    for (let i = 0; i < tiles * perTile; i += 1) {
+      /* A plant that does not grow has no height. */
+      if (matrices[i * 16 + 5] === 0) continue;
+      mesh.instanceMatrix.array.set(matrices.subarray(i * 16, i * 16 + 16), n * 16);
+      mesh.instanceColor.array.set(colours.subarray(i * 3, i * 3 + 3), n * 3);
+      n += 1;
+    }
+    mesh.count = n;
+    mesh.instanceMatrix.addUpdateRange(0, n * 16);
+    mesh.instanceColor.addUpdateRange(0, n * 3);
   }
 
   return {
@@ -233,6 +255,7 @@ function createLayer(terrain, cover, name, geometry) {
         }
       }
       if (planted) {
+        if (packed) pack();
         mesh.instanceMatrix.needsUpdate = true;
         mesh.instanceColor.needsUpdate = true;
       }
@@ -240,13 +263,13 @@ function createLayer(terrain, cover, name, geometry) {
   };
 }
 
-export function buildWeeds(terrain, coverCanvas) {
+export function buildWeeds(terrain, coverCanvas, { share = 1 } = {}) {
   const cover = coverReader(coverCanvas, terrain.size);
   const rng = createRng(terrain.seed, 'weed-shapes');
   const layers = [
-    createLayer(terrain, cover, 'tuft', tuftGeometry(rng)),
-    createLayer(terrain, cover, 'stalk', stalkGeometry(rng)),
-    createLayer(terrain, cover, 'scrub', scrubGeometry(rng)),
+    createLayer(terrain, cover, 'tuft', tuftGeometry(rng), share),
+    createLayer(terrain, cover, 'stalk', stalkGeometry(rng), share),
+    createLayer(terrain, cover, 'scrub', scrubGeometry(rng), share),
   ];
   const at = { x: 0, y: 0, z: 0 };
   let cell = '';

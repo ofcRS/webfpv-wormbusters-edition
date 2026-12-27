@@ -14,7 +14,8 @@
  * sortie in the air, which a change does not touch, and whether the game has
  * stopped by itself, because the radio that was flying is gone. update tells
  * it what is plugged in now, as often as one likes. The fourth argument is
- * { switches }: see start.js. onReset() gives this bird
+ * { switches, glass }: see start.js; glass, that it is flown with two thumbs
+ * (phone.js). onReset() gives this bird
  * up; onOrders() goes back to the start screen, and without it that button
  * is left out.
  * settings: from src/ui/settings.js (createSettings). The form
@@ -24,9 +25,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, live, fold } from './dom.js';
+import { el, makeScreen, ready, said, live, fold } from './dom.js';
 import { createChoices, createForm } from './choices.js';
 import { deviceWords } from './words.js';
+import { thumbRows } from './thumbs.js';
 import { TILT_MIN_DEG, TILT_MAX_DEG, TILT_STEP_DEG } from './settings.js';
 import { say, count, mark } from '../i18n/index.js';
 
@@ -46,6 +48,9 @@ const PICTURE = [
   { key: 'limbs', label: mark('Limbs'), values: [true, false], words: { true: mark('come off##limbs'), false: mark('stay on##limbs') } },
   { key: 'sound', label: mark('Sound'), values: [true, false], words: { true: mark('on##sound'), false: mark('off##sound') } },
 ];
+
+/* Only where there is something to shake. */
+const VIBRATION = { key: 'vibration', label: mark('Vibration'), values: [true, false], words: { true: mark('on##vibration'), false: mark('off##vibration') } };
 
 const option = (text, onclick) => el('button', { type: 'button', className: 'option', onclick }, said(text));
 
@@ -79,24 +84,29 @@ function smallPrint() {
     ...(source ? [', ', link(source.href, mark('source code'))] : []), '.');
 }
 
-export function createPauseMenu(container, actions, settings, { switches } = {}) {
+export function createPauseMenu(container, actions, settings, { switches, glass = false } = {}) {
   /* The pace of the sortie in the air, and what is plugged in. */
   let pace = null;
   let radio = null;
   const choices = createChoices(settings, {
     remark: (key, value) => (key === 'pace' && pace !== null && pace !== value ? say('From the next sortie on.') : null),
   });
-  const picture = createForm(settings, PICTURE);
+  const picture = createForm(settings, glass && navigator.vibrate ? [...PICTURE, VIBRATION] : PICTURE);
   const device = el('dd');
+  const sticks = [el('dt', {}, said('Sticks')), el('dd', {}, el('div', { className: 'options' }, option(mark('Calibrate sticks'), () => actions.onCalibrate())))];
   picture.append(
     ...tiltRow(settings),
-    el('dt', {}, said('Sticks')), el('dd', {}, el('div', { className: 'options' }, option(mark('Calibrate sticks'), () => actions.onCalibrate()))),
+    ...sticks,
     el('dt', {}, said('Radio')), device,
     ...(switches?.() ?? []),
   );
   /* Why the game has stopped, when nobody asked it to. */
   const why = el('p', { className: 'why', hidden: true }, said('The radio does not answer. The bird waits.'));
-  const showDevice = () => { device.textContent = deviceWords(radio); };
+  const showDevice = () => {
+    device.textContent = radio || !glass ? deviceWords(radio) : say('No radio or gamepad seen.');
+    /* A phone without a radio has none to calibrate. */
+    for (const node of sticks) node.hidden = glass && !radio;
+  };
   const reminder = el('p', { className: 'reminder' });
   settings.subscribe((s) => { reminder.textContent = `${say(REMINDER[s.flight] ?? REMINDER.other)} ${say(REST)}`; });
   live(showDevice);
@@ -113,8 +123,8 @@ export function createPauseMenu(container, actions, settings, { switches } = {})
         go(mark('GIVE THIS BIRD UP'), 'R', 'quiet', () => actions.onReset()),
         ...(actions.onOrders ? [go(mark('ANOTHER SORTIE'), '', 'quiet', () => actions.onOrders())] : [])),
       fold(said('Picture and sticks'), picture),
-      fold(said('Keys'), reminder),
-      fold(said('About'), el('p', { className: 'reminder' }, said('A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard or a USB radio such as a RadioMaster Pocket. Ten short sorties show you how. Then comes the open hunt, on a new map every time.')), smallPrint())),
+      glass ? fold(said('Thumbs'), el('dl', { className: 'form thumbs' }, ...thumbRows())) : fold(said('Keys'), reminder),
+      fold(said('About'), el('p', { className: 'reminder' }, said('A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard, a USB radio such as a RadioMaster Pocket, or two thumbs on a phone. Ten short sorties show you how. Then comes the open hunt, on a new map every time.')), smallPrint())),
   );
   screen.panel.classList.add('desk', 'pause');
   return {
@@ -125,7 +135,7 @@ export function createPauseMenu(container, actions, settings, { switches } = {})
       why.hidden = !info.lost;
       choices.redraw();
       screen.show();
-      resume.focus();
+      ready(resume);
     },
     update(now) {
       if (now?.id === radio?.id && now?.calibrated === radio?.calibrated) return;

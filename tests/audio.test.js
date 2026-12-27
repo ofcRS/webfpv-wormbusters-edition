@@ -245,6 +245,25 @@ test('a resume that overtakes a slow suspend is not lost', async () => {
   expect(take()).toEqual(['up', 'resume', 'set']);
 });
 
+test('after a call the sound comes back by itself, but not into a pause', () => {
+  const { audio, ctx, take } = rig();
+  audio.unlock();
+  audio.update(HOVER, null, 'flying');
+  take();
+  const turn = (state) => { ctx.state = state; ctx.onstatechange(); };
+  turn('interrupted');
+  audio.unlock();
+  expect(take()).toEqual(['resume']);
+  turn('interrupted');
+  turn('suspended');
+  expect(take()).toEqual(['resume']);
+  audio.update(HOVER, null, 'paused');
+  take();
+  turn('interrupted');
+  turn('suspended');
+  expect(take()).toEqual([]);
+});
+
 test('the report starts with its screen and ends with it', () => {
   const { audio, take } = rig();
   audio.unlock();

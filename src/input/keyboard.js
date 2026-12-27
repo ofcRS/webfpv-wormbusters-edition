@@ -30,7 +30,7 @@
 
 /* Full key deflection as a fraction of the stick: acro on keys at full
  * rate is unflyable. */
-const DEFLECT = 0.55;
+export const DEFLECT = 0.55;
 /* Stick units per second toward the key's target, and back to centre. */
 const EASE = 5.0;
 /* Throttle travel per second while W or S is held. */
@@ -110,6 +110,10 @@ export function createKeyboard(target) {
       if (assisted === Boolean(on)) return;
       assisted = Boolean(on);
       sticks.throttle = assisted ? THROTTLE_CENTRE : HOVER_THROTTLE;
+    },
+    /* Whoever flew until now had the throttle there. */
+    take(throttle) {
+      if (!assisted) sticks.throttle = throttle;
     },
     /* Centre the sticks. The throttle stays where it was left, so a bird
      * paused in the air is still in the air after. In assisted flight it is

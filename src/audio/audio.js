@@ -575,6 +575,15 @@ export function createAudio(makeContext = openContext, makeGraph = createSoundGr
     Promise.resolve(ctx.resume()).catch(ignore);
   }
 
+  /* A call has been taken, and Safari says 'interrupted' until it is over; then
+   * it is up to the page to go on. */
+  let was = '';
+  function awake() {
+    const again = was === 'interrupted' && ctx.state === 'suspended';
+    was = ctx.state;
+    if (again && !frozen()) run();
+  }
+
   /* Bring the context in line with the screen, the tab and the mute. */
   function settle() {
     if (!ctx) return;
@@ -614,6 +623,7 @@ export function createAudio(makeContext = openContext, makeGraph = createSoundGr
         try {
           ctx = makeContext();
           graph = ctx && makeGraph(ctx);
+          if (ctx) ctx.onstatechange = awake;
         } catch {
           ctx = null;
         }

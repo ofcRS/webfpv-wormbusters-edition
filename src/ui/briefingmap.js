@@ -5,8 +5,12 @@
  * the launch point in ink, the circle in red pencil, twice, because the
  * first one was not round. It never shows a man or a vehicle.
  *
- *   drawBriefingMap(canvas, { terrain, mission })
+ *   drawBriefingMap(canvas, { terrain, mission }, { view, least })
+ *   mapView(terrain, mission) -> { x, y, span }   the part of the map a small
+ *                    one shows: the drone, the circle and the country between
  *
+ * view, that or null for the whole map. least: canvas pixels a stroke of the pen
+ * and a letter are not to go below, 1 being right for a map of 640.
  * The canvas is drawn at its current width and height in device pixels, and
  * lettered in the language of the moment.
  *
@@ -83,13 +87,25 @@ function label(ctx, text, x, y, color, align = 'left') {
   ctx.fillText(text, x, y);
 }
 
-export function drawBriefingMap(canvas, { terrain, mission }) {
+const LEAST_SPAN = 1500;
+export function mapView({ size }, { launch, targetArea }) {
+  if (!targetArea) return { x: 0, y: 0, span: size };
+  const { x, y, radius } = targetArea;
+  /* Room for the words over the circle and beside the drone. */
+  const across = Math.max(Math.abs(x - launch.x), Math.abs(y - launch.y));
+  const span = Math.min(size, Math.max(LEAST_SPAN, 1.5 * across + 2.6 * radius));
+  const keep = (v) => Math.min((size - span) / 2, Math.max((span - size) / 2, v));
+  return { x: keep((x + launch.x) / 2), y: keep((y + launch.y) / 2), span };
+}
+
+export function drawBriefingMap(canvas, { terrain, mission }, { view = null, least = 0 } = {}) {
   const ctx = canvas.getContext('2d');
   const size = Math.min(canvas.width, canvas.height);
-  const k = size / terrain.size;
-  const unit = size / 640;             // line widths and type scale with the map
-  const px = (p) => size / 2 - p.y * k;
-  const py = (p) => size / 2 - p.x * k;
+  const { x: midX, y: midY, span } = view ?? { x: 0, y: 0, span: terrain.size };
+  const k = size / span;
+  const unit = Math.max(least, size / 640);   // line widths and type scale with the map
+  const px = (p) => size / 2 - (p.y - midY) * k;
+  const py = (p) => size / 2 - (p.x - midX) * k;
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   ctx.lineJoin = 'round';
@@ -107,16 +123,20 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     ctx.lineWidth = 0.6 * unit;
     ctx.stroke();
   }
-  relief(ctx, terrain, size, 72);
+  ctx.save();
+  ctx.translate(px({ y: terrain.size / 2 }), py({ x: terrain.size / 2 }));
+  relief(ctx, terrain, terrain.size * k, 72);
+  ctx.restore();
 
   /* Grid: a line every 500 m. */
   ctx.strokeStyle = 'rgba(58,88,120,0.22)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let g = 500; g < terrain.size; g += 500) {
-    const at = Math.round(g * k) + 0.5;
-    ctx.moveTo(at, 0); ctx.lineTo(at, size);
-    ctx.moveTo(0, at); ctx.lineTo(size, at);
+    const across = Math.round(px({ y: terrain.size / 2 - g })) + 0.5;
+    const down = Math.round(py({ x: terrain.size / 2 - g })) + 0.5;
+    ctx.moveTo(across, 0); ctx.lineTo(across, size);
+    ctx.moveTo(0, down); ctx.lineTo(size, down);
   }
   ctx.stroke();
 
@@ -145,7 +165,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
 
   /* The streets of the town. */
   ctx.fillStyle = '#eceae2';
-  for (const s of terrain.town?.streets ?? []) ctx.fillRect(size / 2 - s.y1 * k, size / 2 - s.x1 * k, (s.y1 - s.y0) * k, (s.x1 - s.x0) * k);
+  for (const s of terrain.town?.streets ?? []) ctx.fillRect(px({ y: s.y1 }), py({ x: s.x1 }), (s.y1 - s.y0) * k, (s.x1 - s.x0) * k);
 
   ctx.fillStyle = '#4a5149';
   for (const t of terrain.trees ?? []) {

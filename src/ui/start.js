@@ -2,7 +2,7 @@
  * start.js: what is on the screen before a sortie. One key from here to
  * flying.
  *
- *   createStart(container, settings, { switches, radio }) -> {
+ *   createStart(container, settings, { switches, radio, phone }) -> {
  *     show({ mission, terrain, seed, level, levels, specials, progress, onLaunch,
  *            onPick, onRead }),
  *     hide(),
@@ -15,7 +15,9 @@
  * for the form, [dt, dd, ...]: one line about the radio's switches, once for
  * the slip and once for the order; it keeps them up to date and hidden when
  * there is no radio. radio, optional, is createSwitches' (src/input/switches.js):
- * the list of keys on the order names the switches that are set. onLaunch() is FLY, also Enter
+ * the list of keys on the order names the switches that are set. phone, optional,
+ * is createPhone's (phone.js): the list is of thumbs then, and one line says once how
+ * the game gets the whole screen of an iPhone. onLaunch() is FLY, also Enter
  * in main.js; onPick(id) wants another sortie, or 'open'; onRead(lines), optional,
  * hears the English of what is now on the sheet (deck.js).
  *
@@ -36,7 +38,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, fold } from './dom.js';
+import { el, makeScreen, ready, said, fold } from './dom.js';
 import { createBriefing } from './briefing.js';
 import { createChoices, choiceWords } from './choices.js';
 import { createCoupons } from './coupons.js';
@@ -56,7 +58,7 @@ export function foldedChoices(settings, options, ...before) {
   return { form, el: fold(label, ...before, form) };
 }
 
-function createSlip(container, settings, { switches }) {
+function createSlip(container, settings, { switches, phone }) {
   const coupons = createCoupons();
   const number = el('p', { className: 'form-no' });
   const title = el('h2', { className: 'sortie' });
@@ -65,16 +67,14 @@ function createSlip(container, settings, { switches }) {
   const where = el('dd');
   const whereabouts = el('dl', { className: 'form' }, el('dt', {}, said('Where')), where);
   const fly = el('button', { className: 'go' }, said('FLY##the big button'), el('kbd', {}, 'ENTER'));
-  /* A phone can open the page and press the button, and that is all it can do. */
-  const touch = globalThis.matchMedia?.('(hover: none) and (pointer: coarse)').matches ?? false;
-  const needs = el('p', { className: 'why', hidden: !touch }, said('This needs a keyboard or a USB radio. Open it on a computer.'));
+  const home = el('p', { className: 'home', hidden: true }, said('For the whole screen: Share, Add to Home Screen.'));
   const target = el('div', { className: 'target' });
   const choices = foldedChoices(settings, { notes: true }, facts);
   choices.form.append(...(switches?.() ?? []));
   const screen = makeScreen(
     container, mark('Sortie'),
     coupons.el,
-    el('div', { className: 'paper start-sheet' }, target, number, title, order, whereabouts, choices.el, needs, fly),
+    el('div', { className: 'paper start-sheet' }, target, number, title, order, whereabouts, choices.el, home, fly),
   );
   screen.panel.classList.add('desk', 'start');
   screen.panel.parentElement.classList.add('beside');
@@ -113,9 +113,13 @@ function createSlip(container, settings, { switches }) {
       shown = options;
       write();
       coupons.show({ levels, specials, current: level.id, progress, onPick });
-      fly.onclick = () => onLaunch();
+      home.hidden = !phone?.homeLine;
+      fly.onclick = () => {
+        phone?.homeRead();
+        onLaunch();
+      };
       screen.show();
-      fly.focus();
+      ready(fly);
     },
     hide() {
       shown = null;
@@ -126,7 +130,7 @@ function createSlip(container, settings, { switches }) {
 
 export function createStart(container, settings, extras = {}) {
   const slip = createSlip(container, settings, extras);
-  const order = createBriefing(container, settings, { ...extras, folded: foldedChoices });
+  const order = createBriefing(container, settings, { ...extras, glass: extras.phone?.glass, folded: foldedChoices });
   /* Whoever has the form open and asks for the other pace gets the other sheet,
    * and the form still open. */
   for (const [one, other] of [[slip, order], [order, slip]]) one.fold.addEventListener('toggle', () => { other.fold.open = one.fold.open; });

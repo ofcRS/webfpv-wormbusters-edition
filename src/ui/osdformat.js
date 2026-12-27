@@ -128,9 +128,12 @@ const NOTICE_TEXT = {
 /* What the two keys do to a man with his hands up. */
 export const SURRENDER_CHOICE = mark('HANDS UP  [E] PRISONER  [F] SET IT OFF');
 /* The same in the player's language. The name of a switch is longer than a
- * key, so with those each has a line of its own. */
+ * key, so with those each has a line of its own. Whoever flies with his thumbs
+ * (ON_GLASS) sees the two buttons. */
+export const ON_GLASS = Object.freeze({ take: '', off: '' });
 export function surrenderChoice(caps = null) {
   if (!caps) return say(SURRENDER_CHOICE);
+  if (caps === ON_GLASS) return say('HANDS UP');
   return [say('HANDS UP'), say('[{key}] PRISONER', { key: caps.take }), say('[{key}] SET IT OFF', { key: caps.off })].join('\n');
 }
 

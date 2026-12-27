@@ -30,6 +30,9 @@
  *     setEnabled(on),                       false: plain full-resolution
  *                                           render, no effect; a signal that
  *                                           is gone (static 1) still is
+ *     setCost(step),                        an entry of economy.js: how many
+ *                                           lines and samples; a computer has
+ *                                           EVERYTHING, and never calls this
  *     setLetterbox(on),                     true: the analog picture is a
  *                                           centred 4:3 frame; default fills
  *     picture,                              { barrel, letterbox } as drawn
@@ -39,12 +42,12 @@
  *
  * HOW. Only the core `three` module is vendored, so there is no
  * EffectComposer. The scene is rendered into a small target, at most
- * LOOK.sourceLines tall, and one full-screen triangle draws it to the canvas through the
+ * LOOK.sourceLines tall (or what the step has), and one full-screen triangle draws it to the canvas through the
  * shader in videoshader.js. One extra pass, and the scene itself costs less
  * than at full resolution.
  *
  * On a high-density screen the picture has far more pixels than the video
- * has detail. There the canvas itself is made coarser, MAX_PASS_LINES down the
+ * has detail. There the canvas itself is made coarser, the step's pass lines down the
  * picture, and the page stretches it; the clean picture gets it all back.
  *
  * How dark it is comes from sky.js (lightLevel): the day camera gets noisier
@@ -59,13 +62,12 @@
 
 import * as THREE from 'three';
 import { BARREL, pictureRect } from './lens.js';
+import { EVERYTHING } from './economy.js';
 import { lightLevel } from './sky.js';
 import { LOOK, VERTEX, FRAGMENT, darkness, nightGain } from './videoshader.js';
 
 /* Widest the scene is rendered, pixels, however wide the window. */
 const MAX_SOURCE_WIDTH = 1280;
-/* Canvas pixels down the picture that the video pass has any use for. */
-const MAX_PASS_LINES = 1080;
 /* Scan lines need this many canvas pixels per line to show cleanly; below
  * the first they are off, at the second they are at full depth. */
 const SCAN_PIXELS = [1.6, 2.4];
@@ -81,6 +83,7 @@ export function createVideoLook(renderer) {
   let width = 1;
   let height = 1;
   let frame = 0;
+  let cost = EVERYTHING;
   /* False until the target holds a picture of the current size. */
   let haveFrame = false;
   let rect = { x: 0, y: 0, width: 1, height: 1 };
@@ -92,7 +95,7 @@ export function createVideoLook(renderer) {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     depthBuffer: true,
-    samples: 4,
+    samples: cost.samples,
   });
 
   const uniforms = {
@@ -128,7 +131,7 @@ export function createVideoLook(renderer) {
   const passCamera = new THREE.Camera();
 
   /* The canvas density the scene set up, for the clean picture. */
-  const fullRatio = renderer.getPixelRatio();
+  const sharpest = renderer.getPixelRatio();
 
   /* The analog look is on: always, for a picture that is not the day's. */
   const analog = () => enabled || picture !== 'day';
@@ -137,12 +140,13 @@ export function createVideoLook(renderer) {
 
   function layout() {
     rect = pictureRect(width, height, analog() && letterbox);
-    const ratio = active() ? Math.min(fullRatio, Math.max(1, MAX_PASS_LINES / rect.height)) : fullRatio;
+    const fullRatio = Math.min(sharpest, cost.ratio);
+    const ratio = active() ? Math.min(fullRatio, Math.max(1, cost.pass / rect.height)) : fullRatio;
     if (Math.abs(renderer.getPixelRatio() - ratio) > 1e-3) renderer.setPixelRatio(ratio);
     const pixels = rect.height * ratio;
     const aspect = rect.width / rect.height;
     const lines = Math.max(2, Math.round(Math.min(LOOK.lines, pixels)));
-    const down = Math.max(2, Math.round(Math.min(LOOK.sourceLines, pixels)));
+    const down = Math.max(2, Math.round(Math.min(LOOK.sourceLines, cost.source, pixels)));
     const across = Math.max(2, Math.round(Math.min(down * aspect, MAX_SOURCE_WIDTH)));
     if (target.width !== across || target.height !== down) {
       target.setSize(across, down);
@@ -235,6 +239,15 @@ export function createVideoLook(renderer) {
     },
     setEnabled(on) {
       enabled = Boolean(on);
+      layout();
+    },
+    setCost(step) {
+      cost = step;
+      if (target.samples !== cost.samples) {
+        target.samples = cost.samples;
+        target.dispose();
+        haveFrame = false;
+      }
       layout();
     },
     setLetterbox(on) {

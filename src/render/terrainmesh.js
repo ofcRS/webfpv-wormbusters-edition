@@ -5,7 +5,8 @@
  * INTERFACE (docs/interfaces.md, "Terrain meshes")
  *
  *   buildTerrainMeshes(terrain) -> THREE.Group      userData.seed is set
- *   terrainMeshSteps(terrain)      the same as a generator: it yields between
+ *   terrainMeshSteps(terrain, { weeds })   weeds: the share of them there is
+ *                                  (weedmesh.js), or 1. The same as a generator: it yields between
  *                                  parts, a few milliseconds of work each,
  *                                  and returns the group. What it yields is
  *                                  a texture worth sending to the graphics
@@ -66,12 +67,12 @@ export function buildTerrainMeshes(terrain) {
   }
 }
 
-export function* terrainMeshSteps(terrain) {
+export function* terrainMeshSteps(terrain, { weeds: share = 1 } = {}) {
   const group = new THREE.Group();
   group.userData.seed = terrain.seed;
   const cover = paintCover(terrain);
   yield cover;
-  const weeds = buildWeeds(terrain, cover.image);
+  const weeds = buildWeeds(terrain, cover.image, { share });
   yield;
   const ground = createGroundMaterial(terrain, cover);
   yield ground.map;

@@ -1,11 +1,17 @@
 /*
  * input.js: the one place the game asks "where are the sticks". It merges
- * the gamepad (through its stored or default mapping) and the keyboard into
- * { roll, pitch, yaw, throttle } in the module's ranges: -1..+1 with +roll
+ * the gamepad (through its stored or default mapping), the keyboard and, where
+ * there is glass, two thumbs on it (touch.js) into { roll, pitch, yaw, throttle } in the module's ranges: -1..+1 with +roll
  * right, +pitch nose up, +yaw right, and throttle 0..1.
  *
+ *   createInput({ target, storage, nav, touch, source })
+ * touch is createTouch's, or left out. source is who flies until somebody has
+ * moved something, and after the radio is gone: 'keyboard', or 'touch' on a phone.
+ *
  * Whichever device moved last is the one flown: touching a stick takes
- * over from the keyboard, pressing a flight key takes over from the radio.
+ * over from the keyboard, pressing a flight key takes over from the radio, and
+ * a thumb that lands on the glass from either, with the throttle they had. A key
+ * or a stick that takes over from thumbs goes on from theirs as well.
  * Only the sticks count: a switch is no reason to hand a bird over, and nor is
  * a radio that shows up while the keyboard is flying one. stickAxes says which
  * raw axes they are, for switches.js, which has the others.
@@ -17,14 +23,15 @@
  *
  * touched says whether anything has been done with the controls since the last
  * clear(), that is, with this bird: a flight key pressed or still held, or a
- * stick of the radio moved off its middle.
+ * stick of the radio or on the glass moved off its middle.
  *
  * A bird that starts in the air has its throttle at hover, while the radio's
  * stick lies wherever the last bird left it. So after clear({ air: true }) the
  * radio flies on hover throttle until its stick moves, and from there the stick
  * works at once, both ways: each move takes the same share of what is left to
  * that end. So the two meet by themselves, without a jump and without a stick
- * that seems dead until it has been brought to some height.
+ * that seems dead until it has been brought to some height. It is the same with a
+ * radio that takes over from the thumbs.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -56,7 +63,7 @@ function browserStorage() {
   }
 }
 
-export function createInput({ target = window, storage = browserStorage(), nav = navigator } = {}) {
+export function createInput({ target = window, storage = browserStorage(), nav = navigator, touch = null, source: first = 'keyboard' } = {}) {
   const keyboard = createKeyboard(target);
   const out = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
   const padSticks = { roll: 0, pitch: 0, yaw: 0, throttle: 0 };
@@ -68,7 +75,8 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   let stickAxes = null;
   const lastSticks = [0, 0, 0, 0];
   let lastPresses = 0;
-  let source = 'keyboard';
+  let lastThumbs = 0;
+  let source = first;
   let assisted = false;
   /* The radio's throttle and its stick do not agree yet, after a start in the
    * air: null, or { stick, out }, stick null until it has been heard from. */
@@ -76,6 +84,7 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   let taken = false;          // that stick has been moved since
   let touched = false;
   let pressesBefore = 0;      // keyboard.presses at the last clear
+  let thumbsBefore = 0;       // and touch.presses
 
   function use(next, axes) {
     mapping = next;
@@ -93,7 +102,7 @@ export function createInput({ target = window, storage = browserStorage(), nav =
     calibrated = stored !== null;
     use(stored ?? defaultMapping(pad.mapping === 'standard'), pad.axes);
     /* Browsers show a radio when anything on it moves, a switch included. */
-    if (!keyboard.down && keyboard.presses === pressesBefore) source = 'gamepad';
+    if (!keyboard.down && keyboard.presses === pressesBefore && !touch?.down && (touch?.presses ?? 0) === thumbsBefore) source = 'gamepad';
   }
 
   /* Whether somebody has moved a stick. */
@@ -131,7 +140,7 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   }
 
   const input = {
-    /* 'gamepad' or 'keyboard': what sample() is returning. */
+    /* 'gamepad', 'keyboard' or 'touch': what sample() is returning. */
     get source() { return source; },
     /* Whether the pilot has done anything with this bird yet. */
     get touched() { return touched; },
@@ -165,27 +174,45 @@ export function createInput({ target = window, storage = browserStorage(), nav =
     /* Sticks now. dt is the frame time in seconds (keyboard easing only);
      * 0 while nobody is flying, or keys pressed in a menu move the throttle. */
     sample(dt) {
+      const pressed = keyboard.presses !== lastPresses;
+      /* Before the key has its say: it may be the one that cuts it. */
+      if (pressed && source === 'touch') keyboard.take(out.throttle);
       const keys = keyboard.sample(dt);
       const pad = findGamepad(nav);
       if (pad) {
         if (pad.id !== padId) adopt(pad);
-        if (sticksMoved(pad.axes)) source = 'gamepad';
+        if (sticksMoved(pad.axes)) {
+          if (source === 'touch') {
+            apart = { stick: null, out: out.throttle };
+            taken = false;
+          }
+          source = 'gamepad';
+        }
       } else if (padId !== null) {
         padId = null;
         stickAxes = null;
-        source = 'keyboard';
+        if (source === 'gamepad') {
+          source = first;
+          if (first === 'touch') touch.take(out.throttle);
+        }
       }
-      if (keyboard.presses !== lastPresses) {
+      if (pressed) {
         lastPresses = keyboard.presses;
         source = 'keyboard';
       }
-      const from = source === 'gamepad' && pad ? applyMapping(pad.axes, mapping, padSticks) : keys;
+      if (touch && touch.presses !== lastThumbs) {
+        lastThumbs = touch.presses;
+        if (source !== 'touch') touch.take(out.throttle);
+        source = 'touch';
+      }
+      const from = source === 'gamepad' && pad ? applyMapping(pad.axes, mapping, padSticks) : source === 'touch' ? touch.sample(dt) : keys;
       out.roll = from.roll; out.pitch = from.pitch; out.yaw = from.yaw; out.throttle = from.throttle;
       if (from === padSticks) {
         if (assisted) out.throttle = deadenMiddle(from.throttle);
         else if (apart) out.throttle = bringTogether(from.throttle, pad.axes[mapping.throttle.axis]);
         if (!apart || taken || Math.max(Math.abs(from.roll), Math.abs(from.pitch), Math.abs(from.yaw)) > OFF_CENTRE) touched = true;
-      } else if (keyboard.down || keyboard.presses !== pressesBefore) touched = true;
+      } else if (source === 'touch') touched ||= touch.touched;
+      else if (keyboard.down || keyboard.presses !== pressesBefore) touched = true;
       return out;
     },
 
@@ -195,24 +222,32 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       keyboard.setAssisted(assisted);
     },
 
-    /* Slow throttle and yaw keys, for the self-levelling mode. */
+    /* Slow throttle and yaw keys, and sticks on the glass that go no further than
+     * the keys, for the self-levelling mode. */
     setGentle(on) {
       keyboard.setGentle(on);
+      touch?.setGentle(on);
     },
 
-    /* Centre the keyboard sticks, leaving its throttle where it is. */
+    /* Centre the sticks of the keyboard and of the glass, leaving the throttle
+     * where it is. */
     release() {
       keyboard.release();
+      touch?.centre();
     },
 
-    /* Centre the keyboard sticks and cut its throttle, or with { air: true }
+    /* Centre those sticks and cut the throttle, or with { air: true }
      * leave it at hover for a bird that starts flying. */
     clear(options) {
       apart = options?.air === true ? { stick: null, out: HOVER_THROTTLE } : null;
       taken = false;
       touched = false;
       pressesBefore = keyboard.presses;
+      thumbsBefore = touch?.presses ?? 0;
       keyboard.clear(options);
+      touch?.clear(options);
+      /* What the last bird was flown with is nothing to go on from. */
+      out.throttle = options?.air === true ? HOVER_THROTTLE : 0;
     },
   };
   return input;

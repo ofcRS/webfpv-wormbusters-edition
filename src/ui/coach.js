@@ -19,7 +19,7 @@
  *     knows(id),
  *   }
  *   now     { mode: 'ASSISTED' | 'ANGLE' | 'ACRO', source: 'keyboard' |
- *             'gamepad', sticks: { roll, pitch, yaw, throttle },
+ *             'gamepad' | 'touch', sticks: { roll, pitch, yaw, throttle },
  *             level,        the sortie's id, or 'open'
  *             lost,         birds lost in this sortie so far
  *             waiting,      the bird hangs there until a control is touched
@@ -27,6 +27,7 @@
  *                           left; null without one
  *             approach,     approachOf() the nearest of them, or null
  *             astray,       this bird has got away: mission.astray
+ *             parked,       it stands where it was put, on the ground
  *             last,         and there is none after it
  *             canLock,      brackets are up and holding would work
  *             holding,      the machine is flying at him now
@@ -50,14 +51,17 @@
  *           how long, how far to the side and how far above, metres (below
  *           is negative). null: it is not coming nearer. Of a target that
  *           moves, vx and vy are where it goes meanwhile
- *   prompt  { id, keys: [[...], ...], text }   keys: rows of key caps
+ *   prompt  { id, keys: [[...], ...], text }   keys: rows of key caps, each what is
+ *             written on it, or for thumbs { icon }, a name in touchicons.js: the
+ *             button that does it or the way a thumb goes
  *
  * THE DRAWN PART
  *
  *   createCoach(container, { storage }) -> { update(now, dt), hide(),
  *     newBird(), forget(), used(action), setPicture({ barrel, letterbox }),
- *     showing }
- * showing is the id of the prompt that is up, or null.
+ *     showing, icon }
+ * showing is the id of the prompt that is up, or null; icon the picture on its cap,
+ * or null, so that the same button on the glass can be lit (touchsticks.js).
  * container is the #osd element. It listens for keys by itself, to learn
  * what the player already knows; it never acts on one. With help switched
  * off, call hide() and nothing else.
@@ -67,19 +71,28 @@
 
 import { pictureRect } from '../render/lens.js';
 import { gridCell, fillGlyph, pixelRatio } from './osdink.js';
-import { CELL_W, CELL_H } from './osdfont.js';
+import { CELL_W, CELL_H, DOT } from './osdfont.js';
 import { switchCap } from './switches.js';
+import { THUMB, fillIcon, iconSize } from './touchicons.js';
+import { HOVER_THROTTLE } from '../input/keyboard.js';
 import { mark, onLang, say } from '../i18n/index.js';
 
 const KEY = 'fpvstrike.coach.v1';
 
 /* A stick this far over is being used. */
 const MOVED = 0.25;
+/* A throttle on the glass this far off hover has been moved. */
+const NUDGED = 0.03;
 /* Nothing between the sticks and the drone: then the pilots' own words. */
 const bare = (now) => now.mode === 'ACRO';
 const pad = (now) => now.source === 'gamepad';
-/* The one cap of an action: its switch on the radio, or else its key. */
-const cap = (now, action, key) => [[(pad(now) && now.switches && switchCap(now.switches, action)) || key]];
+const glass = (now) => now.source === 'touch';
+/* What lies in the middle by itself, with nothing to press. */
+const sticks = (now) => pad(now) || glass(now);
+const thumb = (side, way) => [[{ icon: THUMB[side][way] }]];
+/* The one cap of an action: its switch on the radio, its button on the glass, or
+ * else its key. */
+const cap = (now, action, key) => [[glass(now) ? { icon: action } : (pad(now) && now.switches && switchCap(now.switches, action)) || key]];
 const stick = (now, ...names) => Object.values(names).some((n) => Math.abs(now.sticks?.[n] ?? 0) > MOVED);
 
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -166,9 +179,14 @@ const PROMPTS = [
     when: (now) => Boolean(now.astray), wait: 0.3, stay: Infinity,
   },
   {
-    id: 'sink', keys: () => [[say('LEFT STICK')]], text: () => say('DOWN A LITTLE'),
-    when: (now) => pad(now) && now.above > TOO_HIGH && now.climb > SINKS,
-    doing: (now) => pad(now) && now.above > TOO_HIGH && now.climb <= SINKS, need: 1, wait: 0.6, stay: 12,
+    /* The warning says that it takes the throttle, and not which thumb that is. */
+    id: 'lift', keys: () => thumb('left', 'up'), text: () => say('TAKE OFF'),
+    when: (now) => glass(now) && Boolean(now.parked), wait: 0.4, stay: Infinity, urgent: true,
+  },
+  {
+    id: 'sink', keys: (now) => (glass(now) ? thumb('left', 'down') : [[say('LEFT STICK')]]), text: () => say('DOWN A LITTLE'),
+    when: (now) => sticks(now) && now.above > TOO_HIGH && now.climb > SINKS,
+    doing: (now) => sticks(now) && now.above > TOO_HIGH && now.climb <= SINKS, need: 1, wait: 0.6, stay: 12,
   },
   {
     /* The day camera shows nothing at night, so this one does not wait long. */
@@ -180,27 +198,28 @@ const PROMPTS = [
     when: (now) => now.dark || now.level === 'warm' || now.level === 'balloons', on: 'KeyT', action: 'thermal', wait: 4, stay: 14,
   },
   {
-    id: 'fly', keys: (now) => (pad(now) ? [[say('RIGHT STICK')]] : oneKey(now) ? [['↑']] : [['↑'], ['←', '↓', '→']]),
+    id: 'fly', keys: (now) => (glass(now) ? thumb('right', oneKey(now) ? 'up' : 'all') : pad(now) ? [[say('RIGHT STICK')]] : oneKey(now) ? [['↑']] : [['↑'], ['←', '↓', '→']]),
     text: (now) => (oneKey(now) ? say(oneKey(now)) : bare(now) ? say('TILT') : say('FLY')),
-    when: () => true, remind: (now) => Boolean(now.waiting), doing: (now, held) => (pad(now) ? stick(now, 'roll', 'pitch') : ARROWS.some((k) => held.has(k))), need: 0.6, wait: 0.5, stay: 15,
+    when: () => true, remind: (now) => Boolean(now.waiting), doing: (now, held) => (sticks(now) ? stick(now, 'roll', 'pitch') : ARROWS.some((k) => held.has(k))), need: 0.6, wait: 0.5, stay: 15,
   },
   {
     /* Only when the way is not ahead, and then the one key for that side. */
-    id: 'turn', keys: (now) => (pad(now) ? [[say('LEFT STICK')]] : pointsAway(now) ? [[now.bearing > 0 ? 'A' : 'D']] : [['A', 'D']]), text: () => say('TURN'),
+    id: 'turn', keys: (now) => (glass(now) ? thumb('left', !pointsAway(now) ? 'sides' : now.bearing > 0 ? 'left' : 'right') : pad(now) ? [[say('LEFT STICK')]] : pointsAway(now) ? [[now.bearing > 0 ? 'A' : 'D']] : [['A', 'D']]), text: () => say('TURN'),
     when: (now) => !Number.isFinite(now.bearing) || pointsAway(now),
-    doing: (now, held) => (pad(now) ? stick(now, 'yaw') : held.has('KeyA') || held.has('KeyD')), need: 0.4, wait: (now) => (pointsAway(now) ? 0.25 : 1.5), stay: 8,
+    doing: (now, held) => (sticks(now) ? stick(now, 'yaw') : held.has('KeyA') || held.has('KeyD')), need: 0.4, wait: (now) => (pointsAway(now) ? 0.25 : 1.5), stay: 8,
   },
   {
-    id: 'climb', keys: (now) => (pad(now) ? [[say('LEFT STICK')]] : [['W', 'S']]),
+    id: 'climb', keys: (now) => (glass(now) ? thumb('left', now.approach?.over > 0 ? 'down' : 'up') : pad(now) ? [[say('LEFT STICK')]] : [['W', 'S']]),
     text: (now) => (bare(now) ? say('THROTTLE') : say('UP AND DOWN')),
-    /* A throttle stick is never at rest in the middle: only keys teach it.
+    /* A throttle stick is never at rest in the middle: only keys teach it, and
+     * the glass, where it begins at hover.
      * And only when height is what is wrong: on a line that is right, this
      * key is the one that spoils it. */
-    when: (now) => !pad(now) && wrongHeight(now) && (!oneKey(now) || now.lost > 0), doing: (now, held) => held.has('KeyW') || held.has('KeyS'), need: 0.5, wait: 0.8, stay: 8,
+    when: (now) => !pad(now) && wrongHeight(now) && (!oneKey(now) || now.lost > 0), doing: (now, held) => (glass(now) ? Math.abs(now.sticks.throttle - HOVER_THROTTLE) > NUDGED : held.has('KeyW') || held.has('KeyS')), need: 0.5, wait: 0.8, stay: 8,
   },
   {
-    id: 'mode', keys: () => [['M']], text: () => say('LESS HELP FROM THE MACHINE'),
-    when: (now) => now.level === 'open' && now.mode !== 'ACRO', on: 'KeyM', wait: 3, stay: 7, once: true,
+    id: 'mode', keys: (now) => cap(now, 'mode', 'M'), text: () => say('LESS HELP FROM THE MACHINE'),
+    when: (now) => now.level === 'open' && now.mode !== 'ACRO', on: 'KeyM', action: 'mode', wait: 3, stay: 7, once: true,
   },
 ];
 export const PROMPT_IDS = Object.freeze(PROMPTS.map((p) => p.id));
@@ -316,7 +335,7 @@ export function createPrompts(storage = browserStorage()) {
 /* The prompt as words, for tools and tests: 'SPACE  HOLD. IT KNOWS THE WAY'. */
 export function promptWords(prompt) {
   if (!prompt) return '';
-  const keys = prompt.id === 'fly' && prompt.keys.length > 1 ? say('ARROWS##the arrow keys') : prompt.keys.flat().join(' ');
+  const keys = prompt.id === 'fly' && prompt.keys.length > 1 ? say('ARROWS##the arrow keys') : prompt.keys.flat().map((key) => key.icon ? `[${key.icon}]` : key).join(' ');
   return `${keys}  ${prompt.text}`;
 }
 
@@ -363,8 +382,9 @@ export function createCoach(container, { storage } = {}) {
     const rect = pictureRect(width, height, shape.letterbox);
     const cell = gridCell(rect);
     const ratio = pixelRatio();
-    const capH = CELL_H + 2 * CAP_AIR - 4;
-    const capW = (text) => Math.max(capH, text.length * CELL_W + 2 * CAP_AIR);
+    /* A picture on a cap is higher than a letter. */
+    const capH = Math.max(CELL_H + 2 * CAP_AIR - 4, ...prompt.keys.flat().map((key) => (key.icon ? iconSize(key.icon).h * DOT + 2 * CAP_AIR : 0)));
+    const capW = (key) => Math.max(capH, (key.icon ? iconSize(key.icon).w * DOT : key.length * CELL_W) + 2 * CAP_AIR);
     const rowW = (row) => row.reduce((w, text) => w + capW(text) + CAP_GAP, -CAP_GAP);
     const keysW = Math.max(...prompt.keys.map(rowW));
     const rowH = capH + CAP_LIP + 1;
@@ -397,7 +417,10 @@ export function createCoach(container, { storage } = {}) {
         fill('#fff', x, y, cw, capH);
         ctx.fillStyle = '#000';
         const left = x + (cw - text.length * CELL_W) / 2;
-        [...text].forEach((ch, i) => fillGlyph(ctx, ch, Math.round((left + i * CELL_W) * fp), Math.round((y + (capH - CELL_H) / 2) * fp), fp));
+        if (text.icon) {
+          const { w: across, h: high } = iconSize(text.icon);
+          fillIcon(ctx, text.icon, (x + (cw - across * DOT) / 2) * fp, (y + (capH - high * DOT) / 2) * fp, DOT * fp);
+        } else [...text].forEach((ch, i) => fillGlyph(ctx, ch, Math.round((left + i * CELL_W) * fp), Math.round((y + (capH - CELL_H) / 2) * fp), fp));
         x += cw + CAP_GAP;
       }
     });
@@ -434,5 +457,6 @@ export function createCoach(container, { storage } = {}) {
       drawn = '';
     },
     get showing() { return showing?.id ?? null; },
+    get icon() { return showing?.keys[0][0].icon ?? null; },
   };
 }

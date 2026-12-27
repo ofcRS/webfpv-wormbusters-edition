@@ -13,7 +13,7 @@
  *   }
  * With settings the order has the three choices on it, folded into one line
  * (folded: foldedChoices of start.js), and with levels the strip of sorties lies
- * above; without them neither is there. switches, radio: see start.js. The keys
+ * above; without them neither is there. switches, radio, glass: see start.js. The keys
  * are folded away too. A change of language writes it all again.
  *
  * Shown while mission.state is 'briefing'. Calls onLaunch() when the player
@@ -27,13 +27,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, live, fold } from './dom.js';
-import { drawBriefingMap } from './briefingmap.js';
+import { el, makeScreen, ready, said, live, fold } from './dom.js';
+import { drawBriefingMap, mapView } from './briefingmap.js';
 import { createCoupons } from './coupons.js';
 import { orderPicture, photograph } from './pictures.js';
 import { whoWords, numberWord, placeWords, pad } from './words.js';
 import { levelWords } from '../mission/dossier.js';
 import { switchCap } from './switches.js';
+import { thumbRows } from './thumbs.js';
 import { say, mark, onLang } from '../i18n/index.js';
 
 const ARROWS = mark('ARROWS');
@@ -54,11 +55,14 @@ const ASSISTED = [['W S', mark('up, down##key')], ['A D', mark('turn##key')], [A
 const keyRows = (list, radio) => list.map(([key, does, action]) => [
   (action && radio && switchCap(radio, action)) || (key === ARROWS || key === SPACE ? say(key) : key), say(does)]);
 
+/* On a phone the whole country would be one nobody can read: CSS pixels. */
+const SMALL_MAP = 420;
+
 function rows(list, pairs) {
   list.replaceChildren(...pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 }
 
-export function createBriefing(container, settings = null, { switches, radio = null, folded } = {}) {
+export function createBriefing(container, settings = null, { switches, radio = null, glass = false, folded } = {}) {
   const coupons = createCoupons();
   const canvas = el('canvas', { className: 'brief-map' });
   const number = el('p', { className: 'form-no' });
@@ -78,7 +82,7 @@ export function createBriefing(container, settings = null, { switches, radio = n
   const choices = settings ? folded(settings) : null;
   choices?.form.append(...(switches?.() ?? []));
   /* One folded line on the sheet, not two. */
-  const keys = fold(said('If nobody showed you'), controls);
+  const keys = fold(said('If nobody showed you'), glass ? el('dl', { className: 'form keys thumbs' }, ...thumbRows()) : controls);
   choices?.el.append(keys);
   const target = el('div', { className: 'target' });
   const launch = el('button', { className: 'go' }, said('LAUNCH'), el('kbd', {}, 'ENTER'));
@@ -97,10 +101,12 @@ export function createBriefing(container, settings = null, { switches, radio = n
   let shown = null;
   function draw() {
     if (!shown) return;
-    const side = Math.max(64, Math.round(canvas.clientWidth * Math.min(window.devicePixelRatio || 1, 2)));
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    const side = Math.max(64, Math.round(canvas.clientWidth * ratio));
     canvas.width = side;
     canvas.height = side;
-    drawBriefingMap(canvas, shown);
+    const small = glass && canvas.clientWidth < SMALL_MAP;
+    drawBriefingMap(canvas, shown, small ? { view: mapView(shown.terrain, shown.mission), least: 0.95 * ratio } : {});
   }
   window.addEventListener('resize', draw);
 
@@ -143,7 +149,7 @@ export function createBriefing(container, settings = null, { switches, radio = n
       screen.show();
       shown = options;
       write();
-      launch.focus();
+      ready(launch);
     },
     hide() {
       shown = null;

@@ -12,7 +12,8 @@
  *                               stays for as long as he does: first what he
  *                               shouts, then the two keys, never both. caps:
  *                               { take, off }, the names of two switches in
- *                               place of the keys (handsCaps of switches.js)
+ *                               place of the keys (handsCaps of switches.js), or
+ *                               ON_GLASS (osdformat.js) where both are buttons
  *     clear(),
  *   }
  * voice (voice.js), optional, is asked before anything that was shouted is

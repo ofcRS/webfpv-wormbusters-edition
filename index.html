@@ -3,11 +3,20 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>WebFPV: Wormbusters Edition</title>
   <link rel="icon" href="data:,">
+  <!-- On the home screen of a phone: without the browser round it. -->
+  <link rel="manifest" href="./app.webmanifest">
+  <link rel="apple-touch-icon" href="./assets/icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Wormbusters">
+  <meta name="theme-color" content="#101214">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./osd.css">
+  <link rel="stylesheet" href="./touch.css">
   <!-- Three.js is vendored and pinned (vendor/three), so the game runs offline. -->
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.min.js" } }
@@ -18,17 +27,17 @@
   <div id="loading" role="status">
     <h1>Wormbusters: FPV drone simulator</h1>
     <!-- For whoever waits, and for search engines. The pause menu says it again. -->
-    <p id="about">A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard or a USB radio such as a RadioMaster Pocket. Ten short sorties show you how. Then comes the open hunt, on a new map every time.</p>
-    <p id="progress">Loading, about 6 MB. Contains killing, blood, and paperwork. You need a keyboard or a USB radio.</p>
+    <p id="about">A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard, a USB radio such as a RadioMaster Pocket, or two thumbs on a phone. Ten short sorties show you how. Then comes the open hunt, on a new map every time.</p>
+    <p id="progress">Loading, about 6 MB. Contains killing, blood, and paperwork.</p>
   </div>
   <script>
     (() => {
       const TEXTS = {
-        en: ['Loading, about 6 MB. Contains killing, blood, and paperwork. You need a keyboard or a USB radio.', 'It did not load. Reload the page.'],
-        uk: ['Завантажується, близько 6 МБ. Тут убивають, є кров і папери. Потрібна клавіатура або пульт через USB.', 'Не завантажилося. Оновіть сторінку.',
-          'Wormbusters: симулятор FPV-дрона', 'Безплатна гра про ударні FPV-дрони, і проти війни. Працює в браузері, зі справжньою фізикою польоту Betaflight. Літаєте з клавіатури або з пульта через USB, наприклад RadioMaster Pocket. Десять коротких вильотів показують, як це робиться. Далі вільне полювання, щоразу на новій мапі.'],
-        ru: ['Загружается, около 6 МБ. Здесь убивают, есть кровь и бумаги. Нужна клавиатура или пульт по USB.', 'Не загрузилось. Обновите страницу.',
-          'Wormbusters: симулятор FPV-дрона', 'Бесплатная игра про ударные FPV-дроны, и против войны. Работает в браузере, с настоящей физикой полёта Betaflight. Летаете с клавиатуры или с пульта по USB, например RadioMaster Pocket. Десять коротких вылетов показывают, как это делается. Дальше свободная охота, каждый раз на новой карте.'],
+        en: ['Loading, about 6 MB. Contains killing, blood, and paperwork.', 'It did not load. Reload the page.'],
+        uk: ['Завантажується, близько 6 МБ. Тут убивають, є кров і папери.', 'Не завантажилося. Оновіть сторінку.',
+          'Wormbusters: симулятор FPV-дрона', 'Безплатна гра про ударні FPV-дрони, і проти війни. Працює в браузері, зі справжньою фізикою польоту Betaflight. Літаєте з клавіатури, з пульта через USB, наприклад RadioMaster Pocket, або двома великими пальцями на телефоні. Десять коротких вильотів показують, як це робиться. Далі вільне полювання, щоразу на новій мапі.'],
+        ru: ['Загружается, около 6 МБ. Здесь убивают, есть кровь и бумаги.', 'Не загрузилось. Обновите страницу.',
+          'Wormbusters: симулятор FPV-дрона', 'Бесплатная игра про ударные FPV-дроны, и против войны. Работает в браузере, с настоящей физикой полёта Betaflight. Летаете с клавиатуры, с пульта по USB, например RadioMaster Pocket, или двумя большими пальцами на телефоне. Десять коротких вылетов показывают, как это делается. Дальше свободная охота, каждый раз на новой карте.'],
       };
       let code = navigator.language.slice(0, 2);
       try { code = JSON.parse(localStorage.getItem('fpvstrike.picture.v1')).lang ?? code; } catch { /* A new player. */ }
@@ -46,6 +55,8 @@
   <div id="view"></div>
   <!-- On-screen display, drawn over the picture (src/ui/osd.js). -->
   <div id="osd"></div>
+  <!-- Two sticks and the buttons for a thumb (src/ui/touchsticks.js). -->
+  <div id="touch"></div>
   <!-- Menus and full screens: pause, calibration, briefing, result. -->
   <div id="screens"></div>
   <script type="module" src="./src/main.js" onerror="gameFailed()"></script>

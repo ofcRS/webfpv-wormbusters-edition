@@ -33,7 +33,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen } from './dom.js';
+import { el, makeScreen, ready } from './dom.js';
 import { ACTIONS } from '../input/bindings.js';
 import { mark, onLang, say } from '../i18n/index.js';
 
@@ -220,7 +220,7 @@ export function createSwitchSheet(container, switches, { onClose }) {
       shown = true;
       draw();
       screen.show();
-      back.focus();
+      ready(back);
     },
     update() {
       if (!shown) return;

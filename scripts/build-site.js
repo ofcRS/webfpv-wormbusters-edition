@@ -2,7 +2,8 @@
  * build-site.js: the game as a folder that any static web server can serve,
  * at any path. `bun scripts/build-site.js <folder>`; the folder is replaced.
  *
- *   index.html            the page. The only file that changes in place
+ *   index.html            the page. It and sw.js are all that changes in place
+ *   sw.js                 what makes it work without a network (scripts/sw.js)
  *   LICENSE.txt, NOTICE.txt
  *   <hash>/               everything else, unchanged, named after its contents:
  *                         a cache that keeps files for hours can then never
@@ -13,7 +14,8 @@
  *
  * Nothing is bundled or minified. The page names every module in advance
  * (modulepreload), so they are fetched together and not one import after
- * another.
+ * another. The manifest of the home screen lies with everything else, so it says
+ * that the game is one folder up.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -42,7 +44,7 @@ const gameData = (name) => JSON.stringify({
   image: `${URL_OF_THE_PAGE}${name}/preview.jpg`,
   genre: ['Simulation', 'Flight simulator'],
   applicationCategory: 'GameApplication',
-  operatingSystem: 'Any, in a desktop browser with WebGL',
+  operatingSystem: 'Any, in a browser with WebGL',
   gamePlatform: 'Web browser',
   playMode: 'https://schema.org/SinglePlayer',
   inLanguage: ['en', 'uk', 'ru'],
@@ -53,7 +55,7 @@ const gameData = (name) => JSON.stringify({
 
 /* What the running game asks for besides its modules. */
 const RUNTIME = [
-  'styles.css', 'osd.css', 'assets',
+  'styles.css', 'osd.css', 'touch.css', 'assets',
   'vendor/three/three.module.min.js', 'vendor/three/LICENSE',
   'vendor/webfpv/sim.wasm', 'vendor/webfpv/betaflight-default.diff', 'vendor/webfpv/LICENSE',
 ];
@@ -61,8 +63,8 @@ const RUNTIME = [
  * pictures (5 MB, a new copy with every version) stay at home. */
 const PREVIEW = 'docs/media/hero-hunt.jpg';
 const SOURCE = [
-  'index.html', 'styles.css', 'osd.css', 'package.json', 'bun.lock', 'README.md', 'LICENSE', 'NOTICE',
-  'src', 'assets', 'vendor', 'scripts', 'tests', 'branding/models',
+  'index.html', 'styles.css', 'osd.css', 'touch.css', 'app.webmanifest', 'package.json', 'bun.lock', 'README.md', 'LICENSE', 'NOTICE',
+  'src', 'assets', 'vendor', 'scripts', 'tests', 'branding/models', 'branding/readme/icons.py',
   'docs/interfaces.md', 'docs/design-notes.md', 'docs/physics-notes.md', PREVIEW,
 ];
 
@@ -97,7 +99,7 @@ async function copy(files, to) {
 }
 
 function once(text, from, to) {
-  if (text.split(from).length !== 2) throw new Error(`index.html: expected once: ${from}`);
+  if (text.split(from).length !== 2) throw new Error(`expected once: ${from}`);
   return text.replace(from, () => to);
 }
 
@@ -146,13 +148,33 @@ async function build(target) {
   <link id="source" rel="alternate" type="application/zip" href="./${name}/source.zip">
   <script type="application/ld+json">${gameData(name)}</script>
   <title>${TITLE}</title>`);
-  for (const file of ['styles.css', 'osd.css', 'vendor/three/three.module.min.js', 'src/main.js']) {
+  for (const file of ['styles.css', 'osd.css', 'touch.css', 'app.webmanifest', 'assets/icons/apple-touch-icon.png', 'vendor/three/three.module.min.js', 'src/main.js']) {
     page = once(page, `"./${file}"`, `"./${name}/${file}"`);
   }
   const preload = ['vendor/three/three.module.min.js', ...modules]
     .map((file) => `  <link rel="modulepreload" href="./${name}/${file}">\n`).join('');
   page = once(page, '</head>', `${preload}</head>`);
+  /* When the game is there, and not while it still loads. */
+  page = once(page, '</body>', `  <script>
+    if ('serviceWorker' in navigator) addEventListener('load', () => setTimeout(async () => {
+      const tell = (worker) => worker?.postMessage('${name}');
+      const site = await navigator.serviceWorker.register('./sw.js').catch(() => null);
+      tell(site?.waiting);
+      site?.addEventListener('updatefound', () => {
+        const { installing } = site;
+        installing.addEventListener('statechange', () => { if (installing.state === 'installed' && site.active) tell(installing); });
+      });
+    }, 3000));
+  </script>
+</body>`);
   await Bun.write(join(out, 'index.html'), page);
+
+  const manifest = await Bun.file(join(ROOT, 'app.webmanifest')).json();
+  await Bun.write(join(out, name, 'app.webmanifest'), JSON.stringify({ ...manifest, start_url: '../', scope: '../' }, null, 2));
+  let worker = await Bun.file(join(ROOT, 'scripts/sw.js')).text();
+  worker = once(worker, "'@VERSION@'", `'${name}'`);
+  worker = once(worker, "['@FILES@']", JSON.stringify([...files, 'app.webmanifest'].map((file) => `./${name}/${file}`)));
+  await Bun.write(join(out, 'sw.js'), worker);
 
   /* The version before this one stays for whoever still has its page open, or in
    * the browser's cache. */

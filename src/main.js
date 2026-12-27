@@ -10,6 +10,7 @@
  *   mission/mission    createMission(...)          briefing..result
  *   mission/guide      createGuide(...)            how much is given away
  *   input/input        createInput()               the sticks
+ *   input/touch        createTouch()               two thumbs on glass, seen and drawn by ui/touchsticks
  *   input/switches     createSwitches(...)         everything else on the radio
  *   sim/flight         createFlight(sim)           1 kHz physics, contacts
  *   render/*           meshes, effects, cameras, video look
@@ -38,7 +39,8 @@
  * rule is that whenever it says 'flying' with a bird this file has not put
  * out yet, that bird is put where mission.launch says. In the first two
  * sorties (level.waits) it then hangs there, and the world with it, until the
- * player touches a control: reading costs nothing.
+ * player touches a control: reading costs nothing. So does looking for the sticks
+ * on a phone: after a pause it goes on when a thumb lands.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -51,6 +53,7 @@ import { buildDiff } from './config/rates.js';
 import { CAMERA_TILT_DEG } from './config/flight.js';
 import { createInput } from './input/input.js';
 import { FLIGHT_KEYS } from './input/keyboard.js';
+import { createTouch } from './input/touch.js';
 import { createSwitches } from './input/switches.js';
 import { generateTerrain } from './world/terrain.js';
 import { placeHunt } from './targets/hunt.js';
@@ -64,6 +67,7 @@ import { createView } from './render/scene.js';
 import { poseFpvCamera } from './render/camera.js';
 import { createSpotterAim } from './render/spottercam.js';
 import { terrainMeshSteps } from './render/terrainmesh.js';
+import { createEconomy } from './render/economy.js';
 import { createHuntScene } from './render/huntscene.js';
 import { PROP_LOOKS, touches } from './render/props.js';
 import { clatter } from './audio/clatter.js';
@@ -82,7 +86,9 @@ import { createPauseMenu } from './ui/pause.js';
 import { createSettings, nextOf, FLIGHTS } from './ui/settings.js';
 import { createGuideLayer } from './ui/guide.js';
 import { createCoach, approachOf } from './ui/coach.js';
-import { shoutLowAt } from './ui/osdformat.js';
+import { shoutLowAt, ON_GLASS } from './ui/osdformat.js';
+import { createPhone, onGlass } from './ui/phone.js';
+import { createTouchSticks } from './ui/touchsticks.js';
 import { createCalibrateScreen } from './ui/calibrate.js';
 import { createStart } from './ui/start.js';
 import { createSwitchSheet, createSwitchLine, handsCaps } from './ui/switches.js';
@@ -115,6 +121,10 @@ const BOING = Object.freeze([
   { at: 0.12, type: 'triangle', hz: 150, to: 320, attack: 0.01, decay: 0.09, peak: 0.1, glide: 0.2 },
   { type: 'lowpass', hz: 420, decay: 0.03, peak: 0.25 },
 ]);
+/* What a phone does to the hand at a hit, milliseconds. */
+const BUZZ = 90;
+/* A bird this high, metres, has left the ground. */
+const LIFTED = 0.4;
 const DEATH_FRAME = Object.freeze({ quick: 0.6, real: 1 });
 const LAST_OF_IT = 0.4;
 /* Nor does a second Enter mean "and on": the report cannot be left by a key
@@ -154,11 +164,15 @@ async function fetchOk(url) {
 }
 
 async function boot() {
+  let screen = 'loading';
   /* First of all: it knows the language, also for saying that nothing works. */
   const settings = createSettings();
   const screensEl = document.getElementById('screens');
-  const view = createView(document.getElementById('view'));
+  const view = createView(document.getElementById('view'), { plain: onGlass() });
   const videoLook = createVideoLook(view.renderer);
+  /* A phone draws what it can. */
+  const economy = onGlass() ? createEconomy() : null;
+  if (economy) videoLook.setCost(economy.now);
   const thermal = createThermal(view.scene);
   const osdEl = document.getElementById('osd');
   const osd = createOsd(osdEl);
@@ -169,7 +183,9 @@ async function boot() {
   /* The men and the operator: one of them at a time. */
   const voice = createVoice();
   const notices = createNotices(voice);
-  const input = createInput();
+  const phone = createPhone(document.body, settings, { onLost: letGo });
+  const touch = createTouch();
+  const input = createInput({ touch, source: phone.glass ? 'touch' : 'keyboard' });
   const switches = createSwitches({ sticks: () => input.stickAxes });
   const spotterAim = createSpotterAim();
   const progress = createProgress();
@@ -190,7 +206,6 @@ async function boot() {
   const sim = await createSim(wasm, buildDiff(tune));
   const flight = createFlight(sim);
 
-  let screen = 'loading';
   /* The sortie in hand: one of LEVELS, or an openLevel. */
   let level = null;
   let seed = 0;
@@ -241,6 +256,10 @@ async function boot() {
   let radioFlew = false;
   let radioGone = false;
   let radioLost = false;
+  /* The thumbs have been taken off the glass, and not by whoever they belong to. */
+  let glassLost = false;
+  /* The game goes on when one lands. */
+  let untilThumb = false;
   let accumulatorMs = 0;
   let lastFrameMs = performance.now();
   /* The pause menu's picture settings change these two (settings.subscribe below). */
@@ -250,6 +269,13 @@ async function boot() {
     bird: 1, birds: 1, link: 1, picture: 'day', thermal: false, spotter: false, replaying: false, notice: null, shoutLow: false,
   });
 
+  const touchSticks = createTouchSticks(document.getElementById('touch'), touch, {
+    onAction(name) {
+      coach.used(name);
+      TAPPED[name][screen]?.();
+    },
+    onLost: letGo,
+  });
   /* The player's settings (src/ui/settings.js): applied now and on every change. */
   settings.subscribe((s) => {
     cameraTilt = (s.cameraTiltDeg * Math.PI) / 180;
@@ -267,7 +293,7 @@ async function boot() {
 
   /* Whatever is drawn over the picture has to know its shape. */
   function shapePicture() {
-    for (const layer of [osd, guideLayer, coach]) layer.setPicture(videoLook.picture);
+    for (const layer of [osd, guideLayer, coach, touchSticks]) layer.setPicture(videoLook.picture);
   }
 
   const picture = createPicture({
@@ -289,17 +315,20 @@ async function boot() {
   }
 
   const pauseMenu = createPauseMenu(screensEl, {
-    onResume: () => setScreen('flying'),
+    onResume: () => {
+      phone.fullscreen();
+      setScreen('flying');
+    },
     onCalibrate: () => setScreen('calibrate'),
     onReset: abandon,
     onOrders: () => startSortie(level, { kind: forcedKind }),
-  }, settings, { switches: switchRows });
+  }, settings, { switches: switchRows, glass: phone.glass });
   const calibrateScreen = createCalibrateScreen(screensEl, {
     onDone: (mapping) => { input.setMapping(mapping); setScreen('paused'); },
     onCancel: () => setScreen('paused'),
-  });
+  }, { glass: phone.glass });
   const switchSheet = createSwitchSheet(screensEl, switches, { onClose: () => setScreen(switchesFrom) });
-  const start = createStart(screensEl, settings, { switches: switchRows, radio: switches });
+  const start = createStart(screensEl, settings, { switches: switchRows, radio: switches, phone });
   const nextBird = createNextBird(screensEl);
   const resultScreen = createResult(screensEl);
   const languages = createLanguageMenu(screensEl, settings);
@@ -344,6 +373,8 @@ async function boot() {
     }
     /* The throttle is cut only when a bird is parked. */
     if (next !== 'flying') input.release();
+    untilThumb = next === 'flying' && cameFrom === 'paused' && input.source === 'touch';
+    if (!BARE.has(next)) touch.letGo();
     /* Time spent in a menu must not arrive as one long frame. */
     lastFrameMs = performance.now();
   }
@@ -384,6 +415,7 @@ async function boot() {
   function putOut(bird) {
     const { air = null } = mission.launch;
     birdOut = bird;
+    if (economy?.between()) videoLook.setCost(economy.now);
     flight.spawn(mission.launch, { keepWorld: bird > 1, air });
     huntScene.newBird();
     telemetry.lastContact = null;
@@ -510,7 +542,7 @@ async function boot() {
     if (screen === 'briefing') showOrder(job.plan);
     else setScreen('briefing');
     yield;
-    const parts = terrainMeshSteps(job.plan.terrain);
+    const parts = terrainMeshSteps(job.plan.terrain, { weeds: economy?.now.weeds });
     let part = parts.next();
     for (; !part.done; part = parts.next()) {
       if (part.value) {
@@ -586,6 +618,7 @@ async function boot() {
   /* The same men in the same places. In quick pace nobody needs to read the
    * order twice. */
   function retry() {
+    phone.fullscreen();
     if (level.id !== 'open') progress.select(level.id);
     startSortie(level, { kind: forcedKind, go: settings.values.pace === 'quick' });
   }
@@ -594,6 +627,9 @@ async function boot() {
    * paper between two. */
   function launch() {
     if (screen !== 'briefing' && screen !== 'next') return;
+    /* Whatever took the thumbs away before, he is back. */
+    glassLost = false;
+    phone.fullscreen();
     if (build) {
       build.launch = true;
       return;
@@ -654,6 +690,7 @@ async function boot() {
     huntScene.strike(event, mission.lastStrike);
     /* What was on the display was about a bird that is gone. */
     notices.clear();
+    if (input.source === 'touch') phone.buzz(BUZZ);
     if (event.kind !== 'shot') {
       holdPicture();
       /* What is full of air only says boing. */
@@ -686,7 +723,7 @@ async function boot() {
     KeyM: { flying: toggleMode, paused: toggleMode },
     KeyT: { flying: toggleThermal, spotter: toggleThermal, next: toggleThermal },
     KeyN: { flying: toggleNight, spotter: toggleNight, next: toggleNight },
-    KeyF: { flying: () => { waiting = false; flight.trigger(); } },
+    KeyF: { flying: () => { waiting = false; untilThumb = false; flight.trigger(); } },
     KeyE: { flying: takeHim },
     Space: { flying: toggleArmed },
   };
@@ -695,6 +732,11 @@ async function boot() {
   const SWITCHED = {
     detonate: KEYS.KeyF, prisoner: KEYS.KeyE, thermal: KEYS.KeyT, night: KEYS.KeyN, giveup: { flying: abandon },
     go: { ...KEYS.Enter, impact: skip, spotter: skip, paused: () => setScreen('flying'), result: () => resultScreen.press('Enter') },
+  };
+
+  /* And on the glass (ui/touchplace.js). */
+  const TAPPED = {
+    detonate: KEYS.KeyF, prisoner: KEYS.KeyE, thermal: KEYS.KeyT, night: KEYS.KeyN, mode: KEYS.KeyM, giveup: { flying: abandon }, pause: { flying: KEYS.Escape.flying },
   };
 
   /* Whatever was flipped since the last frame. Which of them may fire, and when
@@ -731,21 +773,54 @@ async function boot() {
     }
   }
 
+  /* A call, another page, the phone upright: nobody flies on by himself. */
+  function letGo() {
+    touch.letGo();
+    if (screen === 'flying') setScreen('paused');
+    else if (input.source === 'touch' && TIMED.has(screen)) glassLost = true;
+  }
+  function watchGlass() {
+    if (glassLost && (touch.down || !TIMED.has(screen))) glassLost = false;
+    if (screen === 'flying' && (glassLost || phone.upright)) {
+      glassLost = false;
+      setScreen('paused');
+    }
+    if (untilThumb && (touch.down || input.source !== 'touch')) untilThumb = false;
+  }
+
+  /* Only what does something now, and as little of it as there is. */
+  function buttonsOnGlass(handsUp) {
+    const dark = level.light === 'evening' || level.light === 'night';
+    return ['pause', 'mode', 'giveup', 'thermal', ...(dark || picture.name === 'night' ? ['night'] : []), 'detonate', ...(handsUp ? ['prisoner'] : [])];
+  }
+  /* While the hit is shown only thumbs that fly stay thumbs: from whoever has a
+   * radio a tap ends the view from above, and does not take the next bird. */
+  function drawSticks(handsUp) {
+    const byThumb = input.source === 'touch';
+    const drawn = screen === 'flying' && byThumb;
+    touchSticks.update({
+      live: screen === 'flying' || (byThumb && (screen === 'impact' || screen === 'spotter')), drawn, calls: waiting || untilThumb,
+      shown: drawn ? buttonsOnGlass(handsUp) : [], on: picture.name === 'day' ? [] : [picture.name], hint: drawn ? coach.icon : null,
+    });
+    osd.setSide(touchSticks.side);
+  }
+
+  /* This sheet is so new that whoever presses something may still mean the last. */
+  const tooSoon = () => (performance.now() - openedAt) / 1000 < (screen === 'result' ? REPORT_AFTER : screen === 'briefing' && cameFrom === 'result' ? ORDER_AFTER : 0);
+
   window.addEventListener('keydown', (ev) => {
     /* The browser lets sound start only from a key or a click. */
     audio.unlock();
     /* An Enter held down, or too soon after the last one, is still that one;
      * the button that has the focus must not take it for another. */
-    const sinceOpened = (performance.now() - openedAt) / 1000;
-    const tooSoon = sinceOpened < (screen === 'result' ? REPORT_AFTER : screen === 'briefing' && cameFrom === 'result' ? ORDER_AFTER : 0);
-    if (ev.code === 'Enter' && !FORMS.has(screen) && (ev.repeat || tooSoon)) {
+    if (ev.code === 'Enter' && !FORMS.has(screen) && (ev.repeat || tooSoon())) {
       ev.preventDefault();
       return;
     }
     if (ev.repeat || ev.metaKey || ev.ctrlKey || ev.altKey) return;
     /* The keys on the report are printed on its buttons. */
     if (screen === 'result') {
-      if (!tooSoon && resultScreen.press(ev.code)) ev.preventDefault();
+      if (!tooSoon() && resultScreen.press(ev.code)) ev.preventDefault();
       return;
     }
     const action = KEYS[ev.code]?.[screen] ?? ((screen === 'spotter' || last) && SKIP_KEYS.has(ev.code) ? skip : null);
@@ -754,20 +829,30 @@ async function boot() {
     ev.preventDefault();
     action();
   });
-  window.addEventListener('pointerdown', () => {
+  /* A click does not say so in every browser. */
+  let byFinger = false;
+  window.addEventListener('pointerdown', (ev) => {
+    byFinger = ev.pointerType === 'touch';
     audio.unlock();
     skip();
   });
+  /* For a finger it is the lifting that counts as having asked for something. */
+  for (const type of ['pointerup', 'touchend']) window.addEventListener(type, () => audio.unlock());
+  /* The tap that ended the view from above, once too often, is no answer either, nor
+   * is the second of two on NEXT. */
+  window.addEventListener('click', (ev) => {
+    if (!byFinger || !tooSoon()) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+  }, true);
 
   function resize() {
     const { width, height } = view.resize();
     videoLook.setSize(width, height);
   }
   window.addEventListener('resize', resize);
-  /* A hidden tab gets no frames; do not fly blind when it comes back. */
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === 'flying') setScreen('paused');
-  });
+  /* A hidden tab gets no frames; do not fly blind when it comes back: letGo, which
+   * phone.js calls. */
 
   /* Whole milliseconds owed to the world; the rest stays in the accumulator. */
   function takeSteps(dt) {
@@ -815,7 +900,7 @@ async function boot() {
    * prompt. The camera has to be posed for this frame already. */
   function showHelp(dt, sticks) {
     const targets = listTargets({ hunt, people, props, mission, poses: flight.vehiclePoses, scale: level.men?.blastScale });
-    cue = guide.update({ time: gameTime, telemetry, targets, trail: hunt.people[0]?.trail ?? null, dt: waiting ? 0 : dt, quiet: unseen() });
+    cue = guide.update({ time: gameTime, telemetry, targets, trail: hunt.people[0]?.trail ?? null, dt: waiting || untilThumb ? 0 : dt, quiet: unseen() });
     const { pos } = telemetry;
     const handsUp = people.givingUp(pos) !== null;
     const metresTo = (t) => Math.hypot(t.x - pos.x, t.y - pos.y, t.z - pos.z);
@@ -839,7 +924,7 @@ async function boot() {
       above: nearest ? pos.z - nearest.z : 0, climb: telemetry.climb,
       handsUp, dark: level.light === 'evening' || level.light === 'night', thermal: thermal.on, blind: level.light === 'night' && picture.name === 'day', switches, busy: telemetry.notice !== null || !telemetry.armed,
       lost: mission.birds.used - 1, waiting, bearing: cue.arrow?.bearing ?? null, approach: approachOf(telemetry, nearest),
-      astray: mission.astray, last: mission.birds.left <= 0,
+      astray: mission.astray, parked: !mission.launch.air && telemetry.altitude < LIFTED, last: mission.birds.left <= 0,
     }, dt);
     guideLayer.update(cue, { project, ground: terrain.heightAt, pos, heading: telemetry.heading, quiet: unseen() });
   }
@@ -862,10 +947,12 @@ async function boot() {
   function frame(nowMs) {
     requestAnimationFrame(frame);
     const dt = Math.min(MAX_FRAME_SECONDS, Math.max(0, (nowMs - lastFrameMs) / 1000));
+    if (screen === 'flying' && economy?.frame(nowMs - lastFrameMs)) videoLook.setCost(economy.now);
     lastFrameMs = nowMs;
     /* A bird that waits for the first key takes that key at once. */
     const sticks = input.sample(screen === 'flying' ? dt : 0);
     watchRadio();
+    watchGlass();
     obeySwitches();
     settleControls();
 
@@ -875,8 +962,9 @@ async function boot() {
     }
     /* The hit from a moment before: the world stands still for it. */
     const replaying = screen === 'spotter' && huntScene.replaying;
-    const live = LIVE.has(screen) && !(waiting && screen === 'flying') && !replaying;
-    const timed = TIMED.has(screen) && !(waiting && screen === 'flying') && !last;
+    const still = (waiting || untilThumb) && screen === 'flying';
+    const live = LIVE.has(screen) && !still && !replaying;
+    const timed = TIMED.has(screen) && !still && !last;
     if (!FORMS.has(screen)) {
       pictureTime += dt;
       voice.tick(dt);
@@ -902,7 +990,7 @@ async function boot() {
     /* After the screens: a replay begins with one of them. */
     telemetry.replaying = huntScene.replaying;
     const handsUp = screen === 'flying' && people.givingUp(telemetry.pos) !== null;
-    telemetry.notice = notices.current(pictureTime, handsUp, handsUp && input.source === 'gamepad' ? handsCaps(switches) : null);
+    telemetry.notice = notices.current(pictureTime, handsUp, !handsUp ? null : input.source === 'touch' ? ON_GLASS : input.source === 'gamepad' ? handsCaps(switches) : null);
     /* The key that sets it off goes before whatever he is shouting. */
     if (telemetry.notice && coach.showing === 'trigger') telemetry.notice = { ...telemetry.notice, sub: null };
 
@@ -916,6 +1004,7 @@ async function boot() {
     osd.update(telemetry);
     audio.update(telemetry, people, last ? 'held' : screen, engineHeard());
     if (screen === 'flying') showHelp(dt, sticks);
+    drawSticks(handsUp);
     videoLook.setLink(watching() ? SPOTTER_LINK : telemetry.link);
     /* Nothing moves behind an order: while the next map is being built the last
      * picture stays, and the time goes to the map. */
@@ -939,7 +1028,7 @@ async function boot() {
   document.getElementById('loading')?.remove();
   /* For the browser console and automated checks; nothing in the game reads it. */
   window.game = {
-    sim, flight, telemetry, view, audio, thermal, settings, progress, switches,
+    sim, flight, telemetry, view, audio, thermal, settings, progress, switches, touch,
     /* An open hunt on this map, with a hunt kind of one's own ({ kind }, also
      * 'lorry' and 'washer', which chance never picks) and with { who } what
      * hunt.js takes from a level, `enough` included; or a sortie. */
@@ -947,7 +1036,7 @@ async function boot() {
     startLevel: pick,
     get level() { return level; },
     get cue() { return cue; },
-    get waiting() { return waiting; },
+    get waiting() { return waiting || untilThumb; },
     /* Whether another sortie is on its way; until then all these are the last. */
     get building() { return build !== null; },
     get screen() { return screen; },

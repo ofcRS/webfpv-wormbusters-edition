@@ -132,14 +132,18 @@ meanwhile.
 | Esc | flying, paused, calibrate, switches | pause and back |
 
 The radio's switches do the same things through the same functions (`SWITCHED`
-in `main.js`, `src/input/switches.js` below).
+in `main.js`, `src/input/switches.js` below), and so do the buttons on the glass
+(`TAPPED`, `src/ui/touchsticks.js`). A call, another page, a phone turned upright, the
+whole screen given up: `letGo` takes both thumbs off and pauses, or as soon as the
+next bird is up. After a pause a bird that is flown on glass waits, and the world with
+it, until a thumb lands (`untilThumb`).
 
 The flight keys are in `src/input/keyboard.js`. They count only while
 `flying`, but one held down through a pause or a lost bird goes on counting
 afterwards; the keyboard throttle keeps its place through a pause, is cut when a
 bird is parked and set to hover when one starts in the air. In the browser
 console `window.game` has `sim`, `flight`, `telemetry`, `view`, `audio`,
-`thermal`, `settings`, `progress`, `switches`, `level`, `cue`, `waiting`,
+`thermal`, `settings`, `progress`, `switches`, `touch`, `level`, `cue`, `waiting`,
 `building` (another sortie is on its way), `picture`, `frozen`, `replaying`, `mission`,
 `terrain`, `hunt`, `people`, `screen`, `seed`, `startLevel(id)` and
 `startMission(seed, { kind, who })`, which is an open hunt; `who` is a level's
@@ -319,7 +323,8 @@ ground) and `climb`: a radio pilot who hangs above 40 m is told once where down 
 is the height that is wrong, turning only when he is not ahead. With the radio
 flying and `switches` in `now`, a prompt names the switch instead of the key;
 `used(action)` says that one was used. `dark` offers the thermal picture, `blind`
-(night, and the day camera on) night vision. Both layers and the
+(night, and the day camera on) night vision. `parked` asks a thumb for the throttle
+before anything else, because the warning does not say which one has it. Both layers and the
 display need `setPicture(videoLook.picture)` whenever it changes.
 
 ## Terrain: `src/world/terrain.js`
@@ -417,7 +422,8 @@ goes round for ever, and leaves one lap of ruts.
 ## Terrain meshes: `src/render/terrainmesh.js`
 
     buildTerrainMeshes(terrain) -> THREE.Group      // userData.seed is set
-    terrainMeshSteps(terrain)                       // the same, as a generator that stops
+    terrainMeshSteps(terrain, { weeds })            // weeds: the share of them, 0..1 (economy.js);
+                                                    // the same, as a generator that stops
                                                     // between parts; it yields a texture when
                                                     // one is ready to be sent, and returns the group
 
@@ -432,7 +438,8 @@ The ground is one Lambert material. Two painted maps feed it: the colour of
 the land as it would be without snow, and `paintCover`, which says how much
 snow lies on each place and how thick and tall the dead weeds stand there.
 The shader breaks the snow into patches; `weedmesh.js` plants by the same
-map. Weeds are not solid. Trees are drawn as wood that fills their collision
+map. Weeds are not solid. Of the stalks and the scrub only those that do grow are
+drawn: they were most of the triangles of a picture. Trees are drawn as wood that fills their collision
 capsule (`treeshape.js`).
 
 Sky, fog and light belong to `src/render/scene.js` and `src/render/sky.js`.
@@ -776,6 +783,7 @@ the thermal one is on, a day with neither.
       setSize(width, height),   // CSS pixels
       setEnabled(on),           // false: a clean picture; static at 1 is still drawn
       setLetterbox(on),         // true: a centred 4:3 frame
+      setCost(step),            // lines and samples, an entry of economy.js; for phones only
       picture,                  // { barrel, letterbox } as drawn now, for osd.setPicture
     }
 
@@ -783,13 +791,26 @@ the thermal one is on, a day with neither.
 `camera.aspect` to the shape of the picture. The constants are `LOOK` in
 `videoshader.js`; the lens model shared with the display is `lens.js`.
 
+## What a phone can draw: `src/render/economy.js`
+
+    createEconomy(steps) -> { now, frame(ms) -> bool, between() -> bool }
+    now = { source, samples, pass, ratio, weeds }
+
+Pure. `main.js` has one only where the finger is what the page is worked with
+(`onGlass`), tells it of every frame of a flight and asks `between()` with every new
+bird; true means that `now` has changed, and `videoLook.setCost` gets it. Frames over
+22 ms cost a step between two birds, over 45 ms at once. A step that did not make them
+shorter is taken back, and that is the end of it: a phone that saves its battery shows
+thirty a second whatever is in them. `weeds` counts for the next map.
+
 ## Sound: `src/audio/audio.js`
 
     createAudio() -> { unlock(), update(telemetry, people, screen, engine), play(name, opts), near(metres), setMuted(on), muted }
 
 All synthesised. Browsers start sound only from a key or a click, so `unlock`
 is called on every one; before it nothing exists and every call does
-nothing. A switch on the radio is neither, so whoever touches nothing else hears
+nothing. For a finger it is its lifting that counts. After a call Safari's context is
+`interrupted`, and goes on by itself or with the next touch. A switch on the radio is neither, so whoever touches nothing else hears
 nothing. The screen is `'held'` while the last picture stands still: silence at once.
 `play` names: `arm`, `blast` (`{ after }`: seconds from now, and nothing to hear until
 then), `spotterBlast` (`{ distance }`: nearer
@@ -856,10 +877,10 @@ Telemetry is one reused object; do not keep references to it:
 
 ## Paper: start, order, next bird, report
 
-    createStart(container, settings, { switches, radio }) -> { show({ mission, terrain, seed, level, levels, progress, onLaunch, onPick, onRead }), hide(), update() }
+    createStart(container, settings, { switches, radio, phone }) -> { show({ mission, terrain, seed, level, levels, progress, onLaunch, onPick, onRead }), hide(), update() }
     createNextBird(container) -> { show({ mission, people, seed, page, onLaunch, onAbandon, onRead }), hide() }
     createResult(container)   -> { show({ result, seed, level, next, offerSkip, heat, done, onNext, onRetry, onSkip, onRead }), press(code), hide() }
-    createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings, { switches }) -> { show({ device, pace, lost }), update(device), hide() }
+    createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings, { switches, glass }) -> { show({ device, pace, lost }), update(device), hide() }
     createLanguageMenu(container, settings) -> { el, setVisible(on) }
 
 **Few words.** A start sheet has 45 at most, a sheet of the report 60, in every
@@ -867,6 +888,14 @@ language; `tests/words.test.js` builds them and counts. The rest is in a `fold`
 (`dom.js`): settings and keys, OPEN FILE, the account, About. `onRead(lines)` hears the
 English of what now lies there, and of a file when it is opened; `main.js` hands it to
 the deck.
+
+**On a phone** (`touch.css`) everything there is to press is 44 px high or more, a
+sheet that is too long scrolls and is not drawn smaller, and its big button stays at
+the foot of the window. The list of keys is one of thumbs and of the pictures on the
+buttons (`thumbs.js`). RESUME stays at the head of the pause. A `fold` a finger opens comes up as far as it takes to be read.
+The map of an order is the part with the drone and the circle in it (`mapView`). The queries are `(pointer: coarse)`, and with
+`(max-height: 500px)` for a phone on its side; nothing there touches what somebody with a
+mouse sees.
 
 `container` is `#screens`. `dom.js` has `el`, `makeScreen`, `fold` and `said`; the look is
 in `styles.css`. `switches` is a function that makes the line about the radio's
@@ -899,7 +928,7 @@ away.
 ## Settings: `src/ui/settings.js`
 
     createSettings(storage) -> { values, set(patch), subscribe(fn), radio(calibrated) }
-    values = { videoLook, letterbox, cameraTiltDeg, sound, deathFrame, limbs,
+    values = { videoLook, letterbox, cameraTiltDeg, sound, vibration, deathFrame, limbs,
                flight: 'angle' | 'acro', help: 'auto' | 'always' | 'off', pace: 'quick' | 'real',
                lang: 'en' | 'uk' | 'ru' }
 
@@ -932,7 +961,8 @@ out of the source, so the key has to be a literal in single quotes.
 
 ## Input: `src/input/input.js`
 
-    createInput() -> { sample(dt), source, touched, device, stickAxes, rawAxes(), setMapping(m), release(),
+    createInput({ target, storage, nav, touch, source }) -> {
+                       sample(dt), source, touched, device, stickAxes, rawAxes(), setMapping(m), release(),
                        clear({ air }), setGentle(on), setAssisted(on) }
 
 `touched`: a flight key or a stick has been used since the last `clear`. A key
@@ -945,6 +975,60 @@ from there at once, both ways, until the two agree. `setAssisted` turns the thro
 command; no flight mode reads it that way yet, and nothing calls it. Only a stick
 makes the radio the thing that flies, never a switch; `stickAxes` are the raw axes
 they are on.
+
+`source` is `'keyboard'`, `'gamepad'` or `'touch'`: whoever moved last. The `source` it is
+made with flies until somebody has. The throttle is handed over to thumbs and by them,
+whoever has the other end.
+
+## Two thumbs: `src/input/touch.js`, `src/ui/touchsticks.js`, `src/ui/touchplace.js`
+
+    createTouch({ scale }) -> { press(id, side, x, y) -> bool, move(id, x, y), lift(id), letGo(),
+                       sample(dt), clear({ air }), centre(), take(throttle), setGentle(on), setScale(scale),
+                       presses, down, touched, throttle, thumbs }
+    THROW, GENTLE_THROW, pxPerMm(width, height)
+
+Pure, and the third thing `input.js` reads. Left: throttle and yaw; right: pitch and
+roll. The middle of a stick is where the thumb lands. The throttle keeps its value when
+the thumb lifts, begins at hover with a bird in the air, and goes on from its value
+under the next thumb; the others spring back. All ways are in millimetres of glass:
+8.5 to the ring, and 6 to the end in `angle`, where the end is what a key gives
+(`DEFLECT`, `GENTLE.yaw`). The middle of yaw goes along with a thumb that moves the
+throttle, so neither leaks into the other. Nothing holds a height or aims.
+
+    createTouchSticks(container, touch, { onAction, onLost }) -> { update({ live, drawn, calls, shown, on, hint }),
+                       setPicture({ letterbox }), side }
+    touchPlaces({ width, height, inset, rect, scale }, shown) -> { buttons, left, right, ring, side }
+
+`#touch` lies over the display and under the sheets and hears every finger in `flying`,
+`impact` and `spotter`. Detonate and prisoner act when the finger lands; the small
+buttons when it lifts, and one that slides off instead, or rests there for `HELD`
+milliseconds, was a thumb looking for its stick. So may one be that comes down on the
+charge right after a stick was let go over it: then it too waits for the lifting
+(`actsAtOnce`). A sheet takes the thumbs off their sticks; one that stays on the glass
+meanwhile has its stick again with its next move. From whoever flies with keys or a
+radio a tap in `impact` or `spotter` is no thumb. `touchPlaces` is pure and
+`tests/touch.test.js` asks it about every size of
+phone: nothing under 48 px, nothing on top of anything, nothing under the camera. The
+buttons lie in the black bars beside the 4:3 picture; where those are too narrow, `side`
+is how far the display's words come in (`osd.setSide`). `hint` is `coach.icon`: the
+prompts name a gesture or a button by its picture, `{ icon }` in `keys`, a name in
+`touchicons.js`.
+
+    createPhone(container, settings, { onLost }) -> { glass, upright, fullscreen(), buzz(ms), homeLine, homeRead() }
+
+`src/ui/phone.js`: `glass` is `(pointer: coarse)`; upright, a picture asks to turn it,
+and says what to do about one whose rotation is locked: a tap where the page may hold
+the screen itself, and elsewhere, after five seconds, why nothing happens.
+`fullscreen()` does nothing on an iPad, where a push downwards ends it. No browser makes a
+click of a tap while another finger lies on the glass; `pressBeside(container)` does.
+
+## Without a network: `scripts/sw.js`
+
+Only in what `scripts/build-site.js` makes. One cache for a version, with its page and
+all of its files, or none. The page comes from the network, or after three seconds from
+the cache; the files, whose folder is named after their contents, from the cache. The last
+version is dropped when no window is open that could want it. `app.webmanifest` and
+`assets/icons` (`branding/readme/icons.py`) are for the home screen.
 
 ## Switches: `src/input/switches.js`, `src/ui/switches.js`
 

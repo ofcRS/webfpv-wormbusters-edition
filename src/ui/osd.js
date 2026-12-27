@@ -11,6 +11,8 @@
  *     setVisible(on),      hidden behind full-screen menus
  *     setPicture(shape),   { barrel, letterbox } from videoLook.picture, so
  *                          the grid and the horizon follow the picture
+ *     setSide(px),         the words at its edges come in by so much: there are
+ *                          buttons for a thumb (touchplace.js)
  *   }
  *
  * container is the #osd element: fixed, covers the window, ignores the
@@ -77,6 +79,7 @@ export function createOsd(container) {
   let written = [];
 
   let shape = { barrel: 0, letterbox: false };
+  let side = 0;
   /* Layout, rebuilt when the window or the picture shape changes. All in
    * canvas pixels except `css`, the canvas pixels per CSS pixel. */
   const lay = { stale: true, ok: false, css: 1, rect: null, cellW: 0, cellH: 0, fp: 1 };
@@ -147,8 +150,8 @@ export function createOsd(container) {
     for (const it of items) {
       const len = it.text.length * cellW;
       let x;
-      if (it.ax === 'l') x = rect.x + it.dx * cellW;
-      else if (it.ax === 'r') x = rect.x + rect.width - it.dx * cellW - len;
+      if (it.ax === 'l') x = rect.x + side * lay.css + it.dx * cellW;
+      else if (it.ax === 'r') x = rect.x + rect.width - side * lay.css - it.dx * cellW - len;
       else if (it.align === 'l') x = cx + it.dx * cellW;
       else if (it.align === 'r') x = cx + it.dx * cellW - len;
       else x = cx + it.dx * cellW - len / 2;
@@ -216,6 +219,11 @@ export function createOsd(container) {
     },
     setPicture(next) {
       shape = { barrel: next.barrel, letterbox: next.letterbox };
+      lay.stale = true;
+    },
+    setSide(px) {
+      if (px === side) return;
+      side = px;
       lay.stale = true;
     },
   };

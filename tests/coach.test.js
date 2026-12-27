@@ -8,6 +8,8 @@
 import { test, expect } from 'bun:test';
 import { createPrompts, promptWords, approachOf, PROMPT_IDS } from '../src/ui/coach.js';
 import { CHARS } from '../src/ui/osdfont.js';
+import { ICONS } from '../src/ui/touchicons.js';
+import { HOVER_THROTTLE } from '../src/input/keyboard.js';
 
 function memoryStorage() {
   const data = {};
@@ -286,9 +288,9 @@ test('a radio pilot who only climbs is told once where down is', () => {
 
 test('every prompt is eight words or fewer and can be drawn', () => {
   const seen = new Set();
-  for (const source of ['keyboard', 'gamepad']) {
+  for (const source of ['keyboard', 'gamepad', 'touch']) {
     for (const mode of ['ASSISTED', 'ANGLE', 'ACRO']) {
-      for (const now of [{}, { canLock: true }, { distance: 3 }, { level: 'warm' }, { handsUp: true }, { blind: true }, { distance: 3, switches: SWITCHES }, { astray: true, switches: SWITCHES }, { level: 'open' }, HIGH, { bearing: 2 }, { astray: true }, { level: 'whitegoods', waiting: true }, { level: 'standing' }, { above: 60, climb: 0 }]) {
+      for (const now of [{}, { canLock: true }, { distance: 3 }, { level: 'warm' }, { handsUp: true }, { blind: true }, { distance: 3, switches: SWITCHES }, { astray: true, switches: SWITCHES }, { level: 'open' }, HIGH, { bearing: 2 }, { astray: true }, { level: 'whitegoods', waiting: true }, { level: 'standing' }, { above: 60, climb: 0 }, { parked: true }]) {
         const p = createPrompts(null);
         for (let i = 0; i < 400; i += 1) {
           const prompt = p.update({ ...AIR, source, mode, ...now }, 0.1);
@@ -296,7 +298,7 @@ test('every prompt is eight words or fewer and can be drawn', () => {
           seen.add(prompt.id);
           const words = promptWords(prompt);
           expect(words.split(/\s+/).length).toBeLessThanOrEqual(8);
-          for (const ch of prompt.keys.flat().join('') + prompt.text) if (ch !== ' ') expect(CHARS).toContain(ch);
+          for (const ch of prompt.keys.flat().filter((key) => !key.icon).join('') + prompt.text) if (ch !== ' ') expect(CHARS).toContain(ch);
         }
       }
     }
@@ -324,4 +326,50 @@ test('a warning or a shout goes first; only setting it off does not wait', () =>
   run(p, { busy: true }, 1);
   expect(run(p, {}, 0.05)).toBe(null);
   expect(promptWords(run(p, {}, 0.3))).toBe('ARROWS  FLY');
+});
+
+test('two thumbs: the prompt shows the way of the thumb, or the button, and never a key', () => {
+  const glass = { source: 'touch', sticks: { roll: 0, pitch: 0, yaw: 0, throttle: HOVER_THROTTLE }, mode: 'ANGLE' };
+  const p = createPrompts(memoryStorage());
+  const first = run(p, { ...glass, level: 'whitegoods', waiting: true, bearing: 0 }, 1);
+  expect(first).toMatchObject({ id: 'fly', keys: [[{ icon: 'right-up' }]], text: 'FLY INTO IT' });
+  expect(promptWords(first)).toBe('[right-up]  FLY INTO IT');
+  run(p, { ...glass, sticks: { ...glass.sticks, pitch: -0.5 } }, 1);
+  expect(run(p, { ...glass, bearing: 1.4 }, 0.5).keys).toEqual([[{ icon: 'left-left' }]]);
+  expect(run(p, { ...glass, bearing: -1.4 }, 0.5).keys).toEqual([[{ icon: 'left-right' }]]);
+  run(p, { ...glass, sticks: { ...glass.sticks, yaw: 0.3 } }, 1);
+  expect(run(p, { ...glass, ...HIGH }, 1)).toMatchObject({ id: 'climb', keys: [[{ icon: 'left-down' }]] });
+  expect(run(p, { ...glass, approach: { seconds: 5, side: 0, over: -7 } }, 1).keys).toEqual([[{ icon: 'left-up' }]]);
+  run(p, { ...glass, ...HIGH, sticks: { ...glass.sticks, throttle: HOVER_THROTTLE - 0.05 } }, 1);
+  expect(p.knows('climb')).toBe(true);
+  expect(run(p, { ...glass, handsUp: true }, 3)).toMatchObject({ id: 'take', keys: [[{ icon: 'prisoner' }]] });
+  expect(run(p, { ...glass, distance: 3 }, 0.1)).toMatchObject({ id: 'trigger', keys: [[{ icon: 'detonate' }]] });
+  p.used('detonate');
+  expect(run(p, { ...glass, distance: 3 }, 1)).toBe(null);
+});
+
+test('a bird on the ground, and only thumbs to fly it: the left one, before anything about where to', () => {
+  const p = createPrompts(memoryStorage());
+  const parked = { source: 'touch', sticks: { roll: 0, pitch: 0, yaw: 0, throttle: 0 }, mode: 'ANGLE', level: 'whitegoods', parked: true };
+  /* Not armed yet, which is what the warning says; which thumb does it, it does not. */
+  expect(run(p, { ...parked, busy: true }, 1)).toMatchObject({ id: 'lift', keys: [[{ icon: 'left-up' }]], text: 'TAKE OFF' });
+  expect(run(p, parked, 30).id).toBe('lift');
+  expect(run(p, { ...parked, parked: false }, 1).id).toBe('fly');
+  /* The next one is parked there as well. */
+  p.newBird();
+  expect(run(p, parked, 1).id).toBe('lift');
+  expect(run(createPrompts(memoryStorage()), { ...parked, source: 'keyboard' }, 1).id).toBe('fly');
+});
+
+test('every picture a prompt asks for exists', () => {
+  const near = { source: 'touch', mode: 'ANGLE', distance: 3 };
+  const states = [near, { ...near, handsUp: true }, { ...near, distance: 90, dark: true }, { ...near, distance: 90, blind: true }, { ...near, distance: 90, astray: true },
+    { ...near, distance: 90, level: 'open' }, { ...near, distance: 90, ...HIGH }, { ...near, distance: 90, bearing: 2 }, { ...near, distance: 90, above: 60, climb: 1 }];
+  const seen = new Set();
+  for (const now of states) {
+    const p = createPrompts(memoryStorage());
+    for (let i = 0; i < 1500; i += 1) for (const { icon } of p.update({ ...AIR, ...now }, 0.02)?.keys.flat() ?? []) seen.add(icon);
+  }
+  for (const icon of seen) expect(`${icon} ${icon in ICONS}`).toBe(`${icon} true`);
+  expect(seen.size).toBeGreaterThan(8);
 });

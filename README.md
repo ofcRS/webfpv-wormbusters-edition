@@ -130,6 +130,8 @@ Why it is built this way: `docs/design-notes.md`.
   included. Off switch in the pause menu.
 - **Radio support** with stick calibration, and any switch or button for
   everything else. Tested device name: RadioMaster Pocket.
+- **On a phone** with two thumbs: floating sticks as on a radio, in mode 2. It
+  can go on the home screen, and plays without a network from there.
 - **Three languages**: Ukrainian, Russian and English. The flag in the corner is
   the button. The men shout in Russian in all of them.
 
@@ -137,13 +139,17 @@ Why it is built this way: `docs/design-notes.md`.
 
 Play it at [shck.dev/wormbuster](https://shck.dev/wormbuster/), or run it yourself.
 Needs [Bun](https://bun.sh). Runs in Chrome on macOS with a radio in USB
-joystick mode or a keyboard.
+joystick mode or a keyboard, and on a phone held sideways.
 
     bun run dev             # open http://127.0.0.1:8000/
     bun test
     bun run check:browser   # plays the start, whole hunts and the specials in headless Chromium
     PARTS=specials bun run check:browser   # one part of that, or several with commas
     bun scripts/build-site.js <folder>   # the game as static files, for any web server
+
+That folder also has what makes the game work without a network (`sw.js`), and
+nothing outside it is touched. `bun run dev` has no such thing: a reload always shows
+the files on disk.
 
 To publish a new version, build into `public/wormbuster` of the `shck.dev`
 repository, commit and push there. Building over the last version keeps its
@@ -187,24 +193,37 @@ the bird up.
 
 Browsers start sound only after a key or a click. Touch one of the two once.
 
+## Phone
+
+Hold it sideways. The middle of each stick is wherever the thumb lands: left is
+throttle and yaw, right is pitch and roll. The throttle stays where you leave it, as on
+a radio, and nothing holds the height for you. The buttons are in the black bars: pause,
+flight mode, give it up, thermal, and night vision when it is dark. The big one on the
+right sets it off. When somebody has his hands up, the big one on the left takes him.
+
+A call, a turned phone or another page pauses the game, and it goes on when a thumb
+lands. On an iPhone, Share, then **Add to Home Screen** gives it the whole screen;
+elsewhere FLY does. A phone that cannot keep up gets a coarser picture between two
+birds. A radio or a keyboard on the phone hides the sticks, and a touch brings them back.
+
 ## Controls
 
-| Action | Radio | Keyboard |
-|---|---|---|
-| Fly, next bird, next sortie | switch: go on | `Enter` |
-| Throttle | stick | `W` / `S`, `X` cuts |
-| Yaw | stick | `A` / `D` |
-| Pitch, roll | stick | arrows |
-| Arm (real pace only) | throttle down, then up | same, or `Space` |
-| Set the warhead off | hit something, or a switch | hit something, or `F` |
-| Thermal camera | switch | `T` |
-| Night vision | switch | `N` |
-| Accept a surrender | switch | `E` |
-| Angle / Acro | | `M` |
-| Give this bird up | switch | `R` |
-| At real pace between birds, end the hunt | | `R` |
-| Enough of the spotter's view (quick pace) | switch: go on | any flight key, `Enter`, or a click |
-| Pause, settings | | `Esc` |
+| Action | Radio | Keyboard | Thumbs |
+|---|---|---|---|
+| Fly, next bird, next sortie | switch: go on | `Enter` | the red button |
+| Throttle | stick | `W` / `S`, `X` cuts | left, up and down |
+| Yaw | stick | `A` / `D` | left, sideways |
+| Pitch, roll | stick | arrows | right |
+| Arm (real pace only) | throttle down, then up | same, or `Space` | throttle up |
+| Set the warhead off | hit something, or a switch | hit something, or `F` | hit something, or the big button |
+| Thermal camera | switch | `T` | button |
+| Night vision | switch | `N` | button, when it is dark |
+| Accept a surrender | switch | `E` | button |
+| Angle / Acro | | `M` | button |
+| Give this bird up | switch | `R` | button |
+| At real pace between birds, end the hunt | | `R` | button |
+| Enough of the spotter's view (quick pace) | switch: go on | any flight key, `Enter`, or a click | a tap |
+| Pause, settings | | `Esc` | button |
 
 A switch does nothing until you have set it, see **Radio** above.
 

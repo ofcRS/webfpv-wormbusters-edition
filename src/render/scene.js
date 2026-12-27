@@ -55,7 +55,9 @@ function dispose(group) {
 }
 
 /*
- * createView(container) -> {
+ * createView(container, { plain }) -> {      plain: no smoothing of the canvas
+ *                                          itself. The video look has its own,
+ *                                          and a phone pays for both
  *   renderer, scene, camera,
  *   setWorld(terrainGroup, movers, { seed, light }?)
  *                                          swap in a new mission's meshes.
@@ -76,8 +78,8 @@ function dispose(group) {
  *   resize()                               returns { width, height } in px
  * }
  */
-export function createView(container) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+export function createView(container, { plain = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({ antialias: !plain });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
   container.appendChild(renderer.domElement);
 

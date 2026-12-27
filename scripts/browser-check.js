@@ -24,6 +24,9 @@
  *               one left on that must not set a bird off, setting it off,
  *               skipping; the radio unplugged in the air; one switch with three
  *               positions for day, thermal and night; a hunt at night; the hit from a moment before
+ *   TOUCH       a phone, and nothing but fingers on its glass: the first sortie
+ *               from FLY to NEXT with two thumbs, the buttons, a call that comes
+ *               in, a thumb that stays down through a pause, the phone turned upright
  *   THE WORDS   another language on the start sheet and in the air
  *   THE SPECIALS   each of the six picked from the second strip and brought to its
  *               report: what a click costs, the hit, the counts, the way on, a
@@ -33,7 +36,7 @@
  *   bun run check:browser [screenshot.png]
  *
  * PARTS=specials or PARTS=start,words,... runs only those, one after another:
- * start, words, hunt, again, radio, switches, night, strip, specials. For a
+ * start, words, hunt, again, radio, switches, night, strip, specials, touch. For a
  * machine that has other things to do; without it all of them run, four at a time.
  *
  * With a file name, a picture of each stage is written beside it:
@@ -95,8 +98,8 @@ const problems = [];
 const check = (ok, text) => { if (!ok) problems.push(text); };
 
 /* A page with a storage of its own, whose every complaint is a problem. */
-async function newPage(browser) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
+async function newPage(browser, how = { viewport: { width: 1280, height: 720 } }) {
+  const context = await browser.newContext(how);
   const page = await context.newPage();
   /* The radio on the desk of whoever runs this would fly along. */
   await page.addInitScript(() => { navigator.getGamepads = () => []; });
@@ -1097,12 +1100,142 @@ async function timed(name, part) {
   took[name] = Math.round((Date.now() - from) / 1000);
   return seen;
 }
+/* ==== Two thumbs. ==== */
+
+/* Several fingers at once, as the glass reports them. */
+async function fingersOn(page) {
+  const cdp = await page.context().newCDPSession(page);
+  const down = new Map();
+  const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y })) });
+  return {
+    async put(id, x, y) {
+      const type = down.has(id) ? 'touchMove' : 'touchStart';
+      down.set(id, [x, y]);
+      await send(type, [...down]);
+    },
+    async lift(id) {
+      const at = down.get(id);
+      down.delete(id);
+      await send('touchEnd', [[id, at]]);
+    },
+    async lose() {
+      down.clear();
+      await send('touchCancel', []);
+    },
+  };
+}
+
+async function playWithThumbs(browser) {
+  const page = await newPage(browser, { viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, hasTouch: true, isMobile: true });
+  const { wait, onScreen, picture, read, cleared } = player(page);
+  await page.goto(URL);
+  await onScreen('briefing');
+  const fingers = await fingersOn(page);
+  const glass = () => page.evaluate(() => ({
+    left: window.game.touch.thumbs.left !== null, right: window.game.touch.thumbs.right !== null, throttle: window.game.touch.throttle,
+    buttons: Object.fromEntries([...document.querySelectorAll('.touch-button:not([hidden])')].map((b) => {
+      const { x, y, width, height } = b.getBoundingClientRect();
+      return [b.dataset.action, { x: x + width / 2, y: y + height / 2, size: Math.min(width, height) }];
+    })),
+  }));
+  const tap = async (id, { x, y }) => {
+    await fingers.put(id, x, y);
+    await wait(40);
+    await fingers.lift(id);
+    await wait(80);
+  };
+  /* Everything there is to press on a sheet is as big as a thumb, or folded away. */
+  const small = await page.evaluate(() => [...document.querySelectorAll('.screen.open button, .screen.open summary, .language')]
+    .map((b) => [b.textContent || b.className, b.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && (r.height < 43 || r.width < 40)).map(([name]) => name));
+  check(small.length === 0, `too small for a thumb: ${small}`);
+  check(!/ENTER/.test(await page.evaluate(() => document.querySelector('.screen.open').innerText)), 'the sheet speaks of a key');
+  await page.locator('.screen.open button.go').first().tap();
+  await onScreen('flying');
+  await wait(900);
+  const first = await read();
+  check(first.source === 'touch' && first.waiting && first.prompt.includes('right-up'), `the thumbs are not asked for: ${first.source}, ${first.prompt}`);
+  const { buttons } = await glass();
+  check(Object.keys(buttons).join() === 'pause,mode,giveup,thermal,detonate', `the buttons are ${Object.keys(buttons)}`);
+  check(Object.values(buttons).every((b) => b.size >= 48) && buttons.detonate.size >= 76, 'a button is too small');
+  await picture('touch');
+  /* Both down: resting them is not flying. */
+  await fingers.put(1, 100, 260);
+  await fingers.put(2, 745, 255);
+  await wait(300);
+  check((await read()).waiting, 'a thumb laid down is taken for a stick that has been moved');
+  /* A call. */
+  await fingers.lose();
+  await onScreen('paused');
+  await page.locator('.screen.open button.go').first().tap();
+  await onScreen('flying');
+  await wait(300);
+  const back = await read();
+  check(back.waiting && Math.abs(back.altitude - first.altitude) < 0.1, 'it flew on without a thumb');
+  /* The other thumb does two things while this one keeps the throttle. */
+  await fingers.put(1, 100, 260);
+  const { throttle } = await glass();
+  await tap(2, buttons.thermal);
+  check((await read()).picture === 'thermal', 'the button for the thermal picture does nothing');
+  await tap(2, buttons.thermal);
+  const held = await glass();
+  check(held.left && held.throttle === throttle, 'the button moved the other stick');
+  /* Up, as the arrow key, and nothing else until it is over. */
+  await fingers.put(2, 745, 255);
+  for (let mm = 1; mm <= 7; mm += 1) {
+    await fingers.put(2, 745 + mm, 255 - mm * 6.2);
+    await wait(16);
+  }
+  await wait(500);
+  await picture('touch-flying');
+  await onScreen('impact');
+  await fingers.lift(1);
+  await fingers.lift(2);
+  await cleared('the right thumb pushed up did not clear the first sortie');
+  await picture('touch-report');
+  await wait(REPORT_MS);
+  await page.locator('.screen.open button.go').first().tap();
+  await onScreen('briefing');
+  check((await read()).level === 'standing', 'NEXT is not the next sortie');
+  await wait(ORDER_MS);
+  await page.locator('.screen.open button.go').first().tap();
+  await onScreen('flying');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await onScreen('paused');
+  check(await page.evaluate(() => getComputedStyle(document.querySelector('.turn')).display) === 'flex', 'upright, and nobody asks to turn it');
+  await picture('touch-upright');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('.screen.open button.go').first().tap();
+  await onScreen('flying');
+  await wait(200);
+  /* The left thumb stays down through a pause, and has its stick again after. */
+  await fingers.put(1, 100, 260);
+  await wait(60);
+  await tap(2, buttons.pause);
+  await onScreen('paused');
+  await wait(100);
+  await tap(2, await page.evaluate(() => {
+    const { x, y, width, height } = document.querySelector('.screen.open button.go').getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  }));
+  await onScreen('flying');
+  await wait(100);
+  check((await read()).waiting, 'it went on before the thumb that stayed has moved');
+  await fingers.put(1, 100, 250);
+  await wait(60);
+  await fingers.put(1, 100, 260);
+  await wait(60);
+  check((await glass()).left, 'the thumb that stayed on the glass has no stick any more');
+  await fingers.lift(1);
+  await tap(2, buttons.detonate);
+  check(['impact', 'spotter'].includes((await read()).screen), 'the big button does not set it off');
+}
+
 const PLAYS = {
   start: playTheStart, words: playTheWords, hunt: playTheHunt, again: playItAgain, radio: playWithARadio,
-  switches: playWithSwitches, night: playAtNight, strip: playTheStrip, specials: playTheSpecials,
+  switches: playWithSwitches, night: playAtNight, strip: playTheStrip, specials: playTheSpecials, touch: playWithThumbs,
 };
 /* Four pages at a time, each with some of the parts one after another. */
-const PAGES = [['start', 'words'], ['hunt'], ['again', 'specials'], ['radio', 'switches', 'night', 'strip']];
+const PAGES = [['start', 'words'], ['hunt'], ['again', 'specials'], ['radio', 'switches', 'night', 'strip', 'touch']];
 const asked = process.env.PARTS?.split(',') ?? null;
 const unknown = asked?.filter((name) => !PLAYS[name]) ?? [];
 try {

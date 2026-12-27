@@ -58,7 +58,7 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, fold } from './dom.js';
+import { el, makeScreen, ready, said, fold } from './dom.js';
 import { HANDS_UP, makeFile, closing, lostNote, lostKey, washerFile, levelWords, vehicleName, heatLine, heatKey } from '../mission/dossier.js';
 import { manRemarks } from '../mission/remarks.js';
 import { PROP_TYPES } from '../targets/props.js';
@@ -326,7 +326,7 @@ export function createResult(container) {
       const lines = write();
       options.onRead?.(lines.filter(Boolean));
       screen.show();
-      choices.firstElementChild.focus();
+      ready(choices.firstElementChild);
     },
     press(code) {
       const act = keys.get(code);
