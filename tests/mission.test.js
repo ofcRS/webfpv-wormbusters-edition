@@ -160,6 +160,30 @@ test('three birds: a miss, one man, the other man', () => {
   expect(mission.result.strikes.map((s) => s.kind)).toEqual(['tree', 'person', 'trigger']);
 });
 
+test('the report knows what each man did and what became of the birds, and which page it is', () => {
+  const asked = [];
+  const page = { turn: 2, last: () => -1, resting: () => false };
+  const words = { ...WORDS, makeFile: (seed, id, at) => { asked.push(at); return { name: 'x' }; } };
+  const game = duel(2, { armed: true }, { words, page });
+  const { mission } = game;
+  mission.dispatch({ type: 'launch' });
+  mission.dispatch({ type: 'frame', time: 1, telemetry: telemetry(1, 700, 0, 5) });
+  mission.dispatch({ type: 'heard', event: { type: 'spotted', id: 0, line: { ru: 'Да.', en: 'Not today.' } } });
+  mission.dispatch({ type: 'heard', event: { type: 'shot', id: 0, line: null } });
+  mission.dispatch({ type: 'frame', time: 7, telemetry: telemetry(7, 300, 0, 5) });
+  mission.dispatch(contact({ kind: 'person', person: 0, speed: 20, time: 8, pos: { x: 0, y: 0, z: 1 } }));
+  game.clock.t = 8;
+  expect(through(game)).toBe('next');
+  mission.dispatch({ type: 'abandon' });
+  const { facts, page: at } = mission.result;
+  expect(at).toBe(page);
+  expect(asked.every((p) => p === page)).toBe(true);
+  expect(facts.men[0]).toMatchObject({ shots: 1, hits: 0, last: 'Not today.', armed: true });
+  expect(facts.men[0].heard).toBeGreaterThanOrEqual(5);
+  expect(facts.men[1]).toMatchObject({ heard: null, shots: 0, last: null });
+  expect(facts).toMatchObject({ tree: 0, fast: 72, metres: 700 });
+});
+
 test('three misses: nothing, and they got away', () => {
   const game = duel(2);
   for (let bird = 1; bird <= BIRDS; bird += 1) {

@@ -1,9 +1,11 @@
 /*
  * vehiclemodels.js: the vehicles a hunt can hold: Ural-4320, BTR-82A,
- * T-72B3, UAZ-452 and a two-up enduro motorcycle. No text, no markings and
+ * T-72B3, UAZ-452, a two-up enduro motorcycle, and a light tank of the thirties
+ * (oldtank.js). The shed is the T-72B3 without the cage over its turret: what is
+ * round it are things of src/render/props/shed.js. No text, no markings and
  * no plates on any of them.
  *
- * All but the truck are modelled in Blender (branding/models/<name>.py,
+ * All but the truck and the old tank are modelled in Blender (branding/models/<name>.py,
  * assets/models/<name>.glb) and read by models.js. The shapes built here
  * from primitives are the truck, and what stands in for a file that did not
  * load. The rules below hold for both.
@@ -20,22 +22,31 @@
  * road). The helpers below are the only place that frame becomes Three.js
  * axes: x = -across, y = up, z = -along.
  *
- *   createVehicleMaterial() -> { material, burnt }
+ *   createVehicleMaterial({ polished }) -> { material, burnt }
  *         one material for one whole vehicle: mud from below, snow on what
  *         faces the open sky, dark where little light gets in (shadeOf);
- *         burnt.value 0..1 turns it to scale and ash
+ *         burnt.value 0..1 turns it to scale and ash. polished: neither mud nor
+ *         snow, but the sky in it: somebody rubs it down every day
  *   buildVehicleModel(vehicle, material, { wrecked }?) -> THREE.Group
  *         vehicle: an entry of hunt.vehicles. An unknown type is drawn as
  *         its plain collision box. userData.turret is the turret's mesh if
  *         it has one (origin on its ring), userData.wheels the meshes that
- *         turn, each with userData.radius. wrecked: the shape after a fire:
+ *         turn, each with userData.radius, userData.track { pitch } if it runs
+ *         on tracks, which material.userData.track moves: 0..1, from each
+ *         link to the place of the next. wrecked: the shape after a fire:
  *         no canvas, no glass, no tyres; userData.drop is then how far it
  *         comes down on its rims, if the model says so. The material must
- *         be this vehicle's own: the shade it shows is this model's
+ *         be this vehicle's own: the shade it shows is this model's.
+ *         caged false: a tank without the cage over its turret
+ *
+ *   tankGeometry({ turret, wrecked }) -> THREE.BufferGeometry
+ *         one that will not go anywhere, for meshkit.js's material: the hull and
+ *         what it runs on, or with turret: true that, its origin on the ring
  *
  * NODES of a file, by the first word of the name. 'body' stays; 'wheel_x'
  * turns about its own origin and 'tyre_x' with it; a name with 'turret' in
- * it goes where the turret goes. A fire takes away 'tyre', 'glass',
+ * it goes where the turret goes. 'links' is both tracks, link after link, all
+ * of them alike (LINKS). A fire takes away 'tyre', 'glass',
  * 'canvas' and 'loose' (armour bricks, hatch lids, plastic). A 'cage' is
  * cold on the thermal picture.
  *
@@ -44,8 +55,10 @@
 
 import * as THREE from 'three';
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
-import { createKit, NOISE_GLSL } from './meshkit.js';
+import { VEHICLE_TYPES } from '../targets/targets.js';
+import { createKit, noise3, NOISE_GLSL } from './meshkit.js';
 import { joinPieces, model } from './models.js';
+import { buildOldTank } from './oldtank.js';
 
 const PAINT = 0x4d4f3d;
 const PAINT_DARK = 0x3f4135;
@@ -58,29 +71,33 @@ const GLASS = 0x20292c;
 const CANVAS = 0x6c6a52;
 const WOOD = 0x584734;
 const LAMP = 0xb9bdb4;
+const MUD = new THREE.Color(0x5a4c3a);
 
 /* The part of a surface the open sky does not reach, from the vehicle's own
  * shape: a coarse grid of what is solid, blurred twice (see shadeOf). */
 const OPEN = new THREE.Data3DTexture(new Uint8Array([0, 0, 255, 0]), 1, 1, 1);
 OPEN.needsUpdate = true;
 
-export function createVehicleMaterial() {
+export function createVehicleMaterial({ polished = false } = {}) {
   const burnt = { value: 0 };
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   const shade = { map: { value: OPEN }, from: { value: new THREE.Vector3() }, size: { value: new THREE.Vector3(1, 1, 1) }, cell: { value: 1 } };
   material.userData.shade = shade;
+  const track = { value: 0 };
+  material.userData.track = track;
   material.addEventListener('dispose', () => { if (shade.map.value !== OPEN) shade.map.value.dispose(); });
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, { uBurnt: burnt, uShade: shade.map, uShadeFrom: shade.from, uShadeSize: shade.size, uShadeCell: shade.cell });
+    Object.assign(shader.uniforms, { uBurnt: burnt, uTrack: track, uShade: shade.map, uShadeFrom: shade.from, uShadeSize: shade.size, uShadeCell: shade.cell, uPolish: { value: polished ? 1 : 0 } });
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec4 aOwn;\nvarying vec3 vOwn;\nvarying vec3 vFaces;\nvarying float vStill;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvOwn = position + aOwn.xyz; vFaces = normal; vStill = aOwn.w;');
+      .replace('#include <common>', '#include <common>\nattribute vec4 aOwn;\nattribute vec3 aNext;\nuniform float uTrack;\nvarying vec3 vOwn;\nvarying vec3 vFaces;\nvarying float vStill;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\ntransformed += aNext * uTrack; vOwn = position + aOwn.xyz; vFaces = normal; vStill = aOwn.w;');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vOwn;
 varying vec3 vFaces;
 varying float vStill;
 uniform float uBurnt;
+uniform float uPolish;
 uniform highp sampler3D uShade;
 uniform vec3 uShadeFrom;
 uniform vec3 uShadeSize;
@@ -98,13 +115,23 @@ vec2 ownOpen(vec3 p, vec3 n) {
   float broad = ownNoise(vOwn * 2.6);
   float fine = ownNoise(vOwn * 15.0);
   vec2 open = ownOpen(vOwn, faces);
-  diffuseColor.rgb *= 0.78 + 0.36 * fine + 0.16 * broad;
+  float shine = uPolish * (1.0 - uBurnt);
+  diffuseColor.rgb *= mix(0.78 + 0.36 * fine + 0.16 * broad, 0.94 + 0.08 * broad, shine);
   float low = smoothstep(1.35, 0.25, vOwn.y + (broad - 0.5) * 1.1);
-  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.112) * (0.7 + 0.6 * fine), low * 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.17, 0.145, 0.112) * (0.7 + 0.6 * fine), low * 0.5 * (1.0 - shine));
   float grain = ownNoise(vOwn * 38.0);
-  float lies = smoothstep(0.7, 0.94, faces.y) * smoothstep(0.5, 0.95, open.x) * smoothstep(0.55, 0.9, open.y) * vStill * (1.0 - uBurnt);
+  float lies = smoothstep(0.7, 0.94, faces.y) * smoothstep(0.5, 0.95, open.x) * smoothstep(0.55, 0.9, open.y) * vStill * (1.0 - uBurnt) * (1.0 - shine);
   float snow = smoothstep(0.52, 0.66, broad * 0.68 + fine * 0.2 + grain * 0.12);
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.6, 0.63, 0.67), lies * (0.1 * grain + 0.78 * snow));
+  if (shine > 0.0) {
+    /* The sky in the enamel, sharp where it is seen flat, and its edge. */
+    vec3 view = normalize(vViewPosition);
+    vec3 up = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    float back = dot(reflect(-view, normalize(vNormal)), up);
+    float flat_ = pow(1.0 - clamp(abs(dot(view, normalize(vNormal))), 0.0, 1.0), 3.0);
+    float sky = smoothstep(0.0, 0.16, back + 0.05 * (broad - 0.5));
+    diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.65, 0.7), shine * open.x * sky * (0.1 + 0.6 * flat_ + 0.34 * smoothstep(0.62, 0.9, back)));
+  }
   if (uBurnt > 0.0) {
     float hole = smoothstep(0.004, 0.03, dot(diffuseColor.rgb, vec3(0.33)));
     float flake = ownNoise(vOwn * 6.0) * 0.45 + fine * 0.3 + grain * 0.25;
@@ -169,36 +196,43 @@ function drum(k, paint, top, bottom, up, along, across = 0, sides = 12, stretch 
 }
 
 /* A road wheel: tyre with lugs, dished rim, hub. A burnt one has no tyre. */
-function wheel(k, along, across, radius, width, wrecked) {
+/* up: its axle, from the k's own zero. */
+function wheel(k, along, across, radius, width, wrecked, up = radius) {
   const out = Math.sign(across);
-  const a = [along, across - out * width, radius];
-  const b = [along, across, radius];
+  const a = [along, across - out * width, up];
+  const b = [along, across, up];
   if (!wrecked) {
     rod(k, RUBBER, a, b, radius * 0.97, 20);
     for (let i = 0; i < 18; i += 1) {
       const t = (i / 18) * Math.PI * 2;
-      k.box([width * 1.01, 0.05, 0.055], RUBBER, { at: [-(across - (out * width) / 2), radius + Math.sin(t) * radius * 0.965, -(along + Math.cos(t) * radius * 0.965)], turn: [t, 0, 0] });
+      k.box([width * 1.01, 0.05, 0.055], RUBBER, { at: [-(across - (out * width) / 2), up + Math.sin(t) * radius * 0.965, -(along + Math.cos(t) * radius * 0.965)], turn: [t, 0, 0] });
     }
   }
   const rim = wrecked ? BARE : METAL;
-  rod(k, rim, a, [along, across + out * 0.01, radius], radius * 0.56, 16);
-  rod(k, wrecked ? BARE : PAINT_DARK, [along, across, radius], [along, across + out * 0.035, radius], radius * 0.4, 12, radius * 0.26);
+  rod(k, rim, a, [along, across + out * 0.01, up], radius * 0.56, 16);
+  rod(k, wrecked ? BARE : PAINT_DARK, [along, across, up], [along, across + out * 0.035, up], radius * 0.4, 12, radius * 0.26);
+  /* The wheel nuts: what tells that it turns. */
+  for (let i = 0; i < 6; i += 1) {
+    const t = (i / 6) * Math.PI * 2;
+    k.box([0.04, radius * 0.08, radius * 0.08], wrecked ? BARE : 0x83867c, { at: [-(across + out * 0.02), up + Math.sin(t) * radius * 0.47, -(along + Math.cos(t) * radius * 0.47)], turn: [t, 0, 0] });
+  }
 }
 
-/* ---- Ural-4320: a long square bonnet, a flat-faced cab, a canvas bed ---- */
+/* ---- Ural-4320: a long square bonnet, a flat-faced cab, an open bed ---- */
 
-function truck(k, v, wrecked) {
+function truck(k, v, wrecked, wheels) {
   const lay = VEHICLE_LAYOUT.truck;
   const nose = v.length / 2;
   const tail = -v.length / 2;
   const half = v.width / 2;
-  const roof = v.clearance + v.height;
   const cabFront = nose - 0.85;
 
   pair(k, METAL, [tail + 0.1, nose - 0.2], [0.32, 0.45], [0.78, 1.0]);
   for (const a of [nose - 1.05, tail + 2.45, tail + 1.05]) {
     rod(k, METAL, [a, -half + 0.4, 0.58], [a, half - 0.4, 0.58], 0.09, 8);
-    for (const s of [1, -1]) wheel(k, a, s * (half - 0.03), 0.6, 0.4, wrecked);
+    const w = createKit();
+    for (const s of [1, -1]) wheel(w, 0, s * (half - 0.03), 0.6, 0.4, wrecked, 0);
+    wheels.push({ kit: w, along: a, radius: 0.6 });
   }
   /* Bonnet, tapering; flat wings that stand out from it; the grille. */
   profile(k, PAINT, [[cabFront, 1.0], [nose - 0.08, 1.0], [nose - 0.02, 1.72], [cabFront, 1.86]], [-0.55, 0.55]);
@@ -217,12 +251,13 @@ function truck(k, v, wrecked) {
     rod(k, METAL, [cabFront + 0.02, s * (half - 0.1), 2.5], [cabFront + 0.2, s * (half + 0.02), 2.35], 0.014, 4);
     box(k, METAL, [cabFront + 0.18, cabFront + 0.21], s > 0 ? [half - 0.08, half + 0.08] : [-half - 0.08, -half + 0.08], [2.1, 2.4]);
   }
-  rod(k, METAL, [lay.cabRear - 0.35, -half + 0.2, 1.1], [lay.cabRear - 0.35, -half + 0.2, 3.0], 0.05, 8);
-  rod(k, RUBBER, [lay.cabRear - 0.55, 0.35, 1.75], [lay.cabRear - 0.3, 0.35, 1.75], 0.55, 16);
+  rod(k, METAL, [lay.cabRear - 0.35, -half + 0.2, 1.1], [lay.cabRear - 0.35, -half + 0.2, lay.cabTop], 0.05, 8);
+  if (!v.bare) rod(k, RUBBER, [lay.cabRear - 0.55, 0.35, 1.75], [lay.cabRear - 0.3, 0.35, 1.75], 0.55, 16);
   rod(k, METAL, [-0.4, half - 0.36, 0.95], [0.9, half - 0.36, 0.95], 0.29, 12);
   box(k, METAL, [-0.4, 0.8], [-half + 0.08, -half + 0.6], [0.68, 1.1]);
 
-  /* Bed: drop sides with ribs, then canvas over hoops, or the hoops. */
+  /* Bed: drop sides with ribs and a rail over them, and two benches. The
+   * canvas and its hoops were needed elsewhere. */
   const bedFront = lay.cabRear - 0.65;
   box(k, METAL, [tail, bedFront], [-half + 0.02, half - 0.02], [1.14, lay.bedFloor]);
   pair(k, PAINT, [tail, bedFront], [half - 0.06, half], [lay.bedFloor, 1.95]);
@@ -232,19 +267,25 @@ function truck(k, v, wrecked) {
     const a = tail + 0.1 + (i * (bedFront - tail - 0.2)) / 6;
     pair(k, PAINT_DARK, [a - 0.03, a + 0.03], [half, half + 0.02], [lay.bedFloor, 1.95]);
   }
-  const hoop = [[-half + 0.03, 1.9], [half - 0.03, 1.9], [half - 0.03, roof - 0.38], [half - 0.35, roof - 0.04], [0, roof], [-half + 0.35, roof - 0.04], [-half + 0.03, roof - 0.38]];
-  for (let i = 0; i < 5; i += 1) {
-    const a = tail + 0.05 + (i * (bedFront - tail - 0.1)) / 4;
-    if (wrecked) {
-      for (let j = 1; j < hoop.length; j += 1) {
-        const [p, q] = [hoop[j], hoop[(j + 1) % hoop.length]];
-        rod(k, BARE, [a, p[0], p[1]], [a, q[0], q[1]], 0.022, 4);
-      }
-    } else {
-      section(k, 0x5d5b46, hoop.map(([c, u]) => [c * 1.008, u + 0.012]), [a - 0.03, a + 0.03]);
+  for (const s of [1, -1]) {
+    const c = s * (half - 0.03);
+    rod(k, wrecked ? BARE : WOOD, [tail + 0.03, c, 2.14], [bedFront - 0.03, c, 2.14], 0.035, 4);
+    for (const a of [tail + 0.05, (tail + bedFront) / 2, bedFront - 0.05]) rod(k, PAINT_DARK, [a, c, 1.9], [a, c, 2.16], 0.025, 4);
+    /* The fire takes the boards and leaves the brackets. */
+    const seat = [lay.benchAcross - 0.17, lay.benchAcross + 0.2];
+    if (!wrecked) for (const d of [0, 0.19]) pair(k, WOOD, [tail + 0.12, bedFront - 0.12], [seat[0] + d, seat[0] + d + 0.17], [lay.benchUp - 0.07, lay.benchUp - 0.03]);
+    for (let n = 0; n < 5; n += 1) {
+      const a = tail + 0.25 + (n * (bedFront - tail - 0.5)) / 4;
+      rod(k, METAL, [a, s * (seat[0] + 0.05), lay.bedFloor], [a, s * (seat[0] + 0.05), lay.benchUp - 0.07], 0.02, 4);
     }
   }
-  if (!wrecked) section(k, CANVAS, hoop, [tail + 0.02, bedFront - 0.02]);
+  if (!wrecked) {
+    /* One flask between the eighteen of them, on a crate. */
+    box(k, WOOD, [bedFront - 0.55, bedFront - 0.12], [-0.22, 0.22], [lay.bedFloor, lay.bedFloor + 0.3]);
+    if (v.bare) return;
+    rod(k, 0x7c2a24, [bedFront - 0.3, 0.06, lay.bedFloor + 0.3], [bedFront - 0.3, 0.06, lay.bedFloor + 0.58], 0.05, 10);
+    rod(k, LAMP, [bedFront - 0.3, 0.06, lay.bedFloor + 0.58], [bedFront - 0.3, 0.06, lay.bedFloor + 0.65], 0.04, 10);
+  }
 }
 
 /* ---- BTR-82A: a boat on eight wheels, a small turret with a long gun ---- */
@@ -582,7 +623,7 @@ function moto(k, v, wrecked, wheels) {
   }
 }
 
-const BUILDERS = { truck, apc, tank, van, moto };
+const BUILDERS = { truck, apc, tank, van, moto, oldtank: buildOldTank };
 
 /* Mud, snow and shade go by the place on the whole vehicle, so a part says
  * where its own origin is. No snow stays on what turns: still 0. */
@@ -694,23 +735,67 @@ const FILES = { apc: 'btr82a', tank: 't72b3', van: 'uaz452', moto: 'moto' };
 /* What a fire takes away, by the first word of the node's name. */
 const BURNS = new Set(['tyre', 'glass', 'canvas', 'loose']);
 /* The grid the shade is worked out in, metres. */
-const CELLS = { apc: 0.09, tank: 0.09, van: 0.07, moto: 0.04, truck: 0.1 };
+const CELLS = { apc: 0.09, tank: 0.09, van: 0.07, moto: 0.04, truck: 0.1, oldtank: 0.05 };
+/* What turns under a tank, metres to the rim, by the word in its name; any
+ * other wheel stands on the road by it. */
+const RIMS = { road: 0.39, roller: 0.118, idler: 0.286, sprocket: 0.278 };
+/* So many links to a track. */
+const LINKS = 78;
 const HEAT = { turret: 0.55, cage: 0.2, wheel: 0.5 };
 
 /* Which moving part a node belongs to: 'body', 'turret', 'cage' (it goes
- * where the turret goes, but no engine warms it) or a wheel by its name. */
+ * where the turret goes, but no engine warms it), 'links' or a wheel by its
+ * name. */
 function partOf(name) {
   if (name.startsWith('cage')) return name === 'cage_turret' ? 'cage' : name;
   if (name.includes('turret')) return 'turret';
+  if (name === 'links') return name;
   const wheel = /^(?:wheel|tyre)_(.+)$/.exec(name);
   return wheel ? `wheel_${wheel[1]}` : 'body';
 }
 
-function fromFile({ nodes }, type, material, wrecked) {
+/* Every corner of the two tracks learns the way to the same corner of the
+ * link next to its own, the one it moves on to while the tank drives: along
+ * the ground that is backwards. materials says where each paint's triangles
+ * are; within them the links follow one another, one side after the other.
+ * Returns the length of a link. */
+function chain(g, materials) {
+  const at = g.attributes.position;
+  const next = new Float32Array(at.count * 3);
+  const { start: first, count: painted } = materials[0];
+  const corners = painted / LINKS / 2;
+  /* Which way they are numbered: from the link that lies lowest. */
+  const middle = (link) => {
+    const m = new THREE.Vector3();
+    for (let i = 0; i < corners; i += 1) m.add(new THREE.Vector3().fromBufferAttribute(at, first + link * corners + i));
+    return m.divideScalar(corners);
+  };
+  const steps = [0, LINKS].map((side) => {
+    let low = 0;
+    for (let i = 1; i < LINKS; i += 1) if (middle(side + i).y < middle(side + low).y - 1e-4) low = i;
+    return middle(side + ((low + 1) % LINKS)).z > middle(side + low).z ? 1 : LINKS - 1;
+  });
+  for (const { start, count } of materials) {
+    const own = count / LINKS / 2;
+    for (let i = 0; i < count; i += 1) {
+      const link = Math.floor(i / own);
+      const side = link < LINKS ? 0 : 1;
+      const to = side * LINKS + ((link - side * LINKS + steps[side]) % LINKS);
+      for (let k = 0; k < 3; k += 1) next[(start + i) * 3 + k] = at.array[(start + to * own + (i % own)) * 3 + k] - at.array[(start + i) * 3 + k];
+    }
+  }
+  g.setAttribute('aNext', new THREE.BufferAttribute(next, 3));
+  let pitch = 0;
+  for (let i = 0; i < LINKS; i += 1) pitch += middle(i).distanceTo(middle((i + 1) % LINKS)) / LINKS;
+  return pitch;
+}
+
+function fromFile({ nodes }, type, material, wrecked, caged) {
   const parts = new Map();
   for (const [name, { geometry, position }] of Object.entries(nodes)) {
     if (wrecked && BURNS.has(name.split('_')[0])) continue;
     const part = partOf(name);
+    if (part === 'cage' && !caged) continue;
     if (!parts.has(part)) parts.set(part, { position, pieces: [] });
     parts.get(part).pieces.push({ geometry });
   }
@@ -725,9 +810,10 @@ function fromFile({ nodes }, type, material, wrecked) {
     meshes[part] = mesh;
     group.add(mesh);
     if (part.startsWith('wheel')) {
-      mesh.userData.radius = position.y;
+      mesh.userData.radius = RIMS[/^wheel_([a-z]+)\d*$/.exec(part)?.[1]] ?? position.y;
       group.userData.wheels.push(mesh);
     }
+    if (part === 'links') group.userData.track = { pitch: chain(mesh.geometry, nodes.links.geometry.userData.materials) };
   }
   if (wrecked && group.userData.wheels.length) {
     group.userData.drop = Math.min(...group.userData.wheels.map((w) => {
@@ -744,19 +830,48 @@ function fromFile({ nodes }, type, material, wrecked) {
   return group;
 }
 
-export function buildVehicleModel(vehicle, material, { wrecked = false } = {}) {
+/* Mud from below, and what paint does out here. */
+const standing = (x, y, z, nx, ny, nz, out) => {
+  const mud = Math.max(0, 1 - y / 1.1) * (0.45 + 0.4 * noise3(x * 5, y * 5, z * 5));
+  out.multiplyScalar(0.95 + 0.5 * noise3(x * 9, y * 9, z * 9) + 0.2 * ny).lerp(MUD, mud);
+};
+const charred = (x, y, z, nx, ny, nz, out) => out.setHex(noise3(x * 3, y * 3, z * 3) > 0.6 ? 0x4a3126 : 0x191817).multiplyScalar(0.7 + 0.5 * noise3(x * 12, y * 12, z * 12));
+
+export function tankGeometry({ turret = false, wrecked = false } = {}) {
+  const tint = wrecked ? charred : standing;
+  const made = model(FILES.tank);
+  if (!made) {
+    const [body, top] = [createKit(), createKit()];
+    tank(body, VEHICLE_TYPES.tank, wrecked, top);
+    return joinPieces([{ geometry: (turret ? top : body).build(), tint }]);
+  }
+  const ring = Object.entries(made.nodes).find(([name]) => partOf(name) === 'turret')[1].position;
+  return joinPieces(Object.entries(made.nodes)
+    .filter(([name]) => partOf(name) !== 'cage' && (partOf(name) === 'turret') === turret && !(wrecked && BURNS.has(name.split('_')[0])))
+    .map(([, { geometry, position }]) => ({ geometry, at: turret ? position.clone().sub(ring).toArray() : position.toArray(), tint })));
+}
+
+export function buildVehicleModel(vehicle, material, { wrecked = false, caged = true } = {}) {
+  /* Its box is the shed's; the tank in it is as large as any. */
+  if (vehicle.type === 'shed') return buildVehicleModel({ ...vehicle, ...VEHICLE_TYPES.tank, type: 'tank' }, material, { wrecked, caged: false });
   const made = model(FILES[vehicle.type]);
-  if (made) return fromFile(made, vehicle.type, material, wrecked);
+  if (made) return fromFile(made, vehicle.type, material, wrecked, caged);
   const group = new THREE.Group();
   const body = createKit();
   const turret = createKit();
   const wheels = [];
   const build = BUILDERS[vehicle.type];
+  let links = null;
   if (build === tank || build === apc) build(body, vehicle, wrecked, turret);
-  else if (build === moto) build(body, vehicle, wrecked, wheels);
+  else if (build === buildOldTank) links = build(body, vehicle, wrecked, turret, wheels);
+  else if (build === moto || build === truck) build(body, vehicle, wrecked, wheels);
   else if (build) build(body, vehicle, wrecked);
   else box(body, METAL, [-vehicle.length / 2, vehicle.length / 2], [-vehicle.width / 2, vehicle.width / 2], [vehicle.clearance, vehicle.clearance + vehicle.height]);
   group.add(new THREE.Mesh(placed(body.build(), group.position), material));
+  if (links) {
+    group.add(new THREE.Mesh(placed(links.geometry, group.position), material));
+    group.userData.track = { pitch: links.pitch };
+  }
   if (!turret.empty) {
     const lay = VEHICLE_LAYOUT[vehicle.type];
     const mesh = new THREE.Mesh(turret.build(), material);

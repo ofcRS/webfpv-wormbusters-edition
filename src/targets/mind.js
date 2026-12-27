@@ -12,10 +12,18 @@
  *                                               stunned, then run from there
  *
  *   world = { nav, terrain, drone, list, emit(type, person, extra) }
- *   plan  = his entry in placeHunt's people; one with `stands` never sits
+ *           and for a man with a part (act.js) time, poseOf(slot), stopped(slot)
+ *   plan  = his entry in placeHunt's people; one with `stands` never sits, one
+ *           with `plays` has a part, and goes back to it
+ *
+ * A plan with `rounds`, [{ x, y, heading, thing }], is a man with a foot pump: he
+ * runs from one to the next and pumps, person.tends being the thing he is at. He
+ * has eight tanks to keep up and no time for a drone, unless something goes off
+ * beside him; afterwards he goes on.
  *
  * What he may be doing (mind.act):
- *   calm      walks his path in short bounds, stops and looks back
+ *   calm      walks his path in short bounds, stops and looks back, or plays his
+ *             part
  *   freeze    stands or squats and stares at it
  *   hide      behind the nearest trunk, keeping the trunk between them
  *   prone     flat in the snow, or down in his hole
@@ -27,7 +35,9 @@
  */
 
 import { setPose, stride, runSpeed, WALK_SPEED, CRAWL_SPEED } from './body.js';
+import { floorAt } from '../world/deck.js';
 import { TRUNK_CLEAR } from './nav.js';
+import { perform, caught } from './act.js';
 import { MEN_TUNING } from './tuning.js';
 
 /* Metres at which he hears it, and how much further off he has lost it
@@ -52,6 +62,11 @@ const FLAIL_RADIUS = 5;
 const DIVE_RADIUS = 10;
 /* Against the trunk, from its centre line. */
 const HIDE_OFF = TRUNK_CLEAR + 0.12;
+/* The man with the foot pump: so near is there, metres; so long at each, seconds;
+ * and how fast he has to run between them, m/s. */
+const AT_WORK = 0.35;
+const PUMP_SECONDS = [4, 6.5];
+const ERRAND_SPEED = 3.6;
 const TURN_RATE = 5.5;
 const ACCEL = 7;
 
@@ -66,7 +81,9 @@ export function createMind(plan, rng, tuning = MEN_TUNING) {
     react: null, hold: 0, bucket: false, stare: 'walk',
     side: rng.sign(), jink: 0, jinkFor: 0, breath: 1, dived: false, dive: 0,
     tree: null, from: null, stun: 0, quiet: 0, patience: rng.range(9, 18),
+    rounds: plan.rounds ?? null, round: 0, work: PUMP_SECONDS[1],
     meek: 0, shotIn: 0, burst: rng.int(3, 6), bleed: Infinity, jump: null, shoutIn: 0,
+    plays: plan.plays ?? null, home: { x: plan.x, y: plan.y, heading: plan.heading }, up: false, late: 0,
     /* What he knows of the drone, refreshed every tick. */
     d: Infinity, speed: 0, closing: 0, coming: false, hears: false,
   };
@@ -123,6 +140,23 @@ function stand(person, pose) {
   person.speed = 0;
 }
 
+/* One after the other, and then from the first again. */
+function tend(world, person, mind, dt) {
+  const spot = mind.rounds[mind.round];
+  if (Math.hypot(spot.x - person.x, spot.y - person.y) > AT_WORK) {
+    person.tends = null;
+    go(world, person, mind, toward(person, spot), ERRAND_SPEED, 'run', dt);
+    return;
+  }
+  stand(person, 'pump');
+  face(person, spot.heading, dt);
+  person.tends = spot.thing;
+  mind.work -= dt;
+  if (mind.work > 0) return;
+  mind.work = mind.rng.range(...PUMP_SECONDS);
+  mind.round = (mind.round + 1) % mind.rounds.length;
+}
+
 const toward = (person, spot) => Math.atan2(spot.y - person.y, spot.x - person.x);
 
 /* One tick of walking or running along a wanted heading, round what is in
@@ -139,7 +173,7 @@ function go(world, person, mind, heading, speed, pose, dt) {
   person.x += person.speed * dt * Math.cos(person.heading);
   person.y += person.speed * dt * Math.sin(person.heading);
   nav.settle(person, before);
-  person.z = terrain.heightAt(person.x, person.y);
+  person.z = floorAt(terrain, person.x, person.y);
   stride(person, Math.hypot(person.x - before.x, person.y - before.y));
 }
 
@@ -210,6 +244,14 @@ function stroll(world, person, mind, dt) {
   }
   const hurrying = mind.hurry > 0;
   go(world, person, mind, toward(person, goal), hurrying ? 3 * mind.tuning.runScale : WALK_SPEED * (mind.patrols ? 0.65 : 1), hurrying ? 'run' : 'walk', dt);
+}
+
+/* His part, or first the way back to where he plays it. */
+function play(world, person, mind, dt) {
+  mind.breath = Math.min(1, mind.breath + dt / 25);
+  const off = Math.hypot(mind.home.x - person.x, mind.home.y - person.y);
+  if (off > (person.speed > 0 ? 0.15 : 0.6)) go(world, person, mind, toward(person, mind.home), Math.min(2, 0.4 + off), 'walk', dt);
+  else perform(world, person, mind, dt);
 }
 
 /* Back to his errand: on from the nearest point of it. */
@@ -320,7 +362,7 @@ function hide(world, person, mind, dt) {
   person.x = x;
   person.y = y;
   world.nav.settle(person, before);
-  person.z = world.terrain.heightAt(person.x, person.y);
+  person.z = floorAt(world.terrain, person.x, person.y);
   setPose(person, 'crouch');
   person.speed = moved / dt;
   stride(person, moved);
@@ -415,6 +457,12 @@ export function think(world, person, mind, dt) {
     return false;
   }
 
+  if (mind.rounds && mind.act === 'calm') {
+    tend(world, person, mind, dt);
+    return false;
+  }
+  person.tends = null;
+
   /* Enough. A slow drone looking at him for a while does it. */
   if (person.nerve < MEEK_NERVE && mind.act !== 'handsup') {
     const [near, slow, enough] = mind.tuning.meek;
@@ -438,16 +486,20 @@ export function think(world, person, mind, dt) {
   if (mind.act === 'calm') {
     if (!mind.hears) {
       mind.react = null;
-      stroll(world, person, mind, dt);
+      if (mind.plays) play(world, person, mind, dt);
+      else stroll(world, person, mind, dt);
       return false;
     }
     if (mind.react === null) {
-      mind.react = mind.rng.range(...mind.tuning.reactSeconds);
+      mind.react = mind.rng.range(...mind.tuning.reactSeconds) + (mind.plays?.late ?? 0);
       world.emit('spotted', person);
     }
     mind.react -= dt;
-    stand(person, person.pose === 'sit' || person.pose === 'crouch' ? 'crouch' : 'walk');
-    face(person, toward(person, mind.from), dt, 3);
+    if (mind.plays) caught(world, person, mind, dt);
+    else {
+      stand(person, person.pose === 'sit' || person.pose === 'crouch' ? 'crouch' : 'walk');
+      face(person, toward(person, mind.from), dt, 3);
+    }
     if (mind.react <= 0) decide(world, person, mind);
     return false;
   }

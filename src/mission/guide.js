@@ -4,8 +4,8 @@
  * brackets, a circle that closes, and the second operator, who sits beside
  * you and is not impressed. Pure: src/ui/guide.js draws the answer.
  *
- *   createGuide({ level, setting, failures, terrain, area, words }) -> {
- *     update({ time, telemetry, targets, trail, dt, holding }) -> cue,
+ *   createGuide({ level, setting, failures, terrain, area, words, voice }) -> {
+ *     update({ time, telemetry, targets, trail, dt, holding, quiet }) -> cue,
  *     target,      what the drone could be told to fly at now, one of
  *                  `targets`, or null: in the frame, within the lock range
  *                  and with nothing solid between. For flight.setLock. It
@@ -18,7 +18,8 @@
  *     help,        'full' | 'some' | 'none', raised after failures
  *     setSetting(setting),   the player has changed his mind in the air
  *   }
- *   listTargets({ hunt, people, mission, poses }) -> targets
+ *   listTargets({ hunt, people, props, mission, poses, scale }) -> targets
+ *                scale is the sortie's level.men.blastScale
  *
  * One guide lasts one sortie, through all its birds. Call update once a
  * frame while flying. level is one of ladder.js, as it is: the guide raises
@@ -27,13 +28,22 @@
  * terrain nothing is ever hidden. time and dt are seconds of game time;
  * trail is hunt.people[0]?.trail, or null; holding is true while the
  * player has the drone fly at guide.target. words is dossier.js
- * ({ operatorLine }).
+ * ({ operatorLine }). voice is src/ui/voice.js: the operator asks it before he
+ * says anything; without one he keeps the same silence by himself. quiet is true
+ * while his line would not be seen, and then he saves it.
  *
- *   target = { id, type: 'man' | 'vehicle' | 'washer', x, y, z, vx, vy, vz,
- *              foot, height, width, pose }
+ * WHAT HE SAYS is what the picture does not show: that somebody shoots, has his
+ * hands up, may give up, is behind something, how to hit what moves. Which way to
+ * turn is the arrow's business.
+ *
+ *   target = { id, type: 'man' | 'vehicle' | 'washer' | 'thing', x, y, z, vx, vy, vz,
+ *              foot, height, width, pose, reach }
  *            x, y, z is the middle of it, foot the z of its lowest part. id:
- *            the man's, or 'vehicle' or 'washer'. Men inside a vehicle are
- *            the vehicle until they jump; men on top of one are men
+ *            the man's, or 'vehicle' or 'washer' or 'prop 3'. A thing on a
+ *            vehicle is the vehicle, and whatever the hunt does not ask for
+ *            (goal.js) is nothing. Men inside a vehicle are
+ *            the vehicle until they get off; men on top of one are men. reach:
+ *            a charge this near the middle of it does something to it, metres
  *
  *   cue = { arrow:   { bearing, distance, x, y, z } | null,  bearing in
  *                    radians from the drone's nose, + to the LEFT, as
@@ -55,6 +65,9 @@
  *          circle where he was, the clock goes on from 20 s, and once he has
  *          been about for 20 s he is bracketed whenever he is in sight
  *   none   nothing, and after 90 s the arrow
+ * With level.riddle, seconds, finding out which of them it is belongs to the
+ * hunt: for so long he only knows where they all are, unless the player has asked
+ * for 'always'. A lost bird takes 20 s off that too.
  * A lost bird moves the clock on 20 s. The circle never closes on the wrong
  * place: it is dragged along when they leave it.
  *
@@ -62,8 +75,13 @@
  */
 
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
+import { disablesAt } from '../targets/people.js';
+import { reachOf } from '../targets/props.js';
+import { WASHER_RADIUS, WOUND_RADIUS } from './blast.js';
 import { WASHER_SIZE } from '../targets/hunt.js';
 import { inFrame, sightLine } from '../targets/sight.js';
+import { leftOf, tally } from '../targets/goal.js';
+import { floorAt } from '../world/deck.js';
 import { helpedLevel } from './ladder.js';
 import * as dossier from './dossier.js';
 
@@ -78,6 +96,8 @@ const STILL_THERE = 20;
 /* Metres. A man is seen within the first, a vehicle within the second. */
 const SEEN_WITHIN = 60;
 const SEEN_VEHICLE = 130;
+/* A thing as high as that is seen like a vehicle. */
+const LARGE = 1.5;
 const BRACKET_WITHIN = 250;
 const BRACKET_TRAIL = 80;
 /* The circle round the place where he was last seen, and the least it
@@ -99,47 +119,66 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const plan = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-export function listTargets({ hunt, people, mission = null, poses = null }) {
+export function listTargets({ hunt, people, props = null, mission = null, poses = null, scale = 1 }) {
   const out = [];
   const { target } = hunt;
   if (target && !mission?.target?.destroyed) {
     out.push({
       id: target.type, type: target.type, x: target.x, y: target.y, z: target.z + WASHER_SIZE.height / 2,
-      vx: 0, vy: 0, vz: 0, foot: target.z, height: WASHER_SIZE.height, width: WASHER_SIZE.width, pose: null,
+      vx: 0, vy: 0, vz: 0, foot: target.z, height: WASHER_SIZE.height, width: WASHER_SIZE.width, pose: null, reach: WASHER_RADIUS,
     });
   }
   const inside = new Set();
-  for (const p of people.list) {
+  /* A vehicle that is asked for by itself, whoever is in it. */
+  const { vehicles: machines } = hunt.goal?.vehicles === undefined ? {} : tally({ hunt, people, props });
+  if (machines && machines.out < machines.enough) {
+    hunt.vehicles.forEach((_, slot) => {
+      if (poses?.[slot] && !['disabled', 'destroyed'].includes(people.vehicles[slot].verdict)) addVehicle(slot, poses[slot]);
+    });
+  }
+  const left = hunt.goal ? leftOf({ hunt, people, props }) : people.list;
+  for (const p of left) {
     if (p.health === 'dead' || p.captured) continue;
     const pose = p.vehicle === null ? null : poses?.[p.vehicle];
     const moving = pose?.on ? pose : null;
-    if (p.vehicle !== null && !VEHICLE_LAYOUT[hunt.vehicles[p.vehicle].type].open) {
+    if (p.vehicle !== null && (p.size || !VEHICLE_LAYOUT[hunt.vehicles[p.vehicle].type].open)) {
       if (inside.has(p.vehicle)) continue;
-      inside.add(p.vehicle);
-      const v = hunt.vehicles[p.vehicle];
-      const at = moving ?? p;
+      addVehicle(p.vehicle, moving ?? p, moving ?? { vx: p.speed * Math.cos(p.heading), vy: p.speed * Math.sin(p.heading), vz: 0 });
+      continue;
+    }
+    if (p.size) {
+      const [along, across, up] = p.size;
       out.push({
-        id: 'vehicle', type: 'vehicle', x: at.x, y: at.y, z: at.z + v.clearance + v.height / 2,
-        vx: moving?.vx ?? p.speed * Math.cos(p.heading), vy: moving?.vy ?? p.speed * Math.sin(p.heading), vz: moving?.vz ?? 0,
-        foot: at.z + v.clearance, height: v.height, width: v.length, pose: null,
+        id: `prop ${p.id}`, type: 'thing', x: p.x, y: p.y, z: p.z + up / 2, vx: 0, vy: 0, vz: 0,
+        foot: p.z, height: up, width: Math.max(along, across), pose: null, reach: Math.min(along, across) / 2 + reachOf(p.type, scale),
       });
       continue;
     }
     out.push({
       id: p.id, type: 'man', x: p.x, y: p.y, z: p.z + p.height / 2,
       vx: moving?.vx ?? p.speed * Math.cos(p.heading), vy: moving?.vy ?? p.speed * Math.sin(p.heading), vz: moving?.vz ?? 0,
-      foot: p.z, height: p.height, width: Math.max(0.8, 2 * p.radius), pose: p.pose,
+      foot: p.z, height: p.height, width: Math.max(0.8, 2 * p.radius), pose: p.pose, reach: WOUND_RADIUS * scale,
     });
   }
   return out;
+
+  function addVehicle(slot, at, { vx, vy, vz } = at) {
+    inside.add(slot);
+    const v = hunt.vehicles[slot];
+    out.push({
+      id: 'vehicle', type: 'vehicle', x: at.x, y: at.y, z: at.z + v.clearance + v.height / 2, vx, vy, vz,
+      foot: at.z + v.clearance, height: v.height, width: v.length, pose: null, reach: v.width / 2 + disablesAt(v.type, scale),
+    });
+  }
 }
 
 /* ---- The second operator. ---- */
 
 /* One thing at a time: how long it is up, and how long he then keeps his
- * mouth shut; the same subject waits longer, and longer each time. Seconds. */
+ * mouth shut (the two make the eight seconds of voice.js); the same subject waits
+ * longer, and longer each time. Seconds. */
 const LINE_SECONDS = 2.4;
-const LINE_GAP = 2.2;
+const LINE_GAP = 5.6;
 const SAME_GAP = 9;
 /* What has just changed is still news for this long, and advice about the
  * last bird is good for this much of the next one. */
@@ -151,22 +190,24 @@ const AND_ON = 10;
 /* A tree this near him could be him. */
 const BUSH = 12;
 
-function createOperator(words, seed) {
+function createOperator(words, seed, voice, own = {}) {
   let line = null;
   let until = -Infinity;
   const lastSaid = {};
   const count = {};
   return {
     /* wants: subjects in order of importance, keys of dossier.js OPERATOR. */
-    speak(wants, him, time) {
+    speak(wants, him, time, quiet) {
       if (line !== null && time < until) return line;
       line = null;
-      if (time < until + LINE_GAP) return null;
+      if (quiet || time < until + (voice ? 0 : LINE_GAP)) return null;
       for (const subject of wants) {
         const n = (count[subject] ?? -1) + 1;
         if (time < (lastSaid[subject] ?? -Infinity) + n * SAME_GAP) continue;
-        const text = words.operatorLine(subject, seed, n, him.type === 'washer');
+        /* A special has things of its own to say (specials.js). */
+        const text = own[subject]?.[n % own[subject].length] ?? words.operatorLine(subject, seed, n, him.type === 'washer' || him.type === 'thing');
         if (!text) continue;
+        if (voice && !voice.take()) return null;
         lastSaid[subject] = time;
         count[subject] = n;
         line = text;
@@ -180,21 +221,21 @@ function createOperator(words, seed) {
 
 /* ---- The guide. ---- */
 
-export function createGuide({ level, setting: first = 'auto', failures = 0, terrain = null, area = null, words = dossier }) {
+export function createGuide({ level, setting: first = 'auto', failures = 0, terrain = null, area = null, words = dossier, voice = null }) {
   const helped = helpedLevel(level, failures);
   let setting;
   let help;
-  const operator = createOperator(words, level.seed ?? 0);
+  const operator = createOperator(words, level.seed ?? 0, voice, level.words?.operator);
   /* Seconds since anybody was seen, and in the air at all. */
   let clock = 0;
   let halved = false;
+  let riddle = level.riddle ?? 0;
   let circle = area ? { x: area.x, y: area.y, radius: area.radius } : null;
   let bird = null;
   let pick = null;            // id of the one this is about
   let everSeen = false;
   let foundFor = 0;           // seconds since he was first seen
   let trailAt = -1;           // last trail point reached, -1 before the first
-  let before = null;          // { distance, time } for warmer and colder
   let news = null;            // what has just changed: a subject, and until when
   let held = null;            // id of the last frame's guide.target
   let closest = Infinity;     // metres, this bird so far
@@ -203,8 +244,11 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
 
   const clear = (pos, target, crowns) => terrain === null || sightLine(terrain, pos, target, { crowns });
 
-  /* The one nearest, and he stays the one until another is much nearer. */
-  function choose(targets, pos) {
+  /* The one nearest, and he stays the one until another is much nearer. Where
+   * the vehicle is what it is all about, that, for as long as there is one. */
+  function choose(all, pos) {
+    const first = helped.first ? all.filter((t) => t.type === helped.first) : [];
+    const targets = first.length > 0 ? first : all;
     let best = null;
     for (const t of targets) if (!best || apart(t, pos) < apart(best, pos)) best = t;
     const same = targets.find((t) => t.id === pick);
@@ -266,7 +310,7 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
   const arrowTo = (telemetry, spot) => {
     const { pos } = telemetry;
     const arrow = { bearing: wrap(Math.atan2(spot.y - pos.y, spot.x - pos.x) - (telemetry.heading ?? 0)), distance: plan(spot, pos) };
-    if (terrain) Object.assign(arrow, { x: spot.x, y: spot.y, z: spot.type ? spot.foot + spot.height : terrain.heightAt(spot.x, spot.y) });
+    if (terrain) Object.assign(arrow, { x: spot.x, y: spot.y, z: spot.type ? spot.foot + spot.height : floorAt(terrain, spot.x, spot.y) });
     return arrow;
   };
 
@@ -281,7 +325,7 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
       guide.help = setting === 'off' ? 'none' : help;
     },
 
-    update({ time, telemetry, targets, trail = null, dt = 0, holding = false }) {
+    update({ time, telemetry, targets, trail = null, dt = 0, holding = false, quiet = false }) {
       const cue = { arrow: null, bracket: null, area: null, line: null };
       const { pos } = telemetry;
       const him = choose(targets, pos);
@@ -293,9 +337,10 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
       if (!him || setting === 'off') return cue;
       if (lost && apart(lost, pos) < helped.lock && !clear(pos, lost, true)) news = { subject: 'broken', until: time + NEWS_SECONDS };
 
+      riddle -= dt;
       if (bird !== null && telemetry.bird > bird) {
         clock += BIRD_COSTS;
-        before = null;
+        riddle -= BIRD_COSTS;
         if (closest < WENT_BY && latest > closest + AND_ON) adviceUntil = time + ADVICE_SECONDS;
         closest = Infinity;
       }
@@ -304,7 +349,7 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
       latest = distance;
       closest = Math.min(closest, distance);
       const framed = inFrame(telemetry, him);
-      const seen = framed && distance < (him.type === 'vehicle' ? SEEN_VEHICLE : SEEN_WITHIN) && clear(pos, him, false);
+      const seen = framed && distance < (him.type === 'vehicle' || (him.type === 'thing' && him.height > LARGE) ? SEEN_VEHICLE : SEEN_WITHIN) && clear(pos, him, false);
       if (seen) {
         clock = Math.min(clock, HALVE_AFTER);
         halved = true;
@@ -335,15 +380,21 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
       }
       if (spot) cue.arrow = arrowTo(telemetry, spot);
 
-      if (help !== 'none') cue.line = operator.speak(remarks({ time, telemetry, him, framed, seen, distance, arrow: cue.arrow, trailing: onTrail && spot !== him }), him, time);
+      if (help !== 'none') cue.line = operator.speak(remarks({ time, telemetry, him, framed, seen, distance }), him, time, quiet);
       if (seen) everSeen = true;
+      if (riddle > 0 && setting !== 'always') {
+        guide.target = null;
+        cue.bracket = null;
+        cue.area = area && !seen && help === 'some' ? { ...area } : null;
+        cue.arrow = area && help === 'some' && plan(area, pos) > area.radius ? arrowTo(telemetry, area) : null;
+      }
       return cue;
     },
   };
 
   /* What there is to say now, the most pressing first: subjects of
    * dossier.js OPERATOR. */
-  function remarks({ time, telemetry, him, framed, seen, distance, arrow, trailing }) {
+  function remarks({ time, telemetry, him, framed, seen, distance }) {
     const wants = [];
     const { speed = 0, altitude = 0 } = telemetry;
     const near = distance < SEEN_WITHIN;
@@ -352,30 +403,12 @@ export function createGuide({ level, setting: first = 'auto', failures = 0, terr
     if (level.id === 'hands' && him.pose !== 'handsup' && distance < 110 && framed && speed > 7) wants.push('slow');
     if (time < adviceUntil) wants.push('wentby');
     if (seen && !everSeen) wants.push(terrain?.trees.some((t) => plan(t, him) < BUSH) ? 'bush' : 'seen');
-    if (!framed && plan(him, telemetry.pos) < 12 && altitude > 8) wants.push('under');
     if (news && time < news.until) wants.push(news.subject);
     if (altitude > 70) wants.push('high');
-    if (everSeen && near && framed && !seen) wants.push('hidden');
+    if (everSeen && near && framed && !seen) wants.push(terrain?.town ? 'corner' : 'hidden');
     if (seen && Math.hypot(him.vx, him.vy) > 6) wants.push('lead');
     if (level.id === 'armour' && distance < 150 && framed) wants.push('soft');
-    if (arrow && arrow.distance > 15) {
-      const off = Math.abs(arrow.bearing);
-      if (trailing && trailAt >= 0) wants.push(off > 2.3 ? 'trailback' : 'trail');
-      if (off > 2.3) wants.push('behind');
-      else if (off > 0.7) wants.push(arrow.bearing > 0 ? 'left' : 'right');
-    }
     if (level.light === 'evening' && !telemetry.thermal && !seen && clock > 8) wants.push('thermal');
-    /* Only where there is no arrow on him to say it better. */
-    if (help === 'some' && !seen && clock < POINT_AFTER) {
-      if (before === null) before = { distance, time };
-      else if (time - before.time > 4) {
-        const gained = before.distance - distance;
-        before = { distance, time };
-        if (gained > 15) wants.push('warmer');
-        else if (gained < -12) wants.push('colder');
-        else if (!arrow) wants.push('circle');
-      }
-    }
     return wants;
   }
 

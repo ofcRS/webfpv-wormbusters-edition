@@ -14,6 +14,11 @@
  *                   one that has not been heard from yet
  *     button(i)     1 down, 0 up, NaN when there is no such button
  *     moved(i)      this axis has spoken for the first time, and it was a move
+ *     silent        a radio that sends its sticks and nothing else: every other
+ *                   axis has stood at its exact middle, and no button has been
+ *                   down, for as long as it has been here. EdgeTX sends that for
+ *                   a channel nobody has put anything on; a new model has only
+ *                   the four sticks
  *   }
  *   sticks() -> the axes the sticks are on (input.stickAxes); they are never
  *   switches, and until they are known no axis is
@@ -38,6 +43,9 @@ const SETTLE = 0.3;
 const AWAY = 1;
 /* An analog trigger is down above the one and up below the other. */
 const DOWN = 0.6;
+/* An unused channel is 1024 of 2047, which is 0.0005. Less than one step of a
+ * trim, so nothing a hand has moved stands here for long. */
+const UNUSED = 0.002;
 const UP = 0.4;
 
 export function createPadReader({ nav, sticks }) {
@@ -50,6 +58,7 @@ export function createPadReader({ nav, sticks }) {
   let last = -Infinity;
   let steady = false;
   let alone = -1;
+  let used = false;
 
   const count = () => pad?.buttons?.length ?? 0;
 
@@ -58,6 +67,7 @@ export function createPadReader({ nav, sticks }) {
     index = pad.index;
     heard = [];
     down = [];
+    used = false;
   }
 
   function listen(now) {
@@ -72,10 +82,12 @@ export function createPadReader({ nav, sticks }) {
       news += 1;
       which = i;
     }
+    if (theirs) for (let i = 0; i < pad.axes.length; i += 1) used ||= !theirs.includes(i) && Math.abs(pad.axes[i]) > UNUSED;
     for (let i = 0; i < count(); i += 1) {
       const b = pad.buttons[i];
       const value = typeof b === 'number' ? b : b.value || (b.pressed ? 1 : 0);
       down[i] = value > (down[i] ? UP : DOWN);
+      used ||= down[i];
     }
     if (news > 1 || (!talking && heard.includes(true))) steady = false;
     else if (steady) alone = which;
@@ -94,6 +106,7 @@ export function createPadReader({ nav, sticks }) {
       return i < count() ? (down[i] ? 1 : 0) : NaN;
     },
     moved: (i) => i === alone,
+    get silent() { return Boolean(device) && !device.standard && steady && !used && heard.includes(true); },
     poll(now) {
       pad = findGamepad(nav);
       alone = -1;

@@ -24,6 +24,8 @@
  *     nearestTree(x, y, reach, accept),  terrain.trees entry or null
  *     hole(x, y),                     depth of the trench or crater there, 0
  *                                     on open ground
+ *     edge(x, y, from),               from is on a roof, and that is over the
+ *                                     edge of it
  *     roadDistance(x, y),             to the nearest road's centre line
  *   }
  *
@@ -34,13 +36,19 @@
  * the crowns altogether.
  *
  * THE EDGE. Roads run on past the strip where men may stand, so a rider can
- * jump off out there. He is left where he landed; steer then allows only
+ * get off out there. He is left where he landed; steer then allows only
  * headings that bring him in.
+ *
+ * ON A ROOF (src/world/deck.js) the edge is where that is, and what stands on it
+ * is in the way, not the house below: for free, steer and settle of somebody who
+ * is up there. There are no trees and no holes. open is about the ground.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { boxDist, segDist2 } from '../world/geometry.js';
+import { WALK_UNDER } from '../world/town.js';
+import { deckAt } from '../world/deck.js';
 import { distanceToRoad } from './route.js';
 
 /* A trunk and half a man, metres, from the trunk's centre line. */
@@ -49,6 +57,8 @@ export const TRUNK_CLEAR = 0.6;
 const WALL_CLEAR = 0.5;
 /* The same, from the side of a vehicle that stands. */
 export const HULL_CLEAR = 0.5;
+/* From the edge of a roof. */
+const ROOF_CLEAR = 0.5;
 /* Nobody goes nearer the map edge than this. */
 export const EDGE_CLEAR = 60;
 const CELL = 16;
@@ -89,6 +99,9 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
   const edge = terrain.size / 2 - EDGE_CLEAR;
   const { n, cellOf, cells, widest } = trees;
 
+  /* What hangs over his head is no wall: a balcony, the way into a yard. */
+  const walls = terrain.houses.filter((h) => !(h.base >= WALK_UNDER));
+
   /* Calls visit(tree, distance) for trees whose trunk is within reach;
    * stops and returns true when visit does. */
   function around(x, y, reach, visit) {
@@ -107,8 +120,16 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
     return false;
   }
 
-  function nearHouse(x, y, margin) {
-    for (const h of terrain.houses) {
+  /* The roof he is on, not a step he can get down from, and what is on it. */
+  const roofAt = (x, y) => {
+    const deck = deckAt(terrain, x, y);
+    return deck && !deck.low ? deck : null;
+  };
+  const upstairs = new Map((terrain.decks ?? []).map((deck) => [deck,
+    terrain.houses.filter((h) => h.z + h.height > deck.z + 0.3 && h.z + (h.base ?? 0) < deck.z + WALK_UNDER)]));
+
+  function nearHouse(x, y, margin, list = walls) {
+    for (const h of list) {
       if (Math.abs(h.x - x) < h.sx / 2 + margin && Math.abs(h.y - y) < h.sy / 2 + margin && boxDist(x, y, h) < margin) return h;
     }
     return null;
@@ -125,6 +146,14 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
       if (Math.abs(along) < hull.length / 2 + HULL_CLEAR && Math.abs(across) < hull.width / 2 + HULL_CLEAR) return { hull, along, across };
     }
     return null;
+  }
+
+  /* Out through the nearest wall. */
+  function leaveHouse(p, h) {
+    const outX = h.sx / 2 + WALL_CLEAR + 0.01 - Math.abs(p.x - h.x);
+    const outY = h.sy / 2 + WALL_CLEAR + 0.01 - Math.abs(p.y - h.y);
+    if (outX < outY) p.x += (p.x < h.x ? -1 : 1) * outX;
+    else p.y += (p.y < h.y ? -1 : 1) * outY;
   }
 
   const outward = (p) => Math.max(edge, Math.abs(p.x), Math.abs(p.y));
@@ -146,7 +175,14 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
       return true;
     },
 
+    edge(x, y, from) {
+      const roof = roofAt(from.x, from.y);
+      return roof !== null && (x < roof.x0 + ROOF_CLEAR || x > roof.x1 - ROOF_CLEAR || y < roof.y0 + ROOF_CLEAR || y > roof.y1 - ROOF_CLEAR);
+    },
+
     free(x, y, from = null) {
+      const roof = roofAt(from?.x ?? x, from?.y ?? y);
+      if (roof) return !nav.edge(x, y, from ?? { x, y }) && !nearHouse(x, y, WALL_CLEAR, upstairs.get(roof));
       const limit = from ? outward(from) : edge;
       if (Math.abs(x) > limit || Math.abs(y) > limit) return false;
       if (nearHouse(x, y, WALL_CLEAR) || inHull(x, y)) return false;
@@ -176,16 +212,18 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
     },
 
     settle(p, from = null) {
+      const roof = roofAt(from?.x ?? p.x, from?.y ?? p.y);
+      if (roof) {
+        const h = nearHouse(p.x, p.y, WALL_CLEAR, upstairs.get(roof));
+        if (h) leaveHouse(p, h);
+        p.x = Math.min(roof.x1 - ROOF_CLEAR, Math.max(roof.x0 + ROOF_CLEAR, p.x));
+        p.y = Math.min(roof.y1 - ROOF_CLEAR, Math.max(roof.y0 + ROOF_CLEAR, p.y));
+        return p;
+      }
       const limit = from ? outward(from) : edge;
       for (let pass = 0; pass < 3; pass += 1) {
         const h = nearHouse(p.x, p.y, WALL_CLEAR);
-        if (h) {
-          /* Out through the nearest wall. */
-          const outX = h.sx / 2 + WALL_CLEAR + 0.01 - Math.abs(p.x - h.x);
-          const outY = h.sy / 2 + WALL_CLEAR + 0.01 - Math.abs(p.y - h.y);
-          if (outX < outY) p.x += (p.x < h.x ? -1 : 1) * outX;
-          else p.y += (p.y < h.y ? -1 : 1) * outY;
-        }
+        if (h) leaveHouse(p, h);
         const at = inHull(p.x, p.y);
         if (at) {
           /* Out over the nearest side. */
@@ -211,6 +249,7 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
     },
 
     nearestTree(x, y, reach, accept = () => true) {
+      if (roofAt(x, y)) return null;
       let best = null;
       let bestD = Infinity;
       around(x, y, reach, (tree, d) => {
@@ -224,6 +263,7 @@ function createNav(terrain, hulls = [], trees = plantGrid(terrain)) {
     },
 
     hole(x, y) {
+      if (deckAt(terrain, x, y)) return 0;
       for (const t of terrain.trenches) {
         const reach = (t.width / 2) * (t.width / 2);
         for (let i = 1; i < t.points.length; i += 1) {

@@ -11,9 +11,10 @@
  *                   and compass bearing (degrees) from the launch point to
  *                   the circle's centre
  *   }
- *   nextLaunch({ seed, terrain, people, from, bird, level }) -> launch
+ *   nextLaunch({ seed, terrain, left, vehicles, from, bird, level }) -> launch
  *                   quick pace: where bird number `bird` starts, near the man
- *                   at large who is nearest to `from`; null with none left
+ *                   or thing of `left` (leftOf in goal.js) that is nearest to
+ *                   `from`; null with none left
  *   glideDrop(metres) -> metres
  *                   how far below its start a bird is by then whose pilot
  *                   holds the up arrow and nothing else, in angle mode
@@ -23,7 +24,9 @@
  * level.launch.min to .max metres from the nearest of them, the circle is
  * small, and what full help will point at is in front of the lens and in
  * the open: the man, the washing machine, or the old end of his trail. A
- * vehicle is met head on, not chased. Later birds start at most NEXT_MAX
+ * vehicle is met head on, not chased; with level.launch.behind every bird starts
+ * behind it and looks after it, or behind what stands: within so much of straight
+ * behind, a cosine. Later birds start at most NEXT_MAX
  * metres from the man, and where help is full they face him exactly.
  *
  * THE GLIDE. With level.launch.glide every bird starts at just the height
@@ -37,7 +40,11 @@
 import { createRng } from '../util/rng.js';
 import { navFor } from '../targets/nav.js';
 import { routePose } from '../targets/route.js';
+import { VEHICLE_LAYOUT } from '../targets/layout.js';
 import { sightLine } from '../targets/sight.js';
+import { PROP_TYPES } from '../targets/props.js';
+import { wantsMen } from '../targets/goal.js';
+import { floorAt } from '../world/deck.js';
 
 /* The launch point is this far from each man's start, metres. */
 export const LAUNCH_MIN = 600;
@@ -111,12 +118,20 @@ function inDisc(rng, least = 0) {
   return { x, y };
 }
 
-/* What the hunt is for: the men, or the thing in the field. */
-const marksOf = (hunt) => (hunt.target ? [hunt.target] : hunt.people);
+/* What the hunt is for: the men, or the thing in the field, or the things. What
+ * is on a vehicle is where that starts. */
+function marksOf(terrain, hunt) {
+  if (hunt.target) return [hunt.target];
+  if (wantsMen(hunt)) return hunt.people;
+  return hunt.props.filter((p) => p.counts !== false).map((p) => {
+    const v = hunt.vehicles[p.vehicle];
+    return v ? routePose(terrain.roads[v.road], v.startDistance) : p;
+  });
+}
 
 /* Where they are over the first `seconds`, if nothing disturbs them. */
 function whereabouts(terrain, hunt, seconds) {
-  const spots = marksOf(hunt).map(({ x, y }) => ({ x, y }));
+  const spots = marksOf(terrain, hunt).map(({ x, y }) => ({ x, y }));
   for (const p of hunt.people) {
     let left = seconds * WALK_SPEED;
     for (let i = 1; i < p.path.length && left > 0; i += 1) {
@@ -138,7 +153,7 @@ function whereabouts(terrain, hunt, seconds) {
  */
 function chooseLaunch(rng, terrain, hunt, later) {
   const nav = navFor(terrain);
-  const marks = marksOf(hunt);
+  const marks = marksOf(terrain, hunt);
   const [from] = marks;
   const inBand = (p) => marks.every((m) => {
     const d = Math.hypot(m.x - p.x, m.y - p.y);
@@ -194,12 +209,16 @@ const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /* The lens of a bird that starts over p, and a man's chest. */
 const eye = (terrain, p, up = AIR_ALTITUDE) => ({ x: p.x, y: p.y, z: terrain.heightAt(p.x, p.y) + up });
-const chest = (terrain, p) => ({ x: p.x, y: p.y, z: terrain.heightAt(p.x, p.y) + 1.2 });
-const sees = (terrain, p, goal, up) => sightLine(terrain, eye(terrain, p, up), chest(terrain, goal));
+const chest = (terrain, p) => ({ x: p.x, y: p.y, z: floorAt(terrain, p.x, p.y) + 1.2 });
+/* A house is as high as he would be: over a town he starts above the roofs. */
+const OVER_HOUSES = 10;
+/* They may be on a roof, and he starts as high over them as over anybody. */
+const rise = (terrain, goal) => Math.max(terrain.town ? OVER_HOUSES : 0, floorAt(terrain, goal.x, goal.y) - terrain.heightAt(goal.x, goal.y));
+const sees = (terrain, p, goal, up = AIR_ALTITUDE + rise(terrain, goal)) => sightLine(terrain, eye(terrain, p, up), chest(terrain, goal));
 
 /* Nothing in front of a bird that starts here and flies at `goal`. */
 function clearAhead(terrain, p, goal) {
-  const from = eye(terrain, p);
+  const from = eye(terrain, p, AIR_ALTITUDE + rise(terrain, goal));
   const k = Math.min(1, AHEAD / (apart(p, goal) || 1));
   return sightLine(terrain, from, { x: p.x + k * (goal.x - p.x), y: p.y + k * (goal.y - p.y), z: from.z - 3 });
 }
@@ -245,45 +264,61 @@ function glides(terrain, p, goal, into) {
   return sees(terrain, p, goal, up);
 }
 
+const before = ({ x, y }, way) => ({ x: x + Math.cos(way), y: y + Math.sin(way) });
+
+/* Behind something that is here and looks there, or will be there. */
+function inTheWake(p, here, there, much) {
+  const long = apart(here, there) || 1;
+  return ((p.x - here.x) * (there.x - here.x) + (p.y - here.y) * (there.y - here.y)) / long < -much * apart(p, here);
+}
+
 /* The first bird in quick pace, already in the air. */
 function quickLaunch(rng, terrain, hunt, level, area) {
   const nav = navFor(terrain);
-  const marks = marksOf(hunt);
+  const marks = marksOf(terrain, hunt);
   const { min, max, glide = false } = level.launch;
   const into = hunt.target ? AT_DOOR : AT_BELT;
   const trail = level.pointAt === 'trail' ? hunt.people[0]?.trail : null;
-  /* Full help begins with something to look at; less of it, with a circle. */
-  const goal = trail?.[0] ?? (level.help === 'full' ? marks[0] : area);
+  /* Full help begins with something to look at; less of it, with a circle.
+   * Between houses a circle is no use to anybody: there he looks down a street. */
+  const goal = trail?.[0] ?? (level.help === 'full' || terrain.town ? marks[0] : area);
+  const over = AIR_ALTITUDE + rise(terrain, marks[0]);
   const inBand = (p) => marks.every((m) => apart(p, m) >= min) && marks.some((m) => apart(p, m) <= max);
   const byTrail = (p) => !trail?.length || (apart(p, goal) >= TRAIL_NEAR[0] && apart(p, goal) <= TRAIL_NEAR[1]);
   const [v] = hunt.vehicles;
-  const later = v && routePose(terrain.roads[v.road], v.startDistance + v.speed * MEET_SECONDS);
-  const met = (p) => !later || apart(p, marks[0]) - apart(p, later) > MEET_GAIN;
+  const { behind = 0 } = level.launch;
+  /* What goes round and round is nowhere else later. */
+  const later = v
+    ? !terrain.roads[v.road].closed && routePose(terrain.roads[v.road], v.startDistance + v.speed * MEET_SECONDS)
+    : behind > 0 && before(marks[0], marks[0].heading);
+  const met = (p) => !later || (behind > 0 ? inTheWake(p, marks[0], later, behind) : apart(p, marks[0]) - apart(p, later) > MEET_GAIN);
   const p = pickInRing(rng, marks[0], min, max, [
     ...(glide ? [(q) => inBand(q) && nav.open(q.x, q.y, CLEAR_SOLID) && glides(terrain, q, goal, into)] : []),
-    (q) => inBand(q) && nav.open(q.x, q.y, CLEAR_SOLID) && byTrail(q) && met(q) && sees(terrain, q, goal),
+    (q) => inBand(q) && nav.open(q.x, q.y, CLEAR_SOLID) && byTrail(q) && met(q) && sees(terrain, q, goal, over),
     (q) => inBand(q) && nav.open(q.x, q.y, CLEAR_SOLID) && byTrail(q) && met(q) && clearAhead(terrain, q, goal),
     (q) => inBand(q) && nav.open(q.x, q.y, 3) && clearAhead(terrain, q, goal),
     (q) => nav.open(q.x, q.y, 3),
   ]) ?? { x: 0, y: 0 };
-  return { x: p.x, y: p.y, yaw: bearingTo(p, goal), air: { altitude: glide ? startUp(terrain, p, goal, into) : AIR_ALTITUDE } };
+  return { x: p.x, y: p.y, yaw: bearingTo(p, goal), air: { altitude: glide ? startUp(terrain, p, goal, into) : over } };
 }
 
 /* The glide's height over p, or the nearest one that is worth having. */
 const startUp = (terrain, p, goal, into) => Math.min(GLIDE_START[1], Math.max(GLIDE_START[0], glideFrom(terrain, p, goal, into)));
 
-export function nextLaunch({ seed, terrain, people, from, bird, level = null }) {
+export function nextLaunch({ seed, terrain, left, vehicles = [], from, bird, level = null }) {
   const glide = level?.launch.glide === true;
   const aim = level?.help === 'full' ? 0 : NEXT_AIM;
   const rng = createRng(seed, `bird ${bird}`);
   const nav = navFor(terrain);
-  const left = people.list.filter((p) => p.health !== 'dead' && !p.captured);
   if (left.length === 0) return null;
   const him = left.reduce((a, b) => (from && apart(b, from) < apart(a, from) ? b : a));
   const clearOfAll = (p) => left.every((m) => apart(p, m) >= NEXT_MIN);
   /* Something that drives is met, not chased: from ahead of it. */
   const drives = him.vehicle !== null && him.speed > 2;
-  const met = (p) => !drives || (p.x - him.x) * Math.cos(him.heading) + (p.y - him.y) * Math.sin(him.heading) > 0.6 * apart(p, him);
+  /* Whoever sits on a bench looks to the side of where he is going. */
+  const way = drives ? him.way ?? him.heading - (VEHICLE_LAYOUT[vehicles[him.vehicle]?.type]?.seats[him.seat]?.turn ?? 0) : 0;
+  const behind = level?.launch.behind ?? 0;
+  const met = (p) => (behind > 0 ? inTheWake(p, him, before(him, drives ? way : him.heading), behind) : !drives || (p.x - him.x) * Math.cos(way) + (p.y - him.y) * Math.sin(way) > 0.6 * apart(p, him));
   const p = pickInRing(rng, him, NEXT_MIN, NEXT_MAX, [
     ...(glide ? [(q) => nav.open(q.x, q.y, CLEAR_SOLID) && glides(terrain, q, him, AT_BELT)] : []),
     (q) => clearOfAll(q) && met(q) && nav.open(q.x, q.y, CLEAR_SOLID) && sees(terrain, q, him),
@@ -291,13 +326,14 @@ export function nextLaunch({ seed, terrain, people, from, bird, level = null }) 
     (q) => nav.open(q.x, q.y, 3),
     (q) => nav.open(q.x, q.y, 0.5),
   ]) ?? { x: him.x, y: him.y };
-  return { x: p.x, y: p.y, yaw: bearingTo(p, him) + rng.range(-aim, aim), air: { altitude: glide ? startUp(terrain, p, him, AT_BELT) : AIR_ALTITUDE } };
+  return { x: p.x, y: p.y, yaw: bearingTo(p, him) + rng.range(-aim, aim), air: { altitude: glide ? startUp(terrain, p, him, AT_BELT) : AIR_ALTITUDE + rise(terrain, him) } };
 }
 
 export function planMission({ seed, terrain, hunt, pace = 'real', level = null }) {
   const rng = createRng(seed, 'mission');
   const quick = pace === 'quick' ? level ?? QUICK_LEVEL : null;
-  const spots = whereabouts(terrain, hunt, quick ? QUICK_SECONDS : AREA_SECONDS);
+  /* Which of them it is, the map does not say either. */
+  const spots = level?.riddle ? hunt.props.filter((p) => PROP_TYPES[p.type].solid) : whereabouts(terrain, hunt, quick ? QUICK_SECONDS : AREA_SECONDS);
   const targetArea = chooseArea(rng.fork('area'), spots, quick ? quick.area : null);
   const p = quick ? quickLaunch(rng.fork('launch'), terrain, hunt, quick, targetArea)
     : chooseLaunch(rng.fork('launch'), terrain, hunt, spots[spots.length - 1]);

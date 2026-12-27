@@ -36,7 +36,7 @@ const throwing = {
 
 test('defaults: analog look on, a 4:3 frame, the configured tilt, sound; and everything that helps', () => {
   expect(DEFAULTS).toEqual({
-    videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true,
+    videoLook: true, letterbox: true, cameraTiltDeg: CAMERA_TILT_DEG, sound: true, deathFrame: true, limbs: true,
     flight: 'angle', help: 'auto', pace: 'quick', lang: 'en',
   });
   expect(createSettings(memoryStorage()).values).toEqual(DEFAULTS);
@@ -101,6 +101,8 @@ test('stored rubbish is repaired field by field', () => {
   expect(loadSettings(memoryStorage({ [key]: 'null' }))).toEqual(DEFAULTS);
   expect(sanitize({ videoLook: 'no', letterbox: false, cameraTiltDeg: '45', sound: 0, extra: 1 }))
     .toEqual({ ...DEFAULTS, letterbox: false });
+  expect(sanitize({ deathFrame: false, limbs: 'no' })).toEqual({ ...DEFAULTS, deathFrame: false });
+  expect(sanitize({ limbs: false })).toEqual({ ...DEFAULTS, limbs: false });
   expect(sanitize({ flight: 'manual', help: true, pace: 'QUICK' })).toEqual(DEFAULTS);
   expect(sanitize({ flight: 'angle', help: 'off', pace: 'real' })).toEqual({ ...DEFAULTS, flight: 'angle', help: 'off', pace: 'real' });
   expect(sanitize({ cameraTiltDeg: 500 }).cameraTiltDeg).toBe(TILT_MAX_DEG);

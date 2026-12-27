@@ -16,20 +16,21 @@ import { createFlight } from '../src/sim/flight.js';
 
 const terrain = fixtureTerrain(1);
 
-test('every type has a size, a name and two seats inside its outline', () => {
-  expect(Object.keys(VEHICLE_TYPES).sort()).toEqual(['apc', 'moto', 'tank', 'truck', 'van']);
+test('every type has a size, a name and its seats inside its outline', () => {
+  expect(Object.keys(VEHICLE_TYPES).sort()).toEqual(['apc', 'moto', 'oldtank', 'shed', 'tank', 'truck', 'van']);
   for (const [type, v] of Object.entries(VEHICLE_TYPES)) {
     expect(v.name.length).toBeGreaterThan(4);
-    expect(v.speed).toBeGreaterThan(5);
+    /* The old one is only there to be looked at. */
+    expect(v.speed).toBeGreaterThan(type === 'oldtank' ? 2 : 5);
     const { seats, open } = VEHICLE_LAYOUT[type];
-    expect(seats.length).toBe(2);
+    expect(seats.length).toBe({ truck: 18, oldtank: 0 }[type] ?? 2);
     for (const s of seats) {
       expect(Math.abs(s.along)).toBeLessThan(v.length / 2);
       expect(Math.abs(s.across)).toBeLessThan(v.width / 2);
       /* Under the roof, or on the deck behind the turret. */
       expect(s.up).toBeLessThan(v.clearance + v.height);
     }
-    expect(open).toBe(type === 'tank' || type === 'apc');
+    expect(open).toBe(['tank', 'oldtank', 'apc'].includes(type));
   }
 });
 

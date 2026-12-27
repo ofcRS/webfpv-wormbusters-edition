@@ -3,6 +3,10 @@
  * settings on it as they stand on the start screen, and under them how the
  * picture looks and what the sticks do.
  *
+ * What it is for whoever has stopped to breathe: RESUME and how things stand.
+ * The rest is folded away: the picture and the sticks, the keys, and at the
+ * bottom what the game is and whose.
+ *
  *   createPauseMenu(container, { onResume, onCalibrate, onReset, onOrders }, settings)
  *     -> { show(info), hide(), update(device) }
  * info: { device, pace, lost }: input.device or null for the status line (or
@@ -20,15 +24,14 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, live } from './dom.js';
+import { el, makeScreen, said, live, fold } from './dom.js';
 import { createChoices, createForm } from './choices.js';
-import { createFlags } from './flags.js';
 import { deviceWords } from './words.js';
 import { TILT_MIN_DEG, TILT_MAX_DEG, TILT_STEP_DEG } from './settings.js';
 import { say, count, mark } from '../i18n/index.js';
 
 /* Which keys the pause menu reminds of, by what flies the drone. */
-const REST = mark('F sets it off, T thermal, N night vision, E takes a man who has his hands up. He will wait; he has nowhere to be.');
+const REST = mark('F sets it off, T thermal, N night vision, E takes a man who has his hands up.');
 const REMINDER = {
   assisted: mark('Arrows fly, W/S up and down, A/D turn. Let go and it stops. Brackets round him: hold Space.'),
   angle: mark('Arrows tilt it, let go and it levels. Tap W or S for height, A/D turn.'),
@@ -39,6 +42,8 @@ const PICTURE = [
   { key: 'videoLook', label: mark('Video look'), values: [true, false], words: { true: mark('analog##video look'), false: mark('clean##video look') } },
   /* The shape only applies to the analog picture. */
   { key: 'letterbox', label: mark('Picture##its shape'), values: [true, false], words: { true: mark('4:3'), false: mark('whole window') }, off: (s) => !s.videoLook },
+  { key: 'deathFrame', label: mark('Last picture of him'), values: [true, false], words: { true: mark('held##last picture'), false: mark('cut##last picture') } },
+  { key: 'limbs', label: mark('Limbs'), values: [true, false], words: { true: mark('come off##limbs'), false: mark('stay on##limbs') } },
   { key: 'sound', label: mark('Sound'), values: [true, false], words: { true: mark('on##sound'), false: mark('off##sound') } },
 ];
 
@@ -79,7 +84,7 @@ export function createPauseMenu(container, actions, settings, { switches } = {})
   let pace = null;
   let radio = null;
   const choices = createChoices(settings, {
-    notes: true, remark: (key, value) => (key === 'pace' && pace !== null && pace !== value ? say('From the next sortie on.') : null),
+    remark: (key, value) => (key === 'pace' && pace !== null && pace !== value ? say('From the next sortie on.') : null),
   });
   const picture = createForm(settings, PICTURE);
   const device = el('dd');
@@ -100,7 +105,6 @@ export function createPauseMenu(container, actions, settings, { switches } = {})
   const screen = makeScreen(
     container, mark('Paused'),
     el('div', { className: 'paper pause-sheet' },
-      createFlags(settings),
       el('h2', { className: 'sortie' }, said('Paused')),
       why,
       resume,
@@ -108,10 +112,9 @@ export function createPauseMenu(container, actions, settings, { switches } = {})
       el('div', { className: 'choices' },
         go(mark('GIVE THIS BIRD UP'), 'R', 'quiet', () => actions.onReset()),
         ...(actions.onOrders ? [go(mark('ANOTHER SORTIE'), '', 'quiet', () => actions.onOrders())] : [])),
-      el('h3', {}, said('Picture and sticks')),
-      picture,
-      reminder,
-      smallPrint()),
+      fold(said('Picture and sticks'), picture),
+      fold(said('Keys'), reminder),
+      fold(said('About'), el('p', { className: 'reminder' }, said('A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard or a USB radio such as a RadioMaster Pocket. Ten short sorties show you how. Then comes the open hunt, on a new map every time.')), smallPrint())),
   );
   screen.panel.classList.add('desk', 'pause');
   return {

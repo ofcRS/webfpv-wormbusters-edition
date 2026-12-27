@@ -7,7 +7,8 @@
  *       nothing solid between two points { x, y, z }. The ground, houses and
  *       trees count. A tree is what the drone would strike, as wide as its
  *       crown; with crowns false only its trunk hides anything, because
- *       these are bare winter trees and one sees through them.
+ *       these are bare winter trees and one sees through them. A house that
+ *       is thin (src/world/town.js) is a post, and hides nothing.
  *   lookAt(telemetry, point) -> { x, y, ahead }
  *       where the point is in the picture: x to the right and y up from the
  *       middle, 1 = half the picture's height, as a straight lens has it
@@ -47,7 +48,7 @@ function throughBox(from, to, h) {
   for (const [a, b, lo, hi] of [
     [from.x, to.x, h.x - h.sx / 2, h.x + h.sx / 2],
     [from.y, to.y, h.y - h.sy / 2, h.y + h.sy / 2],
-    [from.z, to.z, h.z - 2, h.z + h.height],
+    [from.z, to.z, h.z + (h.base ?? -2), h.z + h.height],
   ]) {
     const d = b - a;
     if (Math.abs(d) < 1e-9) {
@@ -72,7 +73,11 @@ export function sightLine(terrain, from, to, { crowns = true } = {}) {
     const t = s / plan;
     if (terrain.heightAt(from.x + t * dx, from.y + t * dy) > from.z + t * dz + GROUND_SLACK) return false;
   }
-  for (const h of terrain.houses) if (throughBox(from, to, h)) return false;
+  const [x0, x1, y0, y1] = [Math.min(from.x, to.x), Math.max(from.x, to.x), Math.min(from.y, to.y), Math.max(from.y, to.y)];
+  for (const h of terrain.houses) {
+    if (h.thin || h.x + h.sx / 2 < x0 || h.x - h.sx / 2 > x1 || h.y + h.sy / 2 < y0 || h.y - h.sy / 2 > y1) continue;
+    if (throughBox(from, to, h)) return false;
+  }
 
   let blocked = false;
   const inTheWay = (tree) => {

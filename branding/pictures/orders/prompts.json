@@ -1,0 +1,170 @@
+{
+  "tool": "codex image_gen via gpt-images",
+  "assets": [
+    {
+      "file": "boot.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one large muddy army boot, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a2-bb2f-77c1-9105-088c33b5fb05",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 574732
+    },
+    {
+      "file": "heat.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one steaming enamel mug of tea, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a2-bb2f-7b52-a73b-533bd31001eb",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 520934
+    },
+    {
+      "file": "hands.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one white undershirt tied to a stick, held up by a bucket of sand, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a2-bb2f-7621-b449-c131cf9236f8",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 522333
+    },
+    {
+      "file": "two.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly two folding camp stools, one with a broken leg, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-3950-7281-a762-b80ef8e1bdac",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 553418
+    },
+    {
+      "file": "glasses.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one pair of enormous old binoculars on a tripod, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-3950-72c0-9256-7c4bb1def050",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 540087
+    },
+    {
+      "file": "moto.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one filthy small motorcycle with a side bag, on its stand, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-3a96-7b20-8093-ae9765c3b6e9",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 552944
+    },
+    {
+      "file": "van.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one filthy grey snub-nosed four wheel drive delivery van, one headlamp missing, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-c4b9-7c43-b6bf-cd01ecb20add",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 557364
+    },
+    {
+      "file": "tank.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one huge muddy battle tank with a cage of roofing sheets and wire on its turret, squeezed in front of the wall, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-ce06-7ff2-9059-4d8fc5e25572",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 610286
+    },
+    {
+      "file": "man.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one large rucksack with a rifle case and a fur hat on top, stacked so that it looks like a man, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a3-ce7d-74a1-8e7b-7f97a0ecbbaf",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 562951
+    },
+    {
+      "file": "truck.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one muddy open army truck with two empty benches on its bed, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a4-7714-7e30-8366-d4744b2b836c",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 584796
+    },
+    {
+      "file": "loot.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one muddy open army truck overloaded with washing machines, a bathtub, a toilet and a floor lamp, tied down with rope, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a4-97fc-7263-b729-572a47b93a90",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 573630
+    },
+    {
+      "file": "shed.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one battle tank completely hidden under a garden shed made of corrugated iron and planks, only the gun and the tracks showing, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a4-a6d3-7593-ad90-66ec50c418c5",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 585808
+    },
+    {
+      "file": "balloon.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one inflatable rubber decoy tank, slightly sagging, its gun drooping, with a foot pump beside it, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a5-0f52-70e2-be7d-31c7afcb2104",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 536189
+    },
+    {
+      "file": "roof.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one bare flagpole in a bucket of cement with a film camera on a tripod beside it, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a5-2c33-78d2-b29f-e09b9981ec63",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 524508
+    },
+    {
+      "file": "parade.png",
+      "prompt": "Create one production-ready police line-up photograph for the order sheet of a bleak, darkly comic anti-war game: an object photographed as if it had been arrested. Landscape 3:2, opaque, full bleed. Subject: exactly one very small, very old, freshly polished light tank on a little red carpet, standing on a bare floor exactly in front of a dirty beige wall with plain horizontal height lines and no numbers, centred, seen from the front, fills two thirds of the height. Style: flash photograph taken by a bored police clerk, hard shadow on the wall behind, sepia and khaki, slight sensor noise. Mood: completely serious. Constraints: no words, letters or numbers, no logos, no flags, no insignia, no blood, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a5-647e-7310-94a8-9dd46794b2f8",
+      "generated_at": "2026-12-26T18:38:50.921Z",
+      "pixels": "720x480 alpha=no",
+      "bytes": 570445
+    }
+  ]
+}

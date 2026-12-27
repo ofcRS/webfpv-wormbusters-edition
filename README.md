@@ -15,7 +15,8 @@
 Real Betaflight flight physics, a generated front-line steppe in December, and
 an analog video feed that cuts to static. There is no convoy and no score.
 There are one or two men, and you find them by their footprints. The first
-ten sorties show you how, one thing at a time.
+ten sorties show you how, one thing at a time. Six more are beside the point:
+a birthday on a truck, a stolen bathtub, a tank in a garden shed.
 
 It is a game against the war. It does not say so again.
 
@@ -38,8 +39,8 @@ not affiliated with Magyar's Birds or WebFPV. Every person in it is invented.
 **After the ten, the open hunt.** A new map every time, a circle drawn by hand.
 
 Screenshots are from the game; for most of them the drone was held in place by
-a script. The banner, the emblem and the photographs in the files are generated
-artwork.
+a script. The banner, the emblem and the photographs on the papers are generated
+artwork. Nobody in them exists.
 
 ## The ladder
 
@@ -61,6 +62,22 @@ one you have failed three times in a row can be skipped. Then comes the open
 hunt, for ever: any kind of hunt, four birds, and three once you are good at
 it. It gets harder with every one you clear and easier when you fail.
 
+## The specials
+
+![The six specials, as the second drone saw them](docs/media/10-specials.jpg)
+
+The second strip on the start screen. Pick any of them, whenever you like. A
+minute or two each, four birds, and none of them changes the ladder.
+
+| Special | What is there |
+|---|---|
+| Works outing | Eighteen men on an open truck. One of them is forty today. There is cake |
+| Removal firm | Everything one village owned, on one truck. Please see that it is not delivered |
+| Garden shed | Somebody has built a shed round a tank. The back was left open, for the air |
+| Air army | Nine tanks have arrived by post. One is not made of rubber |
+| The town is taken | They are filming it on a roof. Nobody lives there. Spoil the take |
+| Parade | A parade of the whole army. It has one tank, and that is older than the general |
+
 ## Settings
 
 On the start screen and in the pause menu. None of them is called easy.
@@ -72,39 +89,49 @@ On the start screen and in the pause menu. None of them is called easy.
 | **Pace** | quick, real | `quick` starts in the air near him, and the next bird is up a second after the last. `real` starts on the ground, up to 1300 m away |
 
 `acro`, `none` and `real` together are the simulator without any of it.
+
+In the pause menu besides: the last picture of him, held or cut; limbs, come off
+or stay on; the analog picture, the camera angle, and the sound.
 Why it is built this way: `docs/design-notes.md`.
 
 ## Features
 
 - **Betaflight 4.5.1 in WebAssembly** at 1000 Hz, from
   [WebFPVSimulator](https://github.com/Mathew-Harvey/WebFPVSimulator).
-- **Ten sorties that teach one thing each**, then an open hunt that follows
-  how well you do.
-- **Six kinds of hunt**: a field, a tree line, a trench, a motorcycle, a
-  UAZ-452, or a T-72B3 or BTR-82A with two men riding on it. Never more than
-  two people.
+- **Ten sorties that teach one thing each**, six specials that teach nothing,
+  and an open hunt that follows how well you do.
+- **Seven kinds of open hunt**: a field, a tree line, a trench, an empty town, a
+  motorcycle, a UAZ-452, or a T-72B3 or BTR-82A with two men riding on it. One
+  or two men each. The truck with eighteen is a special.
+- **Things that break**: washing machines, a piano, gas bottles, a flag, a shed
+  plank by plank. The report has the inventory.
 - **Models made in Blender** from scripts (`branding/models`), read by a
   small loader of our own. One that is missing is drawn from code.
-- **They react**: they hear the drone, hide behind trunks, dive, scatter from
-  the vehicle, shoot at a drone that hovers, crawl when wounded, surrender.
+- **They react**: they hear the drone, hide behind trunks, dive, put
+  their foot down when driven, shoot at a drone that hovers, crawl when wounded, surrender.
 - **Several birds, one world**: the next drone finds them where they went.
 - **The warhead works by distance.** Near is often enough. Often it is not.
 - **Thermal camera**, and now and then a poncho that nearly beats it.
 - **Night vision**, and nights that need it: about one open hunt in three, once
   you have cleared one. Thermal finds him; night vision shows what he stands in.
+- **The last picture of him**: it stands still for a moment before the static, and
+  is then pinned to his file. A switch in the pause menu cuts it.
 - **The hit from a moment before**: the second drone watches the bird come in.
+- **A direct hit takes limbs off.** Another switch leaves them on.
 - **A personnel file for every man**: where he is from, why he signed, what
-  was in his pockets, and what his family received.
+  was in his pockets, and what his family received. More than two, and the rest
+  get a line each.
 - **Generated steppe**, 4 x 4 km per seed: snow, stubble, bare tree lines,
-  dirt roads, ruined villages, trenches, craters. Trees and houses are solid.
+  dirt roads, ruined villages, trenches, craters, and an empty town of concrete
+  blocks. Trees and houses are solid.
 - **Analog picture** with a Betaflight-style display, 4:3 as in the goggles.
   Switch it off in the pause menu.
 - **All sound is synthesised**, the ticking that quickens as you get near him
   included. Off switch in the pause menu.
 - **Radio support** with stick calibration, and any switch or button for
   everything else. Tested device name: RadioMaster Pocket.
-- **Three languages**: Ukrainian, Russian and English, by the flags on the
-  start screen and in the pause menu. The men shout in Russian in all of them.
+- **Three languages**: Ukrainian, Russian and English. The flag in the corner is
+  the button. The men shout in Russian in all of them.
 
 ## Run
 
@@ -114,7 +141,8 @@ joystick mode or a keyboard.
 
     bun run dev             # open http://127.0.0.1:8000/
     bun test
-    bun run check:browser   # plays the start and whole hunts in headless Chromium
+    bun run check:browser   # plays the start, whole hunts and the specials in headless Chromium
+    PARTS=specials bun run check:browser   # one part of that, or several with commas
     bun scripts/build-site.js <folder>   # the game as static files, for any web server
 
 To publish a new version, build into `public/wormbuster` of the `shck.dev`
@@ -138,12 +166,17 @@ files for pages that are still open.
 
 Unplug the radio in the air and the game pauses.
 
-At quick pace the drone hangs at hover throttle until your throttle stick has
-come up to meet it.
+At quick pace the drone hangs at hover throttle until you move a stick. The
+throttle works from there at once, wherever its stick lies.
 
 **A switch that does nothing** is not being sent. An EdgeTX radio sends its
-channels, not its switches. On the radio, open MODEL, MIXES and add a line, for
-example `CH5` with source `SA`. Channels 5 to 8 and up to 32 are free for this.
+channels, not its switches, and **a new model has only four of them: the
+sticks**. The game says so when it sees such a radio. On the radio:
+
+1. Press `MDL` and page to **MIXES**.
+2. Go to `CH5` and press the wheel for a new line.
+3. Stand on **Source** and flip the switch. It writes itself in.
+4. The same with `CH6`, `CH7` and `CH8` for the others. Up to 32 are free.
 
 A switch that is already on when a bird goes up does nothing until it has been
 off and on again. No bird goes off because of a switch somebody forgot.
@@ -175,8 +208,8 @@ Browsers start sound only after a key or a click. Touch one of the two once.
 
 A switch does nothing until you have set it, see **Radio** above.
 
-On the report: `Enter` is the red button, `R` flies the same one again, `N` goes
-on without clearing it when that is offered. If you have never flown: in the
+On the report: `Enter` is the red button, `R` flies the same one again, `O` opens
+the files, `N` goes on without clearing it when that is offered. If you have never flown: in the
 first two sorties the up arrow is all you need. After that, tap `W` or `S` to
 stay at a height. At quick pace a bird that flies off for good is written off
 by itself.
@@ -188,6 +221,8 @@ by itself.
   ladder, help and pace), `docs/superpowers/specs/2026-12-24-hunt-design.md` (the hunt),
   `docs/superpowers/specs/2026-12-26-controls-night-languages-replay-design.md`
   (switches, night vision, the replay, languages),
+  `docs/superpowers/specs/2026-12-27-impact-crowds-less-text-design.md`
+  (the last picture, crowds, vehicles that are driven, fewer words, the specials),
   `docs/superpowers/specs/2026-11-24-fpv-strike-design.md` (flight and map)
 - Module interfaces: `docs/interfaces.md`
 - Physics module notes: `docs/physics-notes.md`

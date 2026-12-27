@@ -143,6 +143,10 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
     }
   }
 
+  /* The streets of the town. */
+  ctx.fillStyle = '#eceae2';
+  for (const s of terrain.town?.streets ?? []) ctx.fillRect(size / 2 - s.y1 * k, size / 2 - s.x1 * k, (s.y1 - s.y0) * k, (s.x1 - s.x0) * k);
+
   ctx.fillStyle = '#4a5149';
   for (const t of terrain.trees ?? []) {
     const r = Math.max(0.9 * unit, t.radius * k);
@@ -150,6 +154,7 @@ export function drawBriefingMap(canvas, { terrain, mission }) {
   }
   ctx.fillStyle = '#37302c';
   for (const h of terrain.houses ?? []) {
+    if (h.thin || h.base) continue;
     const w = Math.max(2.5 * unit, h.sy * k);
     const d = Math.max(2.5 * unit, h.sx * k);
     ctx.fillRect(px(h) - w / 2, py(h) - d / 2, w, d);

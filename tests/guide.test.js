@@ -15,6 +15,7 @@ import { createPeople } from '../src/targets/people.js';
 import { createMission } from '../src/mission/mission.js';
 import { sightLine, lookAt, inFrame } from '../src/targets/sight.js';
 import { createGuide, listTargets } from '../src/mission/guide.js';
+import { createVoice, VOICE_SECONDS } from '../src/ui/voice.js';
 import { LEVELS, levelById, openLevel } from '../src/mission/ladder.js';
 import { OPERATOR } from '../src/mission/dossier.js';
 
@@ -233,27 +234,43 @@ test('the trail: the arrow leads to it, then along it to him, and never gives hi
   expect(at(150, 0, 150)).toMatchObject({ arrow: { x: 220 }, bracket: { id: 0 } });
 });
 
-test('the operator: one line at a time, eight words, which way to turn, and he does not nag', () => {
-  const side = (y) => {
-    const guide = createGuide({ level: full, terrain: flatTerrain() });
-    return guide.update({ time: 0, telemetry: eyes(0, 0), targets: [him(20, y)], dt: DT }).line;
-  };
-  expect(side(150)).toMatch(/left/i);
-  expect(side(-150)).toMatch(/right/i);
+test('the operator: one line in eight seconds, eight words, and nothing the arrow says already', () => {
+  /* Beside him and behind him: that is what the arrow is for. */
+  for (const [x, y] of [[20, 150], [20, -150], [-90, 0]]) {
+    const aside = createGuide({ level: full, terrain: flatTerrain() });
+    expect(aside.update({ time: 0, telemetry: eyes(0, 0), targets: [him(x, y)], dt: DT }).line).toBe(null);
+  }
   const guide = createGuide({ level: full, terrain: flatTerrain() });
   const said = [];
+  const at = [];
   let up = null;
   for (let t = 0; t < 120; t += DT) {
-    const { line } = guide.update({ time: t, telemetry: eyes(0, 0, { z: 20 }), targets: [him(3, 2)], dt: DT });
-    if (line && line !== up) said.push(line);
+    const { line } = guide.update({ time: t, telemetry: eyes(0, 0, { z: 90, speed: 3 }), targets: [him(30, 2, { pose: 'aim' })], dt: DT });
+    if (line && line !== up) {
+      said.push(line);
+      at.push(t);
+    }
     up = line;
   }
   expect(said.length).toBeGreaterThan(2);
   expect(said.length).toBeLessThan(9);
+  for (let i = 1; i < at.length; i += 1) expect(at[i] - at[i - 1]).toBeGreaterThan(VOICE_SECONDS - 2 * DT);
   for (const line of said) expect(line.split(/\s+/).length).toBeLessThanOrEqual(8);
 });
 
-test('targets: the van until they jump, the men on a tank, the machine until it is gone', () => {
+test('he shares his eight seconds with whoever is shouting, and does not talk to a covered display', () => {
+  const voice = createVoice();
+  const guide = createGuide({ level: full, terrain: flatTerrain(), voice });
+  const look = (time, quiet = false) => guide.update({ time, telemetry: eyes(0, 0, { z: 90 }), targets: [him(30, 2)], dt: DT, quiet }).line;
+  expect(voice.take()).toBe(true);
+  expect(look(0)).toBe(null);
+  voice.tick(VOICE_SECONDS);
+  expect(look(8, true)).toBe(null);
+  expect(look(8)).toEqual(expect.any(String));
+  expect(voice.take()).toBe(false);
+});
+
+test('targets: the van until they are off it, the men on a tank, the machine until it is gone', () => {
   const build = (id) => {
     const level = levelById(id);
     const terrain = generateTerrain(level.seed);
@@ -266,7 +283,8 @@ test('targets: the van until they jump, the men on a tank, the machine until it 
   const v = van.hunt.vehicles[0];
   const pose = { on: true, x: 10, y: 20, z: 5, hx: 1, hy: 0, vx: 9, vy: 0, vz: 0 };
   expect(listTargets({ ...van, poses: [pose] })).toMatchObject([{ id: 'vehicle', type: 'vehicle', x: 10, y: 20, vx: 9, foot: 5 + v.clearance }]);
-  van.people.wreck(0, 'damaged');
+  van.people.wreck(0, 'disabled');
+  for (let i = 0; i < 500; i += 1) van.people.step(0.02, null);
   const left = van.people.list.filter((p) => p.health !== 'dead');
   expect(listTargets(van).map((t) => t.type)).toEqual(left.map(() => 'man'));
   expect(listTargets(build('armour')).map((t) => [t.id, t.type])).toEqual([[0, 'man'], [1, 'man']]);
@@ -293,6 +311,33 @@ test('every sortie of the ladder has something to say from its first second', ()
     expect(Math.abs(cue.arrow.bearing)).toBeLessThan(0.1);
     expect(cue.arrow.distance).toBeLessThan(level.launch.max + level.area);
   }
+});
+
+test('where a vehicle is what it is about, the help is about that, whoever is nearer', () => {
+  const level = levelById('parade');
+  const terrain = generateTerrain(level.seed, { map: level.map });
+  const hunt = placeHunt(terrain, level.seed, { level });
+  const people = createPeople(terrain, hunt, level.seed, { tuning: level.men });
+  const pose = { on: true, x: 10, y: 0, z: 0, hx: 1, hy: 0, vx: 2, vy: 0, vz: 0, speed: 2 };
+  const targets = () => listTargets({ hunt, people, poses: [pose] });
+  expect(targets().map((t) => t.type)).toEqual(['vehicle', ...Array(5).fill('man')]);
+  const guide = createGuide({ level: { ...level, lock: 0 }, setting: 'always', terrain: flatTerrain() });
+  const [officer] = people.list;
+  const cue = guide.update({ time: 0, telemetry: eyes(officer.x - 5, officer.y), targets: targets(), dt: DT });
+  expect(cue.arrow).toMatchObject({ x: 10, y: 0 });
+  /* Once that is done with there are still the others. */
+  expect(guide.update({ time: 1, telemetry: eyes(officer.x - 5, officer.y), targets: targets().slice(1), dt: DT }).arrow.x).not.toBe(10);
+});
+
+test('how near is near enough is said of each: more beside a truck than beside a tank', () => {
+  const near = (kind, vehicle) => {
+    const hunt = placeHunt(generateTerrain(3), 3, { kind, level: { who: { vehicle } } });
+    const people = createPeople(generateTerrain(3), hunt, 3);
+    const [v] = hunt.vehicles;
+    return listTargets({ hunt, people, scale: 1.6 }).find((t) => t.type === 'vehicle')?.reach - v.width / 2;
+  };
+  expect(near('van')).toBeCloseTo(2.8 * 1.6);
+  expect(listTargets({ hunt: { vehicles: [], target: null }, people: { list: [{ id: 0, x: 0, y: 0, z: 0, height: 1.7, radius: 0.3, speed: 0, heading: 0, health: 'ok', captured: false, vehicle: null }] }, scale: 1.5 })[0].reach).toBeCloseTo(9);
 });
 
 test('the setting can change in the air', () => {

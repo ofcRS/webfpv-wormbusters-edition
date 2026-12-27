@@ -29,6 +29,7 @@ import * as THREE from 'three';
 import { simPosToThree, simQuatToThree } from './frame.js';
 import { createKit, overGroundMaterial } from './meshkit.js';
 import { dimUnlit, lightLevel } from './sky.js';
+import { floorAt } from '../world/deck.js';
 
 /* Metres from propeller tip to propeller tip, about. */
 const ACROSS = 0.75;
@@ -217,7 +218,7 @@ export function createDroneMesh(terrain = null) {
       const size = Math.min(MOST, Math.max(1, (LEAST * picture) / ACROSS));
       body.scale.setScalar(size);
       trail(camera, dt);
-      const floor = terrain ? terrain.heightAt(bird.x, bird.y) : 0;
+      const floor = terrain ? floorAt(terrain, bird.x, bird.y) : 0;
       const high = Math.max(0, bird.z - floor);
       const near = Math.max(0, 1 - high / SHADE_REACH);
       shade.visible = near > 0;

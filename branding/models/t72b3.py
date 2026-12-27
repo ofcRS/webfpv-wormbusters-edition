@@ -51,9 +51,9 @@ materials = [paint(*entry) for entry in palette]
 class Part:
     """Accumulate disconnected solids directly in the moving part's local frame."""
 
-    def __init__(self, name):
+    def __init__(self, name, origin=None):
         self.name = name
-        self.origin = RING if 'turret' in name else Vector((0, 0, 0))
+        self.origin = origin or (RING if 'turret' in name else Vector((0, 0, 0)))
         self.verts = []
         self.faces = []
         self.colors = []
@@ -93,6 +93,19 @@ body, turret, thrown, loose, cloth, kit, cage = parts = [
     Part(name) for name in ('body', 'turret', 'loose_turret', 'loose_hull',
                             'canvas_turret', 'canvas_hull', 'cage_turret')
 ]
+
+# What turns: one part an axle, both sides of it, about its own middle. The
+# name says to src/render/vehiclemodels.js how large it is. The links of the
+# two tracks are a part of their own, in order, all of one shape and colour:
+# there each moves on to the place of the next.
+ROAD_Y = [2.15-.84*i for i in range(6)]
+ROLLER_Y = [-1.6, 0, 1.6]
+links = Part('links')
+roads = [Part(f'wheel_road{i+1}', Vector((0, y, .451))) for i, y in enumerate(ROAD_Y)]
+rollers = [Part(f'wheel_roller{i+1}', Vector((0, y, .792))) for i, y in enumerate(ROLLER_Y)]
+idler = Part('wheel_idler', Vector((0, 2.95, .62)))
+sprocket = Part('wheel_sprocket', Vector((0, -2.85, .66)))
+parts += [links, *roads, *rollers, idler, sprocket]
 
 
 def yaw(a):
@@ -253,11 +266,11 @@ def track(side):
             if q.z < .00001:
                 q.z = 0
             edge.append(q)
-        slab(body, edge, .58*X, ST)
-        body.colors[-4] = FE if i % 9 == 1 else OX
+        slab(links, edge, .58*X, ST)
+        links.colors[-4] = OX
 
 
-def road_wheel(s, y):
+def road_wheel(p, s, y):
     c = Vector((s*1.17, y, .451))
     outward = s*X
 
@@ -266,18 +279,18 @@ def road_wheel(s, y):
         for i in range(count):
             angle = offset + i*2*pi/count
             q = c + outward*depth + radius*(Y*cos(angle)+Z*sin(angle))
-            points.append(body.vertex(q))
+            points.append(p.vertex(q))
         return points
 
     def band(a, b, shade):
         for j in range(len(a)):
-            body.face((a[j-1], a[j], b[j], b[j-1]), shade)
+            p.face((a[j-1], a[j], b[j], b[j-1]), shade)
 
     back = ring(0, .375, 16)
     tyre = ring(.463, .375, 16)
     rim = ring(.464, .306, 16)
     lip = ring(.482, .28, 16)
-    body.face(back, BK)
+    p.face(back, BK)
     band(back, tyre, RB)
     band(tyre, rim, RB)
     band(rim, lip, OL)
@@ -290,18 +303,18 @@ def road_wheel(s, y):
         j = (i+1) % 8
         perimeter = [root[i], lip[2*i], lip[2*i+1], lip[2*j], root[j]]
         for k, shade in enumerate([DK, DK, OL, FA, DK]):
-            body.face((perimeter[k-1], perimeter[k], crest[i]), shade)
+            p.face((perimeter[k-1], perimeter[k], crest[i]), shade)
     band(root, hub, DK)
-    body.face(hub, FA)
+    p.face(hub, FA)
 
 
 def running_gear(s):
     track(s)
-    for i in range(6):
-        road_wheel(s, 2.15-.84*i)
-    for y in (-1.6, 0, 1.6):
-        tube(body, (s*1.12, y, .792), (s*1.61, y, .792), .118, RB, 6, DK)
-    turn(body, (s*1.17, 2.95, .62), s*X,
+    for p, y in zip(roads, ROAD_Y):
+        road_wheel(p, s, y)
+    for p, y in zip(rollers, ROLLER_Y):
+        tube(p, (s*1.12, y, .792), (s*1.61, y, .792), .118, RB, 6, DK)
+    turn(idler, (s*1.17, 2.95, .62), s*X,
          [(0, .286), (.45, .286), (.46, .217), (.414, .097), (.512, .082)],
          12, [ST, FA, DK, OL], (BK, ST))
     c = Vector((1.18*s, -2.85, .66))
@@ -310,8 +323,8 @@ def running_gear(s):
         a = i*2*pi/40
         r = .278 if i % 4 in (1, 2) else .231
         teeth.append(c + r*(Y*cos(a) + Z*sin(a)))
-    slab(body, teeth, .445*s*X, OX, (ST, ST))
-    turn(body, c, s*X, [(.432, .192), (.468, .187), (.516, .096)],
+    slab(sprocket, teeth, .445*s*X, OX, (ST, ST))
+    turn(sprocket, c, s*X, [(.432, .192), (.468, .187), (.516, .096)],
          10, [DK, OL], (DK, FE))
 
 

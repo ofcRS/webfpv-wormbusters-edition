@@ -109,7 +109,7 @@ export function createSwitchLine(switches, { onOpen }) {
     for (const node of nodes) node.hidden = !device;
     label.textContent = say('Switches');
     open.textContent = count === 0 ? say('none set yet') : say('{n} of {total} set', { n: count, total: ACTIONS.length });
-    note.textContent = bindings.detonate ? '' : say('Nothing on the radio sets it off. A switch can.');
+    note.textContent = bindings.detonate ? '' : switches.silent ? say('The radio sends only its sticks. See how to add a switch.') : say('Nothing on the radio sets it off. A switch can.');
     note.hidden = Boolean(bindings.detonate);
   }
   draw();
@@ -171,12 +171,30 @@ export function createSwitchSheet(container, switches, { onClose }) {
   const rows = ACTIONS.map((action) => createRow(action, switches));
   const safety = el('p', { className: 'small' });
   const mixes = el('p', { className: 'small mixes' });
+  /* What arrives, channel by channel: flip a switch and see whether it does. */
+  const meters = el('span', { className: 'meters' });
+  const sends = el('span');
+  const channels = el('p', { className: 'small channels' }, sends, meters);
+  let bars = [];
+
+  function drawChannels() {
+    channels.hidden = !switches.device || switches.device.standard;
+    if (channels.hidden) return;
+    const { axes, buttons } = switches.channels;
+    if (bars.length !== axes.length + 1) {
+      bars = [...axes.map(({ n }) => el('span', { className: 'meter', title: `CH${n}` }, `CH${n}`, el('i'))), el('span')];
+      meters.replaceChildren(...bars);
+    }
+    axes.forEach(({ value }, i) => bars[i].style.setProperty('--at', value.toFixed(2)));
+    const down = buttons.map((n) => say('BUTTON {n}', { n })).join(' ');
+    if (bars.at(-1).textContent !== down) bars.at(-1).textContent = down;
+  }
   const label = el('span');
   const back = el('button', { className: 'go first', onclick: () => onClose() }, label, el('kbd', {}, 'ESC'));
   const screen = makeScreen(
     container, mark('Switches'),
     el('div', { className: 'paper switch-sheet' },
-      device, title, el('ul', {}, ...rows.map((r) => r.row)), mixes, safety, back),
+      device, title, el('ul', {}, ...rows.map((r) => r.row)), channels, mixes, safety, back),
   );
   screen.panel.classList.add('desk', 'pause');
   let shown = false;
@@ -189,7 +207,8 @@ export function createSwitchSheet(container, switches, { onClose }) {
     device.textContent = switches.device?.name ?? say('No radio or gamepad seen. Connect it in USB joystick mode and move a stick.');
     label.textContent = say('BACK##to the sheet before');
     safety.textContent = say('Click SET, then flip the switch or press the button. It is ringed while it is where it does something. A switch that is already there when a bird goes up does nothing until it has been back.');
-    mixes.textContent = say('Nothing moves? Then the radio does not send that switch. On the radio: MODEL, MIXES, a new line, for example CH5 with source SA.');
+    sends.textContent = say('What the radio sends:');
+    mixes.textContent = switches.silent ? say('This radio sends its four sticks and nothing else, so no switch can arrive. On the radio: MDL, then the MIXES page, then CH5 and press the wheel for a new line. Stand on Source and flip the switch: it writes itself in. Do CH6, CH7 and CH8 the same way.') : say('Nothing moves? Then the radio does not send that switch. On the radio: MODEL, MIXES, a new line, for example CH5 with source SA.');
     /* A gamepad has no mixes. */
     mixes.hidden = Boolean(switches.device?.standard);
     for (const row of rows) row.draw();
@@ -210,12 +229,13 @@ export function createSwitchSheet(container, switches, { onClose }) {
         draw();
       }
       for (const row of rows) row.light();
+      drawChannels();
       const now = performance.now() / 1000;
       if (asked !== switches.learning) {
         asked = switches.learning;
         askingSince = now;
       }
-      mixes.classList.toggle('loud', asked !== null && switches.found === null && now - askingSince > NOTHING_YET);
+      mixes.classList.toggle('loud', switches.silent || asked !== null && switches.found === null && now - askingSince > NOTHING_YET);
     },
     escape() {
       if (switches.learning) switches.learn(null);

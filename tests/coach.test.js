@@ -159,6 +159,22 @@ test('the trigger is asked for in time to find it, on a line that goes by him', 
   expect(run(p, pass(0.3, 0.2), 0.1).id).toBe('trigger');
 });
 
+test('nobody is told to set it off where that does nothing', () => {
+  const p = createPrompts(memoryStorage());
+  hold(p, 'ArrowUp', 1);
+  const by = { distance: 5, approach: { seconds: 0.4, side: 4.8, over: 0 }, bearing: 0 };
+  expect(run(p, { ...by, reach: 3 }, 0.5)).toBe(null);
+  expect(run(p, { ...by, distance: 9, approach: { ...by.approach, side: 7.5 }, reach: 6.6 }, 0.5)).toBe(null);
+  expect(run(p, { ...by, reach: 5.1 }, 0.5).id).toBe('trigger');
+});
+
+test('of something that drives, where it will be then', () => {
+  const van = { x: 20, y: 0, z: 1, vx: 0, vy: 5 };
+  const a = approachOf({ pos: { x: 0, y: 0, z: 1 }, vel: { x: 10, y: 0, z: 0 } }, van);
+  expect(a.side).toBeGreaterThan(8);
+  expect(approachOf({ pos: { x: 0, y: 0, z: 1 }, vel: { x: 10, y: 5, z: 0 } }, van).side).toBeCloseTo(0);
+});
+
 test('where the bird goes by him if nobody touches anything', () => {
   const target = { x: 100, y: 0, z: 1 };
   const a = approachOf({ pos: { x: 0, y: 4, z: 15 }, vel: { x: 10, y: 0, z: -1 } }, target);
@@ -304,4 +320,8 @@ test('a warning or a shout goes first; only setting it off does not wait', () =>
   expect(run(p, { busy: true }, 30)).toBe(null);
   expect(promptWords(run(p, {}, 1))).toBe('ARROWS  FLY');
   expect(promptWords(run(p, { busy: true, distance: 4 }, 0.5))).toBe('F  SET IT OFF');
+  /* The display is a moment behind: not over what is still written there. */
+  run(p, { busy: true }, 1);
+  expect(run(p, {}, 0.05)).toBe(null);
+  expect(promptWords(run(p, {}, 0.3))).toBe('ARROWS  FLY');
 });

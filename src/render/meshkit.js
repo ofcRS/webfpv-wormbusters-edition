@@ -13,6 +13,7 @@
  *         ring: { y, x, z, w, d, sq }: height, centre, half width, half
  *         depth, squareness (2 is an ellipse, 4 nearly a rounded box)
  *   kit.build() -> THREE.BufferGeometry   position, normal, color
+ *   kit.count                how many vertices there are so far
  *
  * A colour is a hex number, or a function (x, y, z, nx, ny, nz, out) that
  * writes a THREE.Color for a point in the finished mesh's own frame.
@@ -163,6 +164,7 @@ export function createKit() {
     },
 
     get empty() { return positions.length === 0; },
+    get count() { return positions.length / 3; },
 
     build() {
       const g = new THREE.BufferGeometry();

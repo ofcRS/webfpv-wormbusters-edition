@@ -30,6 +30,8 @@
  *   trees    up to 12 instanced meshes (treemesh.js)
  *   weeds    3 instanced meshes (weedmesh.js)
  *   houses   up to 5 instanced meshes (housemesh.js)
+ *   town     when the map has one: its ground, a mesh for each block and one
+ *            for each kind of thing in the streets (townmesh.js)
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -42,6 +44,7 @@ import { buildRoadMesh } from './roadmesh.js';
 import { buildTrees } from './treemesh.js';
 import { buildWeeds } from './weedmesh.js';
 import { buildHouseMeshes } from './housemesh.js';
+import { townSteps } from './townmesh.js';
 
 /* Something always in view and never seen, whose drawing tells the parts
  * that depend on it where the camera is. What they change reaches the
@@ -81,7 +84,8 @@ export function* terrainMeshSteps(terrain) {
   yield;
   const trees = buildTrees(terrain.trees, terrain.seed);
   yield;
-  group.add(...trees.meshes, ...weeds.meshes, ...buildHouseMeshes(terrain.houses, terrain.seed));
+  group.add(...trees.meshes, ...weeds.meshes, ...buildHouseMeshes(terrain.houses.filter((h) => !h.town), terrain.seed));
+  if (terrain.town) group.add(...yield* townSteps(terrain));
   group.add(createHook((camera) => {
     trees.follow(camera);
     weeds.follow(camera);

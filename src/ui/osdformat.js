@@ -15,8 +15,8 @@
  * the warning under the craft name, sub the words shouted from the ground,
  * under the crosshair, or at the bottom of the spotter's picture. noticeFor(event) makes one from a person event of
  * src/targets/people.js, or from one of main.js's own: { type: 'captured' }
- * when the player has taken him, 'stopped' for the washing machine and
- * 'strayed' for a bird that flew off; null for an event with nothing to show.
+ * when the player has taken him and 'strayed' for a bird that flew off; null for
+ * an event with nothing to show.
  * shoutLow (true: at the foot of the picture) says where the shouted words go
  * in a drone that levels itself; shoutLowAt decides it. Which of them shows at
  * any moment is src/ui/notices.js.
@@ -112,22 +112,19 @@ export function createHomeTracker() {
 }
 
 /* What the display calls each thing that ended, or touched, a flight. */
-const CONTACT_WORDS = { shot: mark('SHOT DOWN'), trigger: mark('DETONATED'), person: mark('CONTACT'), washer: mark('CONTACT') };
+const CONTACT_WORDS = { shot: mark('SHOT DOWN'), trigger: mark('DETONATED'), person: mark('CONTACT'), washer: mark('CONTACT'), prop: mark('CONTACT') };
 const CRASH_WORDS = { ground: mark('CRASH GROUND'), tree: mark('CRASH TREE'), house: mark('CRASH HOUSE'), vehicle: mark('CRASH VEHICLE') };
 const TOUCH_WORDS = { ground: mark('TOUCH GROUND'), tree: mark('TOUCH TREE'), house: mark('TOUCH HOUSE'), vehicle: mark('TOUCH VEHICLE') };
 
+/* Only what the picture does not show: that he hears it, jumps off or lies still
+ * can be seen. What he shouts at that is shown all the same. */
 const NOTICE_TEXT = {
-  spotted: mark('HE HEARS YOU'),
   shot: mark('TAKING FIRE'),
   droneHit: mark('HE HIT IT'),
   surrender: mark('HANDS UP'),
   captured: mark('HE WILL WAIT'),
-  dismount: mark('THEY ARE OUT'),
-  died: mark('HE STOPPED'),
-  stopped: mark('IT STOPPED'),
   strayed: mark('THAT ONE FLEW OFF'),
 };
-export const BOTH_DIED = mark('THEY STOPPED');
 /* What the two keys do to a man with his hands up. */
 export const SURRENDER_CHOICE = mark('HANDS UP  [E] PRISONER  [F] SET IT OFF');
 /* The same in the player's language. The name of a switch is longer than a
@@ -217,10 +214,10 @@ export function warnings(t) {
  * or half character cells inward from it (for 'c' and 'm': right and down
  * from the centre). Text at 'l' starts there, at 'r' ends there, at 'c' is
  * centred, unless `align` ('l' | 'r') says which end sits on the point.
- * `slant` draws the text leaning, which the craft name and the warhead do.
+ * `slant` draws the text leaning, which the craft name does.
  * Laid out to fit the narrowest grid, 30 columns by 16 rows: every number in
  * a corner, and all the words on the centre line at the top, over the sky: the
- * name, the warhead, then warnings and notices. The middle and the foot of the
+ * name, then warnings and notices. The middle and the foot of the
  * picture are left alone, because that is where he is, with the arrow or the
  * brackets and the metres of src/ui/guide.js. Only what he shouts goes there.
  *
@@ -228,7 +225,7 @@ export function warnings(t) {
  * those two are left out.
  */
 const NAME = 'WORMBUSTERS';
-/* Rows of words over the sky, under the name and the warhead: as many as end
+/* Rows of words over the sky, under the name: as many as end
  * above the flight mode, which is higher in acro. */
 const ROWS = { level: 4, acro: 3 };
 
@@ -276,6 +273,8 @@ function spotterItems(t) {
     /* What came of it is not told before it has been seen. */
     { text: t.replaying ? say('REPLAY') : say('SPENT'), ax: 'l', ay: 't', dx: 1, dy: 1.75 },
     { text: pictureWord(t) || say('DAY'), ax: 'r', ay: 't', dx: 1, dy: 0.75 },
+    /* How many it has been by now, where a number of them is asked for. */
+    ...(t.tally && !t.replaying ? [{ text: `${t.tally.out}/${t.tally.enough}`, ax: 'r', ay: 't', dx: 1, dy: 1.75 }] : []),
     ...noticeItems(t),
   ];
 }
@@ -287,7 +286,6 @@ export function osdItems(t, homeMetres) {
   const level = t.mode !== 'ACRO';
   const items = [
     { text: NAME, ax: 'c', ay: 't', dx: 0, dy: 0.75, slant: true },
-    { text: t.armState === 'armed' ? say('BLINK 10 ARMED') : say('BLINK 10 READY'), ax: 'c', ay: 't', dx: 0, dy: 1.75, slant: true },
     { text: birdText(t), ax: 'l', ay: 't', dx: 1, dy: 0.75 },
     { text: formatTime(t.time), ax: 'l', ay: 't', dx: 1, dy: 1.75 },
     { text: link >= LINK_LOW || Math.floor(t.time * 3) % 2 === 0 ? formatLink(link) : '', ax: 'r', ay: 't', dx: 1, dy: 0.75 },

@@ -9,6 +9,10 @@
  * drawn apron (src/render/groundmesh.js) can match it exactly with long
  * strips.
  *
+ *   levelHills(hills, { x, y, flat, ease }) -> the same hills, but level round
+ *       one point: to flat metres from it at the height it has there, and back
+ *       to their own shape at ease
+ *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
@@ -37,5 +41,19 @@ export function createHills(seed, size) {
     const dy = y - cy;
     const fade = 1 - Math.sqrt(dx * dx + dy * dy) / APRON;
     return fade <= 0 ? MEAN_HEIGHT : MEAN_HEIGHT + (h - MEAN_HEIGHT) * fade;
+  };
+}
+
+export function levelHills(hills, { x, y, flat, ease }) {
+  const z = hills(x, y);
+  return function levelled(px, py) {
+    const dx = px - x;
+    const dy = py - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 <= flat * flat) return z;
+    const h = hills(px, py);
+    if (!(d2 < ease * ease)) return h;
+    const t = (Math.sqrt(d2) - flat) / (ease - flat);
+    return z + t * t * (3 - 2 * t) * (h - z);
   };
 }

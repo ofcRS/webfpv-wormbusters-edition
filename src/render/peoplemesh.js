@@ -8,17 +8,24 @@
  *     group,           THREE.Group, for the scene
  *     figures,         [THREE.Group], one a person, in list order; each has
  *                      userData.person = id (for thermal.js markHot)
+ *     crowd,           [THREE.InstancedMesh], what those are drawn with who are
+ *                      not near, when there are more than CROWD of them
+ *                      (crowdmesh.js): to be marked hot too
  *     update(list, time, camera?, vehiclePoses?),
  *                      every frame. time: unpaused seconds. camera: a
  *                      THREE.Camera or a THREE.Vector3, the drone he looks
  *                      at; without it nobody looks round and nobody's breath
  *                      shows. vehiclePoses: flight.vehiclePoses, so that a
  *                      rider moves with his seat and not one tick behind it
+ *     setThermal(on),  the crowd is drawn by how warm each is, not by his colours
  *     restart(),       the next update shows another moment, not the one after
  *                      the last: everybody is where and how he is then, and
  *                      nobody gets there from where he was
  *     place(id, out),  where he is drawn now, physics frame: thrown, that is
  *                      somewhere on the way to where people.js has him
+ *     sever(id, name), take that off him, a name of src/targets/limbs.js:
+ *                      what soldiermodel.js gives for it, or null
+ *     mend(),          everybody is whole again
  *     muzzle(id, out), the end of his rifle, { x, y, z } in the physics
  *                      frame, for effects.shot
  *   }
@@ -33,14 +40,21 @@ import * as THREE from 'three';
 import { simPosToThree, simDirToThree, simHeadingToThree, threePosToSim } from './frame.js';
 import { overGroundMaterial } from './meshkit.js';
 import { createSoldier } from './soldiermodel.js';
+import { buildSoldierParts } from './soldierparts.js';
+import { createCrowd } from './crowdmesh.js';
 import { createParticles } from './particles.js';
 import { fallYaw } from './soldierpose.js';
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
+import { deckAt } from '../world/deck.js';
 
 /* He looks at a drone inside this many metres; walking and not yet alarmed,
  * only when it is nearly on him. */
 const LOOK_DISTANCE = 50;
 const LOOK_WALKING = 18;
+/* Whoever is driven has nothing else to do. */
+const LOOK_RIDING = 85;
+/* More than so many and they share their shapes. */
+const CROWD = 6;
 /* Breath shows this near. */
 const BREATH_DISTANCE = 16;
 const BREATH_EVERY = 2.6;
@@ -84,12 +98,21 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
   group.add(breath.mesh);
   const first = list.length ? markOf({ ...list[0], id: 0 }) : 0;
 
+  const many = list.length > CROWD;
+  const shared = new Map();
+  /* The clothes of a man in a crowd: a few sorts, each made once. */
+  function partsFor(kit, headgear, cloaked) {
+    const sort = `${kit} ${headgear} ${cloaked}`;
+    if (!shared.has(sort)) shared.set(sort, buildSoldierParts({ kit, headgear, face: shared.size / 5, cloaked }));
+    return shared.get(sort);
+  }
+
   const men = list.map((p) => {
     const mark = markOf(p);
+    /* The two never dress alike. */
+    const headgear = p.kit === 'dress' ? 'cap' : (first < 0.5) === (many ? p.id % 3 === 0 : p.id === 0) ? 'helmet' : 'hat';
     const soldier = createSoldier({
-      kit: p.kit,
-      /* The two never dress alike. */
-      headgear: (first < 0.5) === (p.id === 0) ? 'helmet' : 'hat',
+      kit: p.kit, headgear, ...(many && { parts: partsFor(p.kit, headgear, Boolean(p.cloak)) }),
       face: mark, cloak: p.cloak, armed: p.armed, variant: (Math.floor(first * 4) + p.id) % 4,
     });
     soldier.group.userData.person = p.id;
@@ -97,23 +120,25 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     group.add(soldier.group, shade);
     return {
       soldier, shade, variant: (Math.floor(first * 4) + p.id) % 4,
-      at: new THREE.Vector3(), from: new THREE.Vector3(), flight: 1, hop: 0, yaw: 0, fresh: true, thrown: null, aboard: p.vehicle, lying: 0, sigh: p.id * 1.1,
+      at: new THREE.Vector3(), from: new THREE.Vector3(), flight: 1, hop: 0, air: FLIGHT_SECONDS, drop: 0, yaw: 0, fresh: true, thrown: null, aboard: p.vehicle, lying: 0, sigh: p.id * 1.1,
     };
   });
+  const crowd = many ? createCrowd(men.map((m) => m.soldier)) : null;
+  if (crowd) group.add(crowd.group);
   let last = null;
 
   /* Where he sits, from the vehicle's own pose. */
   function seat(p, pose, out) {
     const at = VEHICLE_LAYOUT[vehicles[p.vehicle].type].seats[p.seat];
     simPosToThree(pose.x + at.along * pose.hx - at.across * pose.hy, pose.y + at.along * pose.hy + at.across * pose.hx, pose.z, out);
-    return Math.atan2(pose.hy, pose.hx);
+    return Math.atan2(pose.hy, pose.hx) + (at.turn ?? 0);
   }
 
   function howHeSits(p) {
     const type = p.vehicle !== null && vehicles[p.vehicle] ? vehicles[p.vehicle].type : null;
     if (p.pose !== 'ride' && p.pose !== 'sit') return null;
     if (type === 'moto' || (type === null && p.pose === 'ride')) return p.seat === 1 ? 'moto2' : 'moto';
-    if (type === 'van' || type === 'truck') return 'chair';
+    if (type === 'van' || type === 'truck' || type === 'shed') return 'chair';
     return type === null ? 'ground' : 'deck';
   }
 
@@ -144,6 +169,10 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
       man.from.copy(at);
       man.flight = 0;
       man.hop = blown ? FLIGHT_HEIGHT : 0.2;
+      /* Off a roof it takes him as long as it takes. */
+      const drop = at.y - here.y;
+      man.air = drop > 1.5 ? Math.sqrt((2 * drop) / 9.81) + 0.25 : FLIGHT_SECONDS;
+      man.drop = drop > 1.5 ? drop : 0;
     }
     man.thrown = p.thrown;
     man.aboard = p.vehicle;
@@ -151,10 +180,10 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     if (man.fresh || (type && man.flight >= 1)) {
       at.copy(here);
     } else if (man.flight < 1) {
-      man.flight = Math.min(1, man.flight + dt / FLIGHT_SECONDS);
+      man.flight = Math.min(1, man.flight + dt / man.air);
       const t = man.flight;
       at.lerpVectors(man.from, here, t);
-      at.y += 4 * man.hop * t * (1 - t);
+      at.y += (4 * man.hop + man.drop) * t * (1 - t);
     } else {
       /* The men move in 20 ms ticks; this takes the steps out. */
       at.lerp(here, 1 - Math.exp(-dt * 28));
@@ -169,7 +198,7 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     man.lying += ((LYING[p.pose] ?? 0) - man.lying) * (man.fresh ? 1 : Math.min(1, dt * 7));
     man.fresh = false;
     tilt.identity();
-    if (terrain && !type) {
+    if (terrain && !type && !deckAt(terrain, p.x, p.y)) {
       const e = 0.7;
       const gx = (terrain.heightAt(p.x + e, p.y) - terrain.heightAt(p.x - e, p.y)) / (2 * e);
       const gy = (terrain.heightAt(p.x, p.y + e) - terrain.heightAt(p.x, p.y - e)) / (2 * e);
@@ -181,7 +210,7 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
 
     /* What he watches, in his own frame. */
     const near = eye ? eye.distanceTo(at) : Infinity;
-    const limit = p.pose === 'walk' && p.speed > 0.5 ? LOOK_WALKING : LOOK_DISTANCE;
+    const limit = type ? LOOK_RIDING : p.pose === 'walk' && p.speed > 0.5 ? LOOK_WALKING : LOOK_DISTANCE;
     const sees = near < limit && p.health !== 'dead';
     if (sees) watch.copy(eye).sub(at).applyQuaternion(tilt.copy(figure.quaternion).invert());
     soldier.pose(p, { time: time + p.id * 1.7, dt, sat, look: sees ? watch : null, near });
@@ -209,13 +238,16 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
   return {
     group,
     figures: men.map((m) => m.soldier.group),
+    crowd: crowd ? crowd.meshes : [],
     update(people, time, camera = null, vehiclePoses = null) {
       const dt = last === null ? 0 : Math.min(0.1, Math.max(0, time - last));
       last = time;
       const eye = camera ? (camera.isCamera ? camera.position : camera) : null;
       people.forEach((p, i) => { if (men[i]) draw(p, men[i], time, dt, eye, vehiclePoses); });
+      crowd?.update(eye, people);
       breath.update(dt, camera && camera.isCamera ? camera : eye ? { position: eye } : null);
     },
+    setThermal(on) { crowd?.setThermal(on); },
     restart() {
       last = null;
       for (const man of men) {
@@ -226,6 +258,10 @@ export function createPeopleMeshes(list, { terrain = null, vehicles = [] } = {})
     place(id, out = {}) {
       const { x, y, z } = men[id].at;
       return threePosToSim(x, y, z, out);
+    },
+    sever: (id, name) => men[id].soldier.sever(name),
+    mend() {
+      for (const { soldier } of men) soldier.mend();
     },
     muzzle(id, out = {}) {
       const { soldier } = men[id];

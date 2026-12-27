@@ -5,15 +5,16 @@
  *
  * INTERFACE (docs/interfaces.md, "Briefing and result screens")
  *
- *   createBriefing(container, settings?, { switches, radio }) -> {
- *     show({ mission, terrain, seed, onLaunch, level, levels, progress, onPick }),
+ *   createBriefing(container, settings?, { switches, radio, folded }) -> {
+ *     show({ mission, terrain, seed, onLaunch, level, levels, specials, progress, onPick }),
  *     hide(),
  *     update(),     every frame while shown; it does nothing until a switch has
  *                   been set or the radio has come or gone
  *   }
- * With settings the order has the three choices and the flags of the languages
- * on it, and with levels the strip of sorties lies above; without them neither
- * is there. switches, radio: see start.js. A change of language writes it all again.
+ * With settings the order has the three choices on it, folded into one line
+ * (folded: foldedChoices of start.js), and with levels the strip of sorties lies
+ * above; without them neither is there. switches, radio: see start.js. The keys
+ * are folded away too. A change of language writes it all again.
  *
  * Shown while mission.state is 'briefing'. Calls onLaunch() when the player
  * accepts; main.js then sends the mission { type: 'launch' }. main.js also
@@ -26,11 +27,10 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
-import { el, makeScreen, said, live } from './dom.js';
+import { el, makeScreen, said, live, fold } from './dom.js';
 import { drawBriefingMap } from './briefingmap.js';
-import { createChoices } from './choices.js';
 import { createCoupons } from './coupons.js';
-import { createFlags } from './flags.js';
+import { orderPicture, photograph } from './pictures.js';
 import { whoWords, numberWord, placeWords, pad } from './words.js';
 import { levelWords } from '../mission/dossier.js';
 import { switchCap } from './switches.js';
@@ -58,7 +58,7 @@ function rows(list, pairs) {
   list.replaceChildren(...pairs.flatMap(([k, v]) => [el('dt', {}, k), el('dd', {}, v)]));
 }
 
-export function createBriefing(container, settings = null, { switches, radio = null } = {}) {
+export function createBriefing(container, settings = null, { switches, radio = null, folded } = {}) {
   const coupons = createCoupons();
   const canvas = el('canvas', { className: 'brief-map' });
   const number = el('p', { className: 'form-no' });
@@ -75,18 +75,20 @@ export function createBriefing(container, settings = null, { switches, radio = n
   };
   live(() => showKeys(settings?.values.flight));
   settings?.subscribe((s) => showKeys(s.flight));
-  const choices = settings ? createChoices(settings) : null;
-  choices?.append(...(switches?.() ?? []));
+  const choices = settings ? folded(settings) : null;
+  choices?.form.append(...(switches?.() ?? []));
+  /* One folded line on the sheet, not two. */
+  const keys = fold(said('If nobody showed you'), controls);
+  choices?.el.append(keys);
+  const target = el('div', { className: 'target' });
   const launch = el('button', { className: 'go' }, said('LAUNCH'), el('kbd', {}, 'ENTER'));
   const screen = makeScreen(
     container, mark('Order'),
     coupons.el,
     el('div', { className: 'paper map-sheet' }, canvas),
     el('div', { className: 'paper order-sheet' },
-      ...(settings ? [createFlags(settings)] : []),
-      number, intel, order,
-      ...(settings ? [choices] : []),
-      el('h2', {}, said('If nobody showed you')), controls,
+      target, number, intel, order,
+      choices?.el ?? keys,
       launch),
   );
   screen.panel.classList.add('desk', 'briefing');
@@ -103,30 +105,38 @@ export function createBriefing(container, settings = null, { switches, radio = n
   window.addEventListener('resize', draw);
 
   const place = ({ level = null, levels = null }) => (levels ? levels.findIndex((l) => l.id === level?.id) : -1);
+  const special = ({ level = null, specials = null }) => specials?.findIndex((l) => l.id === level?.id) ?? -1;
   function write() {
-    const { mission, seed, level = null, levels = null } = shown;
-    const { brief, targetArea, birds } = mission;
+    const { mission, seed, level = null, levels = null, specials = null } = shown;
+    const { brief, birds } = mission;
     const at = place(shown);
-    number.textContent = at >= 0 ? say('Sortie {n} of {total}, {title}', { n: at + 1, total: levels.length, title: levelWords(level.id).title }) : say('Hunt {number}', { number: pad(seed, 6) });
+    const extra = special(shown);
+    const listed = at >= 0 || extra >= 0;
+    number.textContent = at >= 0 ? say('Sortie {n} of {total}, {title}', { n: at + 1, total: levels.length, title: levelWords(level.id).title })
+      : extra >= 0 ? say('Special {n} of {total}, {title}', { n: extra + 1, total: specials.length, title: levelWords(level.id).title }) : say('Hunt {number}', { number: pad(seed, 6) });
     /* The mission has its line of intelligence in English. */
-    intel.textContent = at >= 0 ? levelWords(level.id).order : say(brief.intel);
+    intel.textContent = listed ? levelWords(level.id).order : say(brief.intel);
+    const photo = photograph(orderPicture({ id: listed ? level.id : 'open', photo: extra >= 0 ? level.photo : null, kind: brief.kind, count: brief.count }) ?? '', '', 'mugshot');
+    target.replaceChildren(...(photo ? [photo] : []));
+    intel.classList.toggle('beside-photo', photo !== null);
     rows(order, [
-      [say('Who'), whoWords(brief.kind, brief.count)],
+      [say('Who'), whoWords(brief.kind, brief.count, level?.words)],
       [say('Where'), placeWords(brief)],
-      [say('Circle'), say('{radius} m, drawn by hand', { radius: targetArea.radius })],
       ...(level?.light === 'night' ? [[say('Light'), say('None until seven.')]] : []),
-      [say('Birds'), numberWord(birds?.total ?? 3)],
+      /* As many as it takes is not worth a line. */
+      ...(birds?.total === Infinity ? [] : [[say('Birds'), numberWord(birds?.total ?? 3)]]),
     ]);
     draw();
   }
   onLang(() => shown && write());
 
   return {
+    fold: choices?.el,
     show(options) {
-      const { mission, onLaunch, level = null, levels = null, progress = null, onPick } = options;
-      const at = place(options);
+      const { mission, onLaunch, level = null, levels = null, specials = null, progress = null, onPick } = options;
+      const listed = place(options) >= 0 || special(options) >= 0;
       coupons.el.hidden = !levels;
-      if (levels) coupons.show({ levels, current: at >= 0 ? level.id : 'open', progress, onPick });
+      if (levels) coupons.show({ levels, specials: specials ?? [], current: listed ? level.id : 'open', progress, onPick });
       inAir = Boolean(mission.launch.air);
       showKeys(settings?.values.flight);
       launch.onclick = () => onLaunch();

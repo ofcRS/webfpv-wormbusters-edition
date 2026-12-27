@@ -16,7 +16,13 @@
  *       launch,          { min, max, glide } metres to the nearest of
  *                        them, in quick pace only; glide: from the height
  *                        from which the up arrow alone hits (plan.js), and
- *                        not from the usual 15 m
+ *                        not from the usual 15 m; behind: a cosine, so nearly
+ *                        straight behind them, later birds too (plan.js);
+ *                        same: every bird starts where the first one did
+ *       first,           'vehicle'; optional: for as long as there is one, the
+ *                        help and the next bird are about that and nothing else
+ *       riddle,          seconds; optional: for so long the help does not say
+ *                        which of the things there is the one (guide.js)
  *       waits,           true: a bird that starts in the air hangs there,
  *                        and the world with it, until the player touches a
  *                        control. Reading costs nothing
@@ -36,7 +42,9 @@
  *                        'night' now and then, which no seed gives by itself.
  *                        view.setWorld has to be told, and the order says so
  *     }
- *   levelById(id)              one of the ten, or null
+ *   SPECIALS       six more, beside the ladder: specials.js. They have a level's
+ *                  shape, and the record keeps their best like any other's
+ *   levelById(id)              one of the ten or of the specials, or null
  *   openLevel(heat, seed, { pace })   the open hunt, the same shape. heat
  *                              0..HEAT_MAX. From heat 1 on about one in
  *                              three is at night, by its seed, at either
@@ -47,7 +55,11 @@
  *                              and widens the lock. The guide does this for
  *                              itself, so give IT the plain level
  *   createProgress(storage?) -> {
- *     current,           id of the sortie to play, or 'open'
+ *     current,           id of the sortie to play, or 'open'. A special that
+ *                        was selected is current until something else is, or
+ *                        until the page is closed: where the ladder stands is
+ *                        kept apart from it, and nothing done in a special
+ *                        moves that
  *     done(id),          cleared at least once
  *     record(id, { cleared, birds, seconds }),   a sortie is over. For
  *                        'open' this is what moves the heat
@@ -56,7 +68,9 @@
  *     offersSkip(id),    after SKIP_AFTER of them
  *     next(),            what comes after the report: the next sortie once
  *                        the current one is cleared, the same one again if
- *                        not. Moves current and returns it
+ *                        not. After a special, cleared or not, the next
+ *                        special, and after the last of them the ladder where
+ *                        it stands. Moves current and returns it
  *     select(id),        play this one: from the start screen
  *     skip(id),          never mind this one. Moves current and returns it
  *     heat, reset(),
@@ -72,16 +86,19 @@
 
 import { MEN_TUNING } from '../targets/tuning.js';
 import { levelWords, HEAT_MAX } from './dossier.js';
+import { SPECIALS, specialById } from './specials.js';
 import { createRng } from '../util/rng.js';
 
-export { MEN_TUNING, HEAT_MAX };
+export { MEN_TUNING, HEAT_MAX, SPECIALS };
 
 const men = (changes) => Object.freeze({ ...MEN_TUNING, ...changes });
 
 /* blastScale and runScale are kinder than they would be if the drone could fly
  * at a man by itself: the player has to do that by hand. They and the birds
  * were set by flying every sortie with a scripted beginner until the way up
- * had no step in it (docs/design-notes.md). */
+ * had no step in it (docs/design-notes.md). So were the speeds in who: a driver
+ * who hears the bird goes a third faster, and whoever flies slowly must still
+ * be able to catch him up from behind. */
 const TEN = [
   {
     id: 'whitegoods',
@@ -127,19 +144,19 @@ const TEN = [
   },
   {
     id: 'moto',
-    seed: 91, kind: 'moto', target: 'men', who: { count: 2, speed: 7 },
+    seed: 91, kind: 'moto', target: 'men', who: { count: 2, speed: 5.2 },
     launch: { min: 320, max: 380 }, area: 100, birds: 6, help: 'some', pointAt: 'man', lock: 40,
     men: men({ hearRadius: 115, shotChance: [0.01, 0.025], runScale: 0.7, blastScale: 1.7 }),
   },
   {
     id: 'van',
-    seed: 37, kind: 'van', target: 'men', who: { count: 2, speed: 8 },
+    seed: 37, kind: 'van', target: 'men', who: { count: 2, speed: 4.5 },
     launch: { min: 370, max: 430 }, area: 110, birds: 6, help: 'some', pointAt: 'man', lock: 35,
-    men: men({ hearRadius: 120, shotChance: [0.005, 0.015], runScale: 0.8, blastScale: 1.4 }),
+    men: men({ hearRadius: 120, shotChance: [0.005, 0.015], runScale: 0.65, blastScale: 1.65 }),
   },
   {
     id: 'armour',
-    seed: 51, kind: 'armour', target: 'men', who: { count: 2, vehicle: 'tank' },
+    seed: 51, kind: 'armour', target: 'men', who: { count: 2, vehicle: 'tank', speed: 5 },
     launch: { min: 420, max: 480 }, area: 120, birds: 6, help: 'some', pointAt: 'man', lock: 35,
     men: men({ shotChance: [0.008, 0.018], runScale: 0.8, blastScale: 1.6 }),
   },
@@ -147,7 +164,8 @@ const TEN = [
 
 export const LEVELS = Object.freeze(TEN.map((level) => Object.freeze({ ...levelWords(level.id), light: null, waits: false, ...level })));
 
-export const levelById = (id) => LEVELS.find((level) => level.id === id) ?? null;
+const rungById = (id) => LEVELS.find((level) => level.id === id) ?? null;
+export const levelById = (id) => rungById(id) ?? specialById(id);
 
 /* ---- The open hunt. ---- */
 
@@ -160,15 +178,19 @@ const COOL_BELOW = 3;
 /* The first open hunts are by day: one new thing at a time. */
 const NIGHT_FROM = 1;
 const NIGHT_SHARE = 1 / 3;
+/* So is the town: the same two men, and corners to go round. */
+const TOWN_FROM = 1;
+const TOWN_SHARE = 1 / 6;
 
 const clampHeat = (heat) => Math.min(HEAT_MAX, Math.max(0, Math.round(Number(heat) || 0)));
 
 export function openLevel(heat, seed, { pace = 'quick' } = {}) {
   const h = clampHeat(heat);
   const at = (cold, hot) => cold + ((hot - cold) * h) / HEAT_MAX;
+  const town = pace !== 'real' && h >= TOWN_FROM && createRng(seed, 'town').chance(TOWN_SHARE);
   return {
     id: 'open', ...levelWords('open'), order: null,
-    seed, kind: null, target: 'men', who: null,
+    seed, kind: null, map: town ? 'town' : null, target: 'men', who: null,
     launch: { min: at(240, 400), max: at(300, 450) }, area: at(90, 200),
     birds: pace !== 'real' && h < COOL_BELOW ? COOL_BIRDS : OPEN_BIRDS, help: 'some', pointAt: 'man', lock: at(45, 20),
     men: pace === 'real' ? null : men({
@@ -207,6 +229,7 @@ export function helpedLevel(level, failures = 0) {
 
 const KEY = 'fpvstrike.progress.v1';
 const known = (id) => id === 'open' || levelById(id) !== null;
+const onLadder = (id) => id === 'open' || rungById(id) !== null;
 
 function browserStorage() {
   try {
@@ -226,7 +249,7 @@ function better(a, b) {
 function sanitize(raw) {
   const out = { current: LEVELS[0].id, sorties: {}, heat: 0 };
   if (!raw || typeof raw !== 'object') return out;
-  if (known(raw.current)) out.current = raw.current;
+  if (onLadder(raw.current)) out.current = raw.current;
   out.heat = clampHeat(raw.heat);
   for (const [id, s] of Object.entries(raw.sorties && typeof raw.sorties === 'object' ? raw.sorties : {})) {
     if (!known(id) || !s || typeof s !== 'object') continue;
@@ -241,6 +264,8 @@ function sanitize(raw) {
 
 export function createProgress(storage = browserStorage()) {
   let state = load();
+  /* The special in hand, or null. Not kept: the next visit begins on the ladder. */
+  let special = null;
 
   function load() {
     try {
@@ -267,12 +292,12 @@ export function createProgress(storage = browserStorage()) {
   }
 
   const progress = {
-    get current() { return state.current; },
+    get current() { return special ?? state.current; },
     get heat() { return state.heat; },
     done: (id) => read(id).done,
     best: (id) => (read(id).best ? { ...read(id).best } : null),
     failures: (id) => read(id).failures,
-    offersSkip: (id) => id !== 'open' && read(id).failures >= SKIP_AFTER,
+    offersSkip: (id) => id !== 'open' && onLadder(id) && read(id).failures >= SKIP_AFTER,
 
     record(id, { cleared = false, birds = 0, seconds = 0 } = {}) {
       if (!known(id)) return;
@@ -285,26 +310,32 @@ export function createProgress(storage = browserStorage()) {
       save();
     },
     next() {
+      if (special !== null) {
+        special = SPECIALS[SPECIALS.findIndex((s) => s.id === special) + 1]?.id ?? null;
+        return progress.current;
+      }
       const { current } = state;
       if (current !== 'open' && settled(current)) state.current = after(current);
       save();
       return state.current;
     },
     select(id) {
-      if (known(id)) state.current = id;
+      if (known(id)) special = onLadder(id) ? null : id;
+      if (onLadder(id)) state.current = id;
       save();
-      return state.current;
+      return progress.current;
     },
     skip(id) {
-      if (id !== 'open' && known(id)) {
+      if (id !== 'open' && onLadder(id)) {
         state.sorties[id] = { ...read(id), skipped: true, failures: 0 };
         state.current = after(id);
       }
       save();
-      return state.current;
+      return progress.current;
     },
     reset() {
       state = sanitize(null);
+      special = null;
       save();
     },
   };

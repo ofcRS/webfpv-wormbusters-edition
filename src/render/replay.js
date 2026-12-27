@@ -44,14 +44,14 @@ import { REPLAY, replaySeconds } from '../mission/mission.js';
  * over two seconds of them, however fast the screen is. */
 const ROOM = 512;
 const APART = 0.008;
-export const MARKS = 4;
+export const MARKS = 6;
 /* Metres a second beyond which it was put there and did not fly. */
 const JUMP = 120;
 
 const BIRD = [ST.X, ST.Y, ST.Z, ST.QW, ST.QX, ST.QY, ST.QZ];
 const BIRD_FIELDS = ['x', 'y', 'z', 'qw', 'qx', 'qy', 'qz'];
 /* Of a man: what goes on between two records, and what changes all at once. */
-const MAN_FLOWS = ['x', 'y', 'z', 'heading', 'speed', 'phase', 'poseTime', 'height'];
+const MAN_FLOWS = ['x', 'y', 'z', 'heading', 'speed', 'phase', 'poseTime', 'height', 'lean'];
 const MAN_HOLDS = ['pose', 'health', 'vehicle', 'seat', 'armed', 'thrown', 'captured', 'surrendered'];
 const HEADING = MAN_FLOWS.indexOf('heading');
 const POSE_FLOWS = ['x', 'y', 'z', 'hx', 'hy', 'speed'];
@@ -204,6 +204,7 @@ export function createReplay(people, vehicleCount) {
     record,
     clear() {
       count = 0;
+      first = 0;
       playing = false;
     },
     begin(seconds) {

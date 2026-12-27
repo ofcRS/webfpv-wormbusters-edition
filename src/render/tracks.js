@@ -14,7 +14,8 @@
  * What was there before the hunt began is laid from each man's `trail` and
  * from the road behind each vehicle; the rest is added as they move. Two
  * draw calls: one ribbon mesh, one instanced print. Both lie on
- * terrain.heightAt and are drawn after the ground without writing depth.
+ * terrain.heightAt and are drawn after the ground without writing depth. In
+ * terrain.covered, [{ x0, x1, y0, y1 }], something lies on it and takes none.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -23,6 +24,7 @@ import * as THREE from 'three';
 import { simPosToThree } from './frame.js';
 import { overGroundMaterial } from './meshkit.js';
 import { routePose } from '../targets/route.js';
+import { floorOf } from '../world/deck.js';
 
 const LIFT = 0.035;
 /* Room for this many ribbon points and prints; when it is used up the snow
@@ -52,6 +54,8 @@ const RUTS = {
   truck: [[1.0, 0.26], [-1.0, 0.26]],
   apc: [[1.2, 0.2], [-1.2, 0.2]],
   tank: [[1.42, 0.29], [-1.42, 0.29]],
+  oldtank: [[0.74, 0.14], [-0.74, 0.14]],
+  shed: [[1.42, 0.29], [-1.42, 0.29]],
 };
 
 /* Repeatable unevenness, 0..1. */
@@ -187,6 +191,7 @@ function printGeometry() {
 }
 
 function createPrints(terrain) {
+  const floor = floorOf(terrain);
   const mesh = new THREE.InstancedMesh(printGeometry(), overGroundMaterial(4), MAX_PRINTS);
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.frustumCulled = false;
@@ -203,9 +208,9 @@ function createPrints(terrain) {
     add(x, y, hx, hy, scale) {
       if (mesh.count >= MAX_PRINTS) return;
       const e = 0.18;
-      simPosToThree(x, y, terrain.heightAt(x, y) + LIFT, at);
-      simPosToThree(x + hx * e, y + hy * e, terrain.heightAt(x + hx * e, y + hy * e) + LIFT, ahead).sub(at).normalize();
-      simPosToThree(x + hy * e, y - hx * e, terrain.heightAt(x + hy * e, y - hx * e) + LIFT, side).sub(at).normalize();
+      simPosToThree(x, y, floor(x, y) + LIFT, at);
+      simPosToThree(x + hx * e, y + hy * e, floor(x + hx * e, y + hy * e) + LIFT, ahead).sub(at).normalize();
+      simPosToThree(x + hy * e, y - hx * e, floor(x + hy * e, y - hx * e) + LIFT, side).sub(at).normalize();
       up.crossVectors(side, ahead).normalize();
       side.crossVectors(ahead, up).multiplyScalar(scale);
       ahead.multiplyScalar(-scale);
@@ -282,17 +287,28 @@ export function createTracks(terrain, hunt) {
     return walker;
   });
 
+  /* Where something has been laid over the snow. */
+  const covered = (x, y) => terrain.covered?.some((r) => x > r.x0 && x < r.x1 && y > r.y0 && y < r.y1) ?? false;
+
   const rollers = hunt.vehicles.map((vehicle, slot) => {
     const ruts = (RUTS[vehicle.type] ?? RUTS.truck).map(([off, half]) => ribbons.begin(off, half));
+    const road = terrain.roads && terrain.roads[vehicle.road];
     const roller = { ruts, x: 0, y: 0, n: slot * 500, fresh: true };
+    /* Round and round, it goes in its own ruts from the second time on. */
+    let left = road?.closed ? road.length / STEP_VEHICLE : Infinity;
     roller.go = (x, y, hx, hy) => {
-      if (!roller.fresh && Math.hypot(x - roller.x, y - roller.y) < STEP_VEHICLE) return;
+      if (left <= 0 || (!roller.fresh && Math.hypot(x - roller.x, y - roller.y) < STEP_VEHICLE)) return;
+      left -= 1;
+      if (covered(x, y)) {
+        for (const rut of ruts) rut.last = -1;
+        Object.assign(roller, { x, y, fresh: false });
+        return;
+      }
       roller.fresh = false;
       roller.x = x; roller.y = y;
       roller.n += 1;
       for (const rut of ruts) ribbons.add(rut, x, y, hx, hy, RUT, 0.65 + 0.35 * rough(roller.n + rut.off));
     };
-    const road = terrain.roads && terrain.roads[vehicle.road];
     if (road && vehicle.startDistance !== undefined) {
       const pose = {};
       const back = road.closed ? BEHIND : Math.min(BEHIND, vehicle.startDistance);

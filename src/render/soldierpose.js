@@ -65,6 +65,10 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => t * t * (3 - 2 * t);
 const clamp01 = (t) => Math.min(1, Math.max(0, t));
 
+/* Up and down on a foot pump, radians a second: what is drawn of the pump goes by
+ * it too (src/render/props/balloons.js). */
+export const PUMP_RATE = 8.5;
+
 /* Ankle height of a foot flat on the ground. */
 const ANKLE = 0.09;
 
@@ -355,6 +359,83 @@ function sit(s, person, extra) {
   s.elX = -1; s.elY = -0.6; s.elZ = 0.3; s.erX = 1; s.erY = -0.6; s.erZ = 0.3;
 }
 
+/* ---- Men with a part to play (src/targets/act.js) ---- */
+
+/* Chest out, heels together, a hand at the edge of whatever he wears. side 1
+ * is the right one. */
+function salute(s, person, extra, side = 1) {
+  stand(s);
+  s.hipUp = 0.955; s.spP = -0.09; s.hdP = -0.06; s.look = 0;
+  s.flX = -0.075; s.frX = 0.075; s.flZ = 0; s.frZ = 0;
+  s.klX = -0.05; s.krX = 0.05;
+  s.alX = -0.25; s.alY = -0.17; s.alZ = -0.01; s.arX = 0.25; s.arY = -0.17; s.arZ = -0.01;
+  /* His arm gets heavy. */
+  const tires = 0.012 * Math.sin((extra.time || 0) * 1.7);
+  const [hand, elbow] = side > 0 ? ['ar', 'er'] : ['al', 'el'];
+  s[`${hand}X`] = side * 0.17; s[`${hand}Y`] = 0.555 + tires; s[`${hand}Z`] = -0.13;
+  s[`${elbow}X`] = side; s[`${elbow}Y`] = -0.12; s[`${elbow}Z`] = 0.05;
+  s.open = 1;
+  s.slung = 1;
+}
+const saluteleft = (s, person, extra) => salute(s, person, extra, -1);
+
+/* The pole goes up hand over hand. */
+function raise(s, person) {
+  stand(s);
+  const k = ease(clamp01((person.poseTime || 0) / 2.2));
+  const hand = 0.05 * Math.sin((person.poseTime || 0) * 7);
+  s.hipUp = lerp(0.78, 0.92, k); s.hipP = lerp(0.5, 0.02, k); s.spP = lerp(0.5, -0.1, k); s.hdP = -0.35; s.look = 0;
+  s.flX = -0.2; s.flZ = -0.24; s.frX = 0.2; s.frZ = 0.2;
+  s.alX = -0.24; s.alY = lerp(0.02, 0.62, k) + hand; s.alZ = -0.4;
+  s.arX = -0.06; s.arY = lerp(-0.06, 0.34, k) - hand; s.arZ = -0.42;
+  s.elX = -1; s.elY = -0.6; s.elZ = 0.2; s.erX = 1; s.erY = -0.6; s.erZ = 0.2;
+  s.slung = 1;
+}
+
+/* Bent over what lies there. */
+function stoop(s, person, extra) {
+  stand(s);
+  const tug = 0.03 * Math.sin((extra.time || 0) * 5);
+  s.hipUp = 0.76; s.hipZ = 0.16; s.hipP = 0.75; s.spP = 0.5; s.hdP = -0.2; s.look = 0;
+  s.flX = -0.2; s.flZ = -0.18; s.frX = 0.2; s.frZ = 0.14;
+  s.alX = -0.16; s.alY = -0.05 + tug; s.alZ = -0.38; s.arX = 0.16; s.arY = -0.05 + tug; s.arZ = -0.4;
+  s.elX = -1; s.elY = -0.2; s.elZ = 0.6; s.erX = 1; s.erY = -0.2; s.erZ = 0.6;
+  s.slung = 1;
+}
+
+/* Behind a camera at the height of his chin, one eye shut. */
+function film(s, person, extra) {
+  stand(s);
+  const sway = 0.012 * Math.sin((extra.time || 0) * 0.9);
+  s.hipUp = 0.86; s.hipZ = 0.12; s.hipP = 0.24; s.spP = 0.3; s.hdP = -0.42; s.hdR = 0.12; s.look = 0;
+  s.flX = -0.24; s.flZ = -0.12; s.frX = 0.24; s.frZ = 0.12; s.klX = -0.4; s.krX = 0.4;
+  s.alX = -0.14 + sway; s.alY = 0.3; s.alZ = -0.36; s.arX = 0.15 + sway; s.arY = 0.36; s.arZ = -0.34;
+  s.elX = -1; s.elY = -0.8; s.elZ = 0.1; s.erX = 1; s.erY = -0.8; s.erZ = 0.1;
+  s.slung = 1;
+}
+
+/* A trumpet at his mouth, and the other arm says higher. */
+function direct(s, person, extra) {
+  stand(s);
+  const wave = Math.sin((extra.time || 0) * 5.5);
+  s.hipUp = 0.93; s.hipP = -0.02; s.spP = -0.06; s.spY = 0.16; s.hdP = -0.1; s.look = 0;
+  s.flX = -0.19; s.flZ = -0.16; s.frX = 0.17; s.frZ = 0.14;
+  s.arX = 0.09; s.arY = 0.46; s.arZ = -0.24; s.erX = 1; s.erY = -0.7; s.erZ = 0.2;
+  s.alX = -0.42 - 0.05 * wave; s.alY = 0.56 + 0.17 * wave; s.alZ = -0.22; s.elX = -0.8; s.elY = -0.8; s.elZ = 0.3;
+  s.slung = 1;
+}
+
+/* Both hands on his head, and round it goes. */
+function despair(s, person, extra) {
+  stand(s);
+  const shake = Math.sin((extra.time || 0) * 3.2);
+  s.hipUp = 0.915; s.hipP = 0.08; s.spP = 0.22 + 0.05 * shake; s.hdP = 0.34; s.hdY = 0.22 * shake; s.look = 0;
+  s.flX = -0.16; s.frX = 0.17; s.klX = -0.4; s.krX = 0.4;
+  s.alX = -0.13; s.alY = 0.66; s.alZ = -0.08; s.arX = 0.13; s.arY = 0.67; s.arZ = -0.08;
+  s.elX = -1; s.elY = 0.05; s.elZ = -0.45; s.erX = 1; s.erY = 0.05; s.erZ = -0.45;
+  s.slung = 1;
+}
+
 /* Four ways of lying where the blast put him. None is asleep. */
 function dead(s, person, extra) {
   const k = extra.variant % 4;
@@ -393,10 +474,29 @@ function dead(s, person, extra) {
   }
 }
 
-const POSES = { walk, run, crouch, prone, aim, handsup, crawl, flail, dead, ride: sit, sit };
+/* Both hands on the raised knee, up and down on the pump, for ever. */
+function pump(s, person, extra) {
+  stand(s);
+  const down = 0.5 - 0.5 * Math.cos((extra.time || 0) * PUMP_RATE);
+  s.hipUp = 0.9 - 0.06 * down; s.hipZ = 0.05; s.hipP = 0.24 + 0.1 * down; s.hipR = 0.06 * down;
+  s.spP = 0.42 + 0.16 * down; s.hdP = -0.2;
+  s.flX = -0.14; s.flZ = 0.16;
+  s.frX = 0.13; s.frY = ANKLE + 0.29 - 0.2 * down; s.frZ = -0.36; s.frP = -0.05;
+  s.krX = 0.2; s.krY = 0.3;
+  s.alX = -0.02; s.alY = 0.0; s.alZ = -0.36; s.arX = 0.16; s.arY = 0.0; s.arZ = -0.34;
+  s.elX = -1; s.elY = -0.1; s.elZ = 0.3; s.erX = 1; s.erY = -0.1; s.erZ = 0.3;
+  s.slung = 1;
+}
+
+const POSES = { walk, run, crouch, prone, aim, handsup, crawl, flail, dead, pump, ride: sit, sit, salute, saluteleft, raise, stoop, film, direct, despair };
 
 export function setStance(out, person, extra) {
   (POSES[person.pose] || walk)(out, person, extra);
+  /* A long coat stands out under a hand that hangs. */
+  if (person.kit === 'dress' && out.hipP < 1) {
+    if (out.alY < 0) out.alX -= 0.085;
+    if (out.arY < 0) out.arX += 0.085;
+  }
   return out;
 }
 

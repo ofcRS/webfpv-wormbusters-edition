@@ -5,8 +5,10 @@
  *
  * INTERFACE (docs/interfaces.md, "Terrain")
  *
- *   generateTerrain(seed) -> {
+ *   generateTerrain(seed, { map }) -> {
  *     seed,
+ *     map,             null, or a key of MAPS (maps.js): what a special has built
+ *                      on it, and the level ground it asked for
  *     size,            map edge in metres; the map is the square
  *                      [-size/2, +size/2] in x and y, centred on the origin
  *     heightAt(x, y),  ground height in metres at a physics-frame point.
@@ -41,6 +43,9 @@
  *                      (src/world/carve.js), for the ground mesh
  *   }
  *
+ *     town:        with a map that has one, what src/world/town.js built: its
+ *                      streets, courtyards and roofs
+ *
  * Physics frame throughout: Z up, metres, x north, y west.
  * trees.length + houses.length stays far under the physics limit of 49152.
  * A circle of ORIGIN_CLEAR metres round the map centre is kept free of
@@ -52,7 +57,7 @@
 
 import { createRng } from '../util/rng.js';
 import { createLayout } from './layout.js';
-import { createHills } from './heights.js';
+import { createHills, levelHills } from './heights.js';
 import { buildRoads } from './roads.js';
 import { planFields } from './fields.js';
 import { buildVillages } from './villages.js';
@@ -62,26 +67,33 @@ import { placeCraters } from './craters.js';
 import { createGround } from './carve.js';
 import { polylineGrid } from './segmentgrid.js';
 import { findLaunchSites } from './launch.js';
+import { MAPS } from './maps.js';
 
 export const MAP_SIZE = 4000;
 export const ORIGIN_CLEAR = 25;
 
-export function generateTerrain(seed) {
+export function generateTerrain(seed, { map = null } = {}) {
   const size = MAP_SIZE;
   const rng = createRng(seed, 'terrain');
   const blocked = (x, y, r) => x * x + y * y < (ORIGIN_CLEAR + r) * (ORIGIN_CLEAR + r);
 
   const layout = createLayout(seed, size);
-  const roads = buildRoads(layout);
+  const place = map === null ? null : MAPS[map].place?.(layout) ?? null;
+  const onPlace = (x, y, r) => place !== null && Math.hypot(x - place.x, y - place.y) < place.flat + r;
+  const gone = place === null ? [] : layout.villages[place.village].streets;
+  const roads = buildRoads(layout).filter((road, i) => !gone.includes(i));
   /* Each stage keeps off what the stages before it built. */
   const roadGrid = polylineGrid(size, 40, roads, 40);
   const { fields, edges } = planFields(layout, rng.fork('fields'));
   const { houses, gardens } = buildVillages(layout, roadGrid, rng.fork('villages'), blocked);
   const lines = planTreeLines(layout, edges, rng.fork('treelines'));
-  const trenches = planTrenches(layout, lines, { roadGrid, houses, blocked }, rng.fork('trenches'));
+  const trenches = planTrenches(layout, lines, { roadGrid, houses, blocked }, rng.fork('trenches'))
+    .filter((trench) => !trench.points.some((p) => onPlace(p.x, p.y, 10)));
   const trenchGrid = polylineGrid(size, 40, trenches, 40);
-  const craters = placeCraters(layout, roads, trenches, { roadGrid, trenchGrid, houses, blocked }, rng.fork('craters'));
-  const ground = createGround({ size, hills: createHills(seed, size), roads, trenches, craters });
+  const craters = placeCraters(layout, roads, trenches, { roadGrid, trenchGrid, houses, blocked }, rng.fork('craters'))
+    .filter((c) => !onPlace(c.x, c.y, 2 * c.radius));
+  const hills = place === null ? createHills(seed, size) : levelHills(createHills(seed, size), place);
+  const ground = createGround({ size, hills, roads, trenches, craters });
   const trees = plantTrees(layout, lines, gardens, { roadGrid, trenchGrid, houses, craters, blocked }, rng.fork('trees'));
 
   const { heightAt } = ground;
@@ -99,12 +111,16 @@ export function generateTerrain(seed) {
   });
 
   const terrain = {
-    seed, size, heightAt, roads, trees, houses, trenches, craters, fields,
+    seed, map, size, heightAt, roads, trees, houses, trenches, craters, fields,
     treeLines: lines.map((line) => ({ points: line.points, width: line.width })),
     villages,
     launchSites: [],
     detail: ground.detail,
   };
+  if (map !== null) {
+    MAPS[map].build({ terrain, rng: createRng(seed, `map ${map}`), place });
+    for (const solid of [...houses, ...trees]) solid.z = heightAt(solid.x, solid.y);
+  }
   terrain.launchSites = findLaunchSites(terrain, roadGrid);
   return terrain;
 }

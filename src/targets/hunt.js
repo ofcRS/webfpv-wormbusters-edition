@@ -5,7 +5,8 @@
  *   HUNT_KINDS   { field | treeline | trench | moto | van | armour: share }
  *
  *   placeHunt(terrain, seed, { kind, level }) -> {
- *     kind,          a key of HUNT_KINDS. The option forces one, for tests
+ *     kind,          a key of HUNT_KINDS, or 'street' on a map with a town
+ *                    (terrain.town). The option forces one, for tests
  *                    and previews; a map that cannot hold the kind (no road,
  *                    no trench) gets a 'field' hunt instead. 'washer',
  *                    which chance never picks, is a hunt with nobody in it
@@ -13,12 +14,13 @@
  *       type,            a key of VEHICLE_TYPES
  *       road,            index into terrain.roads
  *       startDistance,   metres along the ROUTE at time 0 (route.js)
- *       speed,           top speed, m/s
+ *       speed,           at his ease, m/s; frightened he goes faster (drive.js)
  *       length, width, height, clearance,    body box, metres
  *       primary: true,
  *       crew,            [person id, ...], the driver first
+ *       bare,            true: drawn without what its model carries by itself
  *     }],
- *     people: [{     one or two
+ *     people: [{     one or two; 18 in a 'lorry'
  *       id,              index in this array
  *       x, y, heading,   start; radians counter-clockwise from +x
  *       path,            [{x, y}] where he means to walk, his start first;
@@ -32,6 +34,14 @@
  *       stands,          true: he stands where he is and never sits down;
  *                        only a level asks for it, else it is not there
  *     }],
+ *       rounds,          [{ x, y, heading, thing }]: he runs from one of these to the
+ *                        next and pumps up hunt.props[thing] (mind.js). Only a
+ *                        scene has one, else it is not there
+ *     enough,        only where not every one of them is asked for: the hunt
+ *                    is over when so many are dead, wounded or captured
+ *     goal,          what else, or what instead of the men, has to be out of it:
+ *                    goal.js; null for them
+ *     props: [...],  things that can be broken, props.js; mostly none
  *     target,        only in a 'washer' hunt, whose people and vehicles are
  *                    empty: { type: 'washer', x, y, z, heading }, z the
  *                    ground it stands on. It is WASHER_SIZE, upright, and
@@ -40,8 +50,11 @@
  *
  * level is a sortie of src/mission/ladder.js. It gives the kind when `kind`
  * does not, and level.who overrides what the seed says about the men:
- * { count, vehicle, speed, stands, armed, nerve, cloak, kit }, each optional;
- * speed is the vehicle's, m/s.
+ * { count, vehicle, speed, stands, armed, nerve, cloak, kit, enough }, each
+ * optional; speed is the vehicle's, m/s.
+ *
+ * A special (src/mission/specials.js) may have a scene of its own, which goes
+ * before its kind: src/targets/scenes.js.
  *
  * Start points, paths and trails stay out of houses, out from under trees
  * and off the map edge (nav.js `open`).
@@ -55,6 +68,7 @@ import { navFor } from './nav.js';
 import { roadLength, routePose } from './route.js';
 import { VEHICLE_TYPES } from './targets.js';
 import { VEHICLE_LAYOUT } from './layout.js';
+import { SCENES } from './scenes.js';
 
 /* The washing machine: metres, its front and back `width` across. */
 export const WASHER_SIZE = Object.freeze({ width: 0.6, depth: 0.6, height: 0.85 });
@@ -71,6 +85,7 @@ const FOLLOW_MAX = 13;
  * and another spot is tried. */
 const PATH_MIN = 120;
 const PATH_MAX = 420;
+const STREET_MIN = 60;
 /* Room between a man and a crown or a wall where he starts and walks. */
 const MARGIN = 0.8;
 /* Start points keep this far inside the map edge, so a launch point can lie
@@ -253,6 +268,24 @@ function treeline(rng, terrain, nav, count) {
   return null;
 }
 
+/* In the streets of a town, from corner to corner. A little further than its
+ * last house nobody is at home here either, so his trail may come from there. */
+function street(rng, terrain, nav, count) {
+  const { town } = terrain;
+  if (!town) return null;
+  for (let i = 0; i < TRIES; i += 1) {
+    const { x0, x1, y0, y1, along } = rng.pick(town.streets);
+    const at = { x: rng.range(x0, x1), y: rng.range(y0, y1) };
+    if (!nav.open(at.x, at.y, MARGIN)) continue;
+    const heading = (along === 'x' ? 0 : Math.PI / 2) + (rng.chance(0.5) ? Math.PI : 0);
+    const path = wander(rng, nav, at.x, at.y, heading, rng.range(PATH_MIN, 260));
+    const trail = wander(rng, nav, at.x, at.y, heading + Math.PI, rng.range(120, TRAIL_MAX - 2));
+    if (!longEnough(path, STREET_MIN) || !longEnough(trail, TRAIL_MIN + FOLLOW_MAX + 5)) continue;
+    return { vehicles: [], people: onFoot(rng, nav, count, path, trail) };
+  }
+  return null;
+}
+
 /* Living in a trench, or in a shell hole that will do for one. */
 function trench(rng, terrain, nav, count) {
   const reach = terrain.size / 2 - INSET;
@@ -295,7 +328,7 @@ function trench(rng, terrain, nav, count) {
   return null;
 }
 
-/* Two men in or on something that drives. */
+/* Men in or on something that drives, one on every seat it has. */
 function driven(types) {
   return (rng, terrain, nav, count, who) => {
     const picked = rng.pick(types);
@@ -317,7 +350,7 @@ function driven(types) {
       const people = VEHICLE_LAYOUT[type].seats.map((seat, k) => ({
         x: pose.x + seat.along * pose.hx - seat.across * pose.hy,
         y: pose.y + seat.along * pose.hy + seat.across * pose.hx,
-        heading: Math.atan2(pose.hy, pose.hx),
+        heading: Math.atan2(pose.hy, pose.hx) + (seat.turn ?? 0),
         path: [], trail: [], vehicle: 0, seat: k,
       }));
       return {
@@ -353,15 +386,22 @@ function nowhere() {
   return { vehicles: [], people: [walker([{ x: 0, y: 0 }], [{ x: 0, y: 0 }])] };
 }
 
-const BUILD = { washer, field, treeline, trench, moto: driven(['moto']), van: driven(['van']), armour: driven(['tank', 'apc']) };
+const BUILD = { washer, field, treeline, trench, street, moto: driven(['moto']), van: driven(['van']), armour: driven(['tank', 'apc']), lorry: driven(['truck']), shed: driven(['shed']) };
+
+/* A full truck is dealt with when so many of its eighteen are dead, hurt or
+ * taken: nobody has to hunt for all of them. */
+const LORRY_ENOUGH = 15;
 
 export function placeHunt(terrain, seed, { kind: forced = null, level = null } = {}) {
   const rng = createRng(seed, 'hunt');
   const nav = navFor(terrain);
   const who = level?.who ?? {};
-  let kind = forced ?? level?.kind ?? pickKind(rng.fork('kind'));
+  let kind = forced ?? level?.kind ?? (terrain.town ? 'street' : pickKind(rng.fork('kind')));
   const count = who.count ?? (rng.fork('count').chance(0.55) ? 2 : 1);
-  let made = BUILD[kind](rng.fork(kind), terrain, nav, count, who);
+  const build = (of, more = {}) => BUILD[of](rng.fork(of), terrain, nav, more.count ?? count, { ...who, ...more });
+  const scene = forced === null ? SCENES[level?.id] : null;
+  let made = scene ? scene({ rng: rng.fork('scene'), terrain, nav, level, build }) : build(kind);
+  if (made?.kind) ({ kind } = made);
   if (!made) {
     kind = 'field';
     made = field(rng.fork('field'), terrain, nav, count) ?? nowhere();
@@ -377,9 +417,16 @@ export function placeHunt(terrain, seed, { kind: forced = null, level = null } =
       cloak: men.chance(p.vehicle === null ? 0.22 : 0),
       kit: white < 0.45 ? 'white' : men.chance(0.5) ? 'olive' : 'mixed',
     };
+    /* What a scene says of one of them goes before the draw. */
+    for (const key of ['armed', 'nerve', 'cloak', 'kit']) if (p[key] !== undefined) man[key] = p[key];
     for (const key of ['armed', 'nerve', 'cloak', 'kit']) if (who[key] !== undefined) man[key] = who[key];
     if (who.stands && p.vehicle === null) Object.assign(man, { stands: true, path: [] });
     return man;
   });
-  return { kind, vehicles: made.vehicles, people, ...(made.target && { target: made.target }) };
+  const enough = who.enough ?? (kind === 'lorry' ? LORRY_ENOUGH : null);
+  return {
+    kind, vehicles: made.vehicles, people, props: made.props ?? [], goal: made.goal ?? (forced === null ? level?.goal : null) ?? null,
+    ...(made.target && { target: made.target }),
+    ...(enough !== null && people.length > 0 && { enough: Math.min(enough, people.length) }),
+  };
 }

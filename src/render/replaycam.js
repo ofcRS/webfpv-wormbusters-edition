@@ -17,8 +17,12 @@
  *                        burns already. aspect: the picture's
  *     look(done, out),   the shot, done 0 at the beginning and 1 at the
  *                        contact
- *     rise(out, since),  out is spottercam.js's shot so long after the contact:
- *                        turn it into the way from here to there
+ *     rise(out, since, moved, rains),   out is spottercam.js's shot so long after the contact:
+ *                        turn it into the way from here to there. moved: how far
+ *                        what is looked at has gone since the contact, a
+ *                        Vector3: the camera goes along with it. Or null. rains:
+ *                        so many seconds things are in the air, and until then it
+ *                        stays where it is and looks up at them; 0
  *     up,                { x, y }: the way the camera looks, and so what is up in
  *                        the picture once it looks straight down
  *   }
@@ -48,6 +52,9 @@ const CLOSER = 0.36;
 const CLOSER_FROM = 14;
 /* Metres of picture, top to bottom, that it closes in to. */
 const VIEW_LEAST = 8.5;
+/* What goes high is looked after: metres up, so much more in the picture, and how
+ * soon, seconds. */
+const RAIN = { up: 2.6, wider: 0.45, seconds: 0.5 };
 /* So much more than what has to be in it, across and up. The lens (lens.js)
  * pushes what is near the edge over it, more so at the top and the bottom. */
 const MARGIN = [1.45, 1.6];
@@ -270,12 +277,23 @@ export function createReplayCamera(terrain) {
       });
       look(1, last);
     },
-    rise(out, since) {
-      const t = Math.min(1, Math.max(0, (since - HOLD_SECONDS) / RISE_SECONDS));
+    rise(out, since, moved = null, rains = 0) {
+      const t = Math.min(1, Math.max(0, (since - Math.max(HOLD_SECONDS, rains)) / RISE_SECONDS));
       const w = t * t * (3 - 2 * t);
-      out.eye.lerpVectors(last.eye, out.eye, w);
-      out.at.lerpVectors(last.at, out.at, w);
+      const { eye, at } = out;
+      eye.lerpVectors(last.eye, eye, w);
+      at.lerpVectors(last.at, at, w);
+      if (moved) {
+        eye.addScaledVector(moved, 1 - w);
+        at.addScaledVector(moved, 1 - w);
+      }
       out.view = last.view + (out.view - last.view) * w;
+      if (rains > 0) {
+        const up = Math.min(1, since / RAIN.seconds);
+        const k = up * (2 - up) * (1 - w);
+        at.y += RAIN.up * k;
+        out.view += last.view * RAIN.wider * k;
+      }
     },
   };
 }

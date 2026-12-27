@@ -211,6 +211,7 @@ export function paintGroundMap(terrain) {
   }
   /* Trodden ground round each building, a dug garden behind some. */
   for (const h of terrain.houses) {
+    if (h.town) continue;
     simPosToThree(h.x, h.y, 0, v);
     const w = h.sy + 7;
     const d = h.sx + 7;
@@ -387,7 +388,18 @@ export function paintCover(terrain) {
       ctx.fill();
     }
   }
+  /* In the town (townground.js) nothing grows but a little in the yards. */
+  if (terrain.town) {
+    const patch = (r, style) => {
+      simPosToThree(r.x1, r.y1, 0, v);
+      ctx.fillStyle = style;
+      ctx.fillRect(v.x, v.z, r.y1 - r.y0, r.x1 - r.x0);
+    };
+    patch(terrain.town.area, 'rgb(150,0,0)');
+    for (const yard of terrain.town.yards) patch({ x0: yard.x0 + 4, x1: yard.x1 - 4, y0: yard.y0 + 4, y1: yard.y1 - 4 }, 'rgb(150,34,60)');
+  }
   for (const h of terrain.houses) {
+    if (h.town) continue;
     simPosToThree(h.x, h.y, 0, v);
     ctx.fillStyle = 'rgb(240,20,60)';
     ctx.globalAlpha = 0.85;

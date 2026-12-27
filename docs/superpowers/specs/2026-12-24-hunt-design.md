@@ -27,7 +27,8 @@ nationality; he is a specific idiot with a mortgage.
 - No ethnic slurs. "Worm" is allowed in the unit's own voice (the project is
   called Wormbusters) and must feel worse each time it is used.
 - Violence is shown at the fidelity of a bad analog feed: a body thrown, red
-  in the snow, a man crawling. No dismemberment close-ups, no torture.
+  in the snow, a man crawling. No torture. Limbs come off
+  (2026-12-27 spec, section 3), but never in a close-up.
 - A man can surrender. The game never prevents the player from killing him.
   It records it in the same flat voice as everything else.
 

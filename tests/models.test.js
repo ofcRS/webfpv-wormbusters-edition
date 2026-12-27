@@ -175,7 +175,7 @@ test('a man is the same bones with and without the models', async () => {
   for (const kit of ['white', 'olive', 'mixed']) {
     for (const headgear of ['helmet', 'hat']) {
       const parts = buildSoldierParts({ kit, headgear, face: 0.3 });
-      expect(Object.keys(parts).length).toBe(18);
+      expect(Object.keys(parts).length).toBe(20);
       for (const g of Object.values(parts)) {
         expect(g.attributes.color.count).toBe(g.attributes.position.count);
         for (const v of g.attributes.color.array) if (!(v >= 0 && v <= 1.2)) throw new Error(`a colour of ${v}`);
@@ -220,4 +220,44 @@ test('litter lies by the men, off their way, and always the same', async () => {
 
 test('the vehicles are the only thing the first order does not wait for', () => {
   expect(MODEL_NAMES.filter((name) => !FIRST_MODELS.includes(name))).toEqual(['t72b3', 'btr82a', 'uaz452', 'moto']);
+});
+
+test('the tank runs on its tracks: every link moves on to the next, backwards on the ground, and the wheels are apart', async () => {
+  await load(['t72b3']);
+  const { buildVehicleModel, createVehicleMaterial } = await import('../src/render/vehiclemodels.js');
+  const { VEHICLE_TYPES } = await import('../src/targets/targets.js');
+  const { material } = createVehicleMaterial();
+  const tank = buildVehicleModel({ type: 'tank', ...VEHICLE_TYPES.tank }, material);
+  /* Six road wheels, three rollers, the idler and the sprocket, each an axle. */
+  expect(tank.userData.wheels.length).toBe(11);
+  expect(tank.userData.track.pitch).toBeGreaterThan(0.15);
+  expect(tank.userData.track.pitch).toBeLessThan(0.22);
+  const links = tank.children.find((m) => m.geometry.attributes.aNext);
+  const { position, aNext } = links.geometry.attributes;
+  let ground = 0;
+  for (let i = 0; i < position.count; i += 1) {
+    const metres = Math.hypot(aNext.getX(i), aNext.getY(i), aNext.getZ(i));
+    expect(metres).toBeLessThan(0.23);
+    /* On the ground, away from the ends: straight back. */
+    if (position.getY(i) < 0.02 && Math.abs(position.getZ(i)) < 1.6) {
+      ground += 1;
+      expect(aNext.getZ(i)).toBeGreaterThan(0.1);
+    }
+  }
+  expect(ground).toBeGreaterThan(100);
+});
+
+test('the truck has three axles that turn, an open bed and nothing over the men in it', async () => {
+  const { buildVehicleModel, createVehicleMaterial } = await import('../src/render/vehiclemodels.js');
+  const { VEHICLE_TYPES } = await import('../src/targets/targets.js');
+  const { VEHICLE_LAYOUT } = await import('../src/targets/layout.js');
+  const v = { type: 'truck', ...VEHICLE_TYPES.truck };
+  for (const wrecked of [false, true]) {
+    const truck = buildVehicleModel(v, createVehicleMaterial().material, { wrecked });
+    expect(truck.userData.wheels.length).toBe(3);
+    const at = truck.children[0].geometry.attributes.position;
+    let top = 0;
+    for (let i = 0; i < at.count; i += 1) if (-at.getZ(i) < VEHICLE_LAYOUT.truck.cabRear - 0.8) top = Math.max(top, at.getY(i));
+    expect(top).toBeLessThan(2.25);
+  }
 });

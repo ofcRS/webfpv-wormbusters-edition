@@ -4,7 +4,9 @@
  *
  *   createAudio() -> {
  *     unlock(),                            // from any key or click; call it on every one
- *     update(telemetry, people, screen),   // every rendered frame, in every screen
+ *     update(telemetry, people, screen, engine),   // every rendered frame, in every
+ *                                          // screen. engine: the nearest one that
+ *                                          // runs, { type, speed, distance }, or null
  *     play(name, opts),
  *     near(metres),                        // every frame while flying: how far
  *                                          // he is, for the ticks; null for none
@@ -13,10 +15,20 @@
  *
  * play names:
  *   'arm'           the bird is ready: one short dull beep
- *   'blast'         the warhead, as its own microphone hears it
+ *   'blast'         the warhead, as its own microphone hears it; { after }
+ *                   seconds from now, and until then nothing at all
  *   'spotterBlast'  the same thing from the second drone; { distance } metres
  *                   sets how late it arrives (default 330), and how much of
  *                   it does when it hangs near
+ *   'fuel'          what was in a wreck's tank, a moment after the hit;
+ *                   { distance } as above
+ *   'thing'         one of the things of src/render/props.js; { notes, after }:
+ *                   notes [{ at, type, hz, to, attack, decay, peak, glide, q }],
+ *                   each a tone, or a hiss where type is that of a filter
+ *                   ('lowpass', 'bandpass', 'highpass'); at seconds after `after`.
+ *                   type 'squeal' is the neck of a balloon that has been let go:
+ *                   { seconds, hz, to, flap, peak }: the note goes from hz to `to`
+ *                   and wobbles, and the rubber flaps at `flap` times a second
  *   'shot'          a rifle; { distance } metres, or { id } to measure from
  *                   that person to the drone, so a people event can be passed
  *                   as it is
@@ -30,7 +42,8 @@
  *                   'result' screen starts it by itself if nobody asked; it
  *                   ends when the screen moves on.
  *
- * `screen` is the screen name from main.js. 'flying', 'impact', 'spotter',
+ * `screen` is the screen name from main.js, or 'held' while the last picture
+ * of a hit stands still: silence, but for the blast. 'flying', 'impact', 'spotter',
  * 'next' and 'result' sound; 'paused' and 'calibrate' freeze the sound where
  * it is, delayed shots and the tune included; the rest are silent. A hidden
  * tab freezes too: it gets no frames, so nobody would call update.
@@ -185,7 +198,21 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
   const crackleGain = gainNode(0, world);
   loop(crackle, crackleGain);
 
+  /* Somebody else's engine: two notes an octave apart, and its rattle, which
+   * is noise let through by the lower one. */
+  const engineGain = gainNode(0, world);
+  const engineTone = filterNode('lowpass', 300, 0.8, engineGain);
+  const engineNote = oscillator('sawtooth', 30, engineTone);
+  const engineHalf = oscillator('square', 15, gainNode(0.5, engineTone));
+  const rattle = gainNode(0.25, engineTone);
+  const rattleDepth = gainNode(0.5, rattle.gain);
+  engineHalf.connect(rattleDepth);
+  const rattleBand = filterNode('bandpass', 420, 0.7, rattle);
+  engineNote.start();
+  engineHalf.start();
+
   const noise = loop(white, propBand);
+  noise.connect(rattleBand);
   noise.connect(windBand);
   noise.connect(rumbleBand);
   noise.connect(hissBand);
@@ -204,6 +231,8 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
     ['rumbleGain', rumbleGain.gain, 1],
     ['hissGain', hissGain.gain, 1], ['buzzGain', buzzGain.gain, 1],
     ['crackleGain', crackleGain.gain, 1],
+    ['engineHz', engineNote.frequency, 1], ['engineHz', engineHalf.frequency, 0.5],
+    ['engineGain', engineGain.gain, 1], ['engineTone', engineTone.frequency, 1],
   ];
   const fields = controls.map((c) => c[0]);
   const params = controls.map((c) => c[1]);
@@ -231,19 +260,19 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
   }
 
   /* Run a source for the length of its envelope and let go of the chain. */
-  function voice(source, at, end, last, offset) {
-    voices += 1;
+  function voice(source, at, end, last, offset, counts = 1) {
+    voices += counts;
     if (offset === undefined) source.start(at);
     else source.start(at, offset);
     source.stop(end);
     source.onended = () => {
-      voices -= 1;
+      voices -= counts;
       source.disconnect();
       last.disconnect();
     };
   }
 
-  function hiss(at, { attack = 0.001, decay, peak, type, hz, to, q = 0.7 }, out) {
+  function hiss(at, { attack = 0.001, decay, peak, type, hz, to, q = 0.7, counts }, out) {
     const env = envelope(at, attack, peak, decay, out);
     const filter = filterNode(type, hz, q, env);
     if (to) {
@@ -255,17 +284,58 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
     source.loop = true;
     source.connect(filter);
     shotCount += 1;
-    voice(source, at, at + attack + decay * 9, env, (shotCount * 0.377) % 3);
+    voice(source, at, at + attack + decay * 9, env, (shotCount * 0.377) % 3, counts);
   }
 
-  function tone(at, { type = 'sine', attack = 0.002, decay, peak, hz, to, glide = decay * 2 }, out) {
+  function tone(at, { type = 'sine', attack = 0.002, decay, peak, hz, to, glide = decay * 2, counts }, out) {
     const env = envelope(at, attack, peak, decay, out);
     const source = oscillator(type, hz, env);
     if (to) {
       source.frequency.setValueAtTime(hz, at);
       source.frequency.exponentialRampToValueAtTime(to, at + glide);
     }
-    voice(source, at, at + attack + decay * 9, env);
+    voice(source, at, at + attack + decay * 9, env, undefined, counts);
+  }
+
+  /* Air that leaves by a rubber neck: a reedy note that cannot hold its pitch, and
+   * the two lips of it clapping together, slower the less there is behind them. */
+  function squeal(at, { seconds, hz, to, flap = 38, peak = 0.12, counts }, out) {
+    const end = at + seconds;
+    const body = gainNode(0, out);
+    body.gain.setValueAtTime(0, at);
+    body.gain.linearRampToValueAtTime(peak, at + 0.03);
+    body.gain.setValueAtTime(peak, at + seconds * 0.7);
+    body.gain.linearRampToValueAtTime(0, end);
+    /* The clapping opens and shuts everything else. */
+    const lips = gainNode(0.5, body);
+    const throat = filterNode('bandpass', hz * 2.2, 1.1, lips);
+    throat.frequency.setValueAtTime(hz * 2.2, at);
+    throat.frequency.exponentialRampToValueAtTime(to * 2, end);
+    const reed = oscillator('sawtooth', hz, throat);
+    reed.frequency.setValueAtTime(hz, at);
+    /* Up while it is tight, and down when it is not. */
+    reed.frequency.exponentialRampToValueAtTime(hz * 1.7, at + seconds * 0.45);
+    reed.frequency.exponentialRampToValueAtTime(to, end);
+    const wobble = gainNode(hz * 0.13);
+    wobble.connect(reed.frequency);
+    const sway = oscillator('sine', 6.3, wobble);
+    sway.frequency.setValueAtTime(5, at);
+    sway.frequency.linearRampToValueAtTime(13, end);
+    const claps = gainNode(0.5);
+    claps.connect(lips.gain);
+    const clap = oscillator('square', flap, claps);
+    clap.frequency.setValueAtTime(flap * 1.6, at);
+    clap.frequency.exponentialRampToValueAtTime(flap * 0.38, end);
+    const wind = ctx.createBufferSource();
+    wind.buffer = white;
+    wind.loop = true;
+    wind.connect(gainNode(0.5, throat));
+    for (const source of [sway, clap]) {
+      source.start(at);
+      source.stop(end + 0.05);
+    }
+    voice(wind, at, end + 0.05, throat, 0.7, counts);
+    voice(reed, at, end + 0.05, body, undefined, counts);
   }
 
   /* A held beep with soft corners. */
@@ -325,9 +395,10 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
     /* Everything the microphone can do, all at once, then no microphone.
      * The bird's own sound stops under it; what comes back is the mix for
      * the next screen, which is static. */
-    blast(at) {
+    blast(now, { after = 0 }) {
+      const at = now + after;
       const cut = at + BLAST_LENGTH;
-      world.gain.setTargetAtTime(0, at, 0.001);
+      world.gain.setTargetAtTime(0, now, 0.001);
       world.gain.setTargetAtTime(1, cut, 0.001);
       blastGate.gain.setValueAtTime(0, at);
       blastGate.gain.linearRampToValueAtTime(0.75, at + 0.0015);
@@ -346,6 +417,21 @@ export function createSoundGraph(ctx, destination = ctx.destination) {
       tone(t, { attack: 0.012 - 0.009 * near, decay: 0.11 + 0.05 * near, peak: 0.15 + 0.35 * near, hz: 138, to: 52, glide: 0.25 }, master);
       hiss(t, { attack: 0.009 - 0.007 * near, decay: 0.09, peak: 0.42 + 0.4 * near, type: 'lowpass', hz: 420 + 1500 * near, to: 130 }, master);
       hiss(t + 0.03, { attack: 0.08, decay: 0.3, peak: 0.05, type: 'lowpass', hz: 230 }, master);
+    },
+
+    /* No crack: a cough, and then a long breath out. */
+    fuel(at, opts) {
+      const t = at + Math.min(0.12, thumpDelay(opts.distance));
+      const near = thumpNear(opts.distance);
+      tone(t, { attack: 0.02, decay: 0.2, peak: 0.2 + 0.25 * near, hz: 92, to: 38, glide: 0.4 }, master);
+      hiss(t, { attack: 0.03, decay: 0.26, peak: 0.3 + 0.3 * near, type: 'lowpass', hz: 700 + 900 * near, to: 140 }, master);
+      hiss(t + 0.08, { attack: 0.15, decay: 0.55, peak: 0.09, type: 'lowpass', hz: 420 }, master);
+    },
+
+    /* clatter.js has counted them, and most of them are for later: they must
+     * not keep a shot from being heard. */
+    thing(at, { notes = [], after = 0 }) {
+      for (const { at: late = 0, ...note } of notes) (note.type === 'squeal' ? squeal : note.type?.endsWith('pass') ? hiss : tone)(at + after + late, { ...note, counts: 0 }, master);
     },
 
     shot(at, opts) {
@@ -543,7 +629,7 @@ export function createAudio(makeContext = openContext, makeGraph = createSoundGr
     },
 
     /* `peopleNow` is createPeople's object or its list. */
-    update(telemetry, peopleNow, screenNow) {
+    update(telemetry, peopleNow, screenNow, engine = null) {
       people = peopleNow ? peopleNow.list ?? peopleNow : null;
       const pos = telemetry && telemetry.pos;
       if (pos) {
@@ -560,7 +646,7 @@ export function createAudio(makeContext = openContext, makeGraph = createSoundGr
         else if (graph && before === 'result') graph.stopReport(ctx.currentTime);
       }
       if (!graph || frozen() || ctx.state !== 'running') return;
-      graph.set(mixer.update(telemetry, screen), ctx.currentTime);
+      graph.set(mixer.update(telemetry, screen, engine), ctx.currentTime);
     },
 
     play(name, opts = NO_OPTIONS) {

@@ -20,8 +20,11 @@
  * stick of the radio moved off its middle.
  *
  * A bird that starts in the air has its throttle at hover, while the radio's
- * stick usually lies at the bottom. So after clear({ air: true }) the radio
- * flies on hover throttle until its stick has come up to meet it.
+ * stick lies wherever the last bird left it. So after clear({ air: true }) the
+ * radio flies on hover throttle until its stick moves, and from there the stick
+ * works at once, both ways: each move takes the same share of what is left to
+ * that end. So the two meet by themselves, without a jump and without a stick
+ * that seems dead until it has been brought to some height.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -32,8 +35,10 @@ import { applyMapping, deadenMiddle, defaultMapping, loadMapping, saveMapping } 
 
 /* Axis travel that counts as "the pilot touched the radio". */
 const TOUCH = 0.05;
-/* The radio's throttle has met the hover throttle when it is this near. */
-const MEETS = 0.04;
+/* The radio's throttle and its stick have met when they are this near. */
+const MEETS = 0.005;
+/* A throttle stick that has moved by this has been moved by somebody. */
+const TAKEN = 0.02;
 /* A stick this far off its middle is being flown. */
 const OFF_CENTRE = 0.12;
 
@@ -65,7 +70,10 @@ export function createInput({ target = window, storage = browserStorage(), nav =
   let lastPresses = 0;
   let source = 'keyboard';
   let assisted = false;
-  let waiting = false;        // for the radio's throttle to come up
+  /* The radio's throttle and its stick do not agree yet, after a start in the
+   * air: null, or { stick, out }, stick null until it has been heard from. */
+  let apart = null;
+  let taken = false;          // that stick has been moved since
   let touched = false;
   let pressesBefore = 0;      // keyboard.presses at the last clear
 
@@ -103,6 +111,23 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       return true;
     }
     return false;
+  }
+
+  /* The throttle for this stick while they are apart. */
+  function bringTogether(stick, raw) {
+    if (apart.stick === null) {
+      if (raw !== 0) apart.stick = stick;
+      return apart.out;
+    }
+    const by = stick - apart.stick;
+    if (!taken && Math.abs(by) < TAKEN) return apart.out;
+    taken = true;
+    if (by > 0) apart.out += (by * (1 - apart.out)) / (1 - apart.stick);
+    else if (by < 0) apart.out += (by * apart.out) / apart.stick;
+    apart.stick = stick;
+    if (Math.abs(apart.out - stick) > MEETS) return apart.out;
+    apart = null;
+    return stick;
   }
 
   const input = {
@@ -157,10 +182,9 @@ export function createInput({ target = window, storage = browserStorage(), nav =
       const from = source === 'gamepad' && pad ? applyMapping(pad.axes, mapping, padSticks) : keys;
       out.roll = from.roll; out.pitch = from.pitch; out.yaw = from.yaw; out.throttle = from.throttle;
       if (from === padSticks) {
-        if (from.throttle > HOVER_THROTTLE - MEETS) waiting = false;
         if (assisted) out.throttle = deadenMiddle(from.throttle);
-        else if (waiting) out.throttle = HOVER_THROTTLE;
-        if (!waiting || Math.max(Math.abs(from.roll), Math.abs(from.pitch), Math.abs(from.yaw)) > OFF_CENTRE) touched = true;
+        else if (apart) out.throttle = bringTogether(from.throttle, pad.axes[mapping.throttle.axis]);
+        if (!apart || taken || Math.max(Math.abs(from.roll), Math.abs(from.pitch), Math.abs(from.yaw)) > OFF_CENTRE) touched = true;
       } else if (keyboard.down || keyboard.presses !== pressesBefore) touched = true;
       return out;
     },
@@ -184,7 +208,8 @@ export function createInput({ target = window, storage = browserStorage(), nav =
     /* Centre the keyboard sticks and cut its throttle, or with { air: true }
      * leave it at hover for a bird that starts flying. */
     clear(options) {
-      waiting = options?.air === true;
+      apart = options?.air === true ? { stick: null, out: HOVER_THROTTLE } : null;
+      taken = false;
       touched = false;
       pressesBefore = keyboard.presses;
       keyboard.clear(options);

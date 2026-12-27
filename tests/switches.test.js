@@ -452,7 +452,7 @@ describe('go and the rest', () => {
       where[screen] = [0, 1, 2, 3].flatMap((b) => r.press(b).events);
     }
     expect(where).toEqual({
-      briefing: ['go'], flying: ['prisoner', 'giveup', 'detonate'], paused: ['go'], impact: [], spotter: ['go'], next: ['go'], result: ['go'], calibrate: [], switches: [],
+      briefing: ['go'], flying: ['prisoner', 'giveup', 'detonate'], paused: ['go'], impact: ['go'], spotter: ['go'], next: ['go'], result: ['go'], calibrate: [], switches: [],
     });
   });
 
@@ -705,4 +705,37 @@ test('what a control is called', () => {
   const caps = ['detonate', 'thermal', 'go', 'night', 'prisoner'].map((a) => switchCap(r.switches, a));
   expect(caps).toEqual(['SWITCH 5 ↓', 'SWITCH 6 -', 'SWITCH 6 ↑', 'BUTTON 4', null]);
   for (const ch of caps.join('').replaceAll(' ', '')) expect(CHARS).toContain(ch);
+});
+
+describe('a radio with nothing on its other channels', () => {
+  const bare = () => radio({ axes: [MID, MID, -0.36, MID, MID, MID, MID, MID] });
+
+  test('is seen to be silent, until a switch is put on a channel', () => {
+    const r = rig({ pads: [bare()] });
+    r.run(1);
+    expect(r.switches.silent).toBe(true);
+    expect(r.switches.channels.axes.map(({ n }) => n)).toEqual([5, 6, 7, 8]);
+    const before = r.switches.revision;
+    r.pad.axes[4] = UP;
+    r.run(0.1);
+    expect(r.switches.silent).toBe(false);
+    expect(r.switches.revision).toBeGreaterThan(before);
+    /* Its middle later on does not make it silent again. */
+    r.pad.axes[4] = MID;
+    r.run(1);
+    expect(r.switches.silent).toBe(false);
+  });
+
+  test('one with a switch or a button is not, and nor is a gamepad or nothing', () => {
+    for (const pads of [[radio()], [gamepad()], []]) {
+      const r = rig({ pads });
+      r.run(1);
+      expect(r.switches.silent).toBe(false);
+    }
+    const r = rig({ pads: [bare()] });
+    r.run(1);
+    r.pad.buttons[3] = 1;
+    r.run(0.1);
+    expect([r.switches.silent, r.switches.channels.buttons]).toEqual([false, [4]]);
+  });
 });

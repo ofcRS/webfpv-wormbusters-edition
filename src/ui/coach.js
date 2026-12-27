@@ -31,6 +31,8 @@
  *             canLock,      brackets are up and holding would work
  *             holding,      the machine is flying at him now
  *             distance,     metres to the nearest man at large, or null
+ *             reach,        and how near him the warhead does something, metres;
+ *                           6 without it
  *             above, climb, metres over his head, and m/s
  *             handsUp,      people.givingUp(pos) !== null
  *             switches,     createSwitches' (src/input/switches.js): with the
@@ -40,13 +42,14 @@
  *             thermal,      it is on
  *             blind,        it is night and the picture is the day camera's
  *             busy }        a warning or a shout is up where the prompt would
- *                           be: only an urgent one is shown now, and the
- *                           others lose none of their time. All optional but
- *                           mode
+ *                           be, or was a moment ago: only an urgent one is
+ *                           shown now, and the others lose none of their time.
+ *                           All optional but mode
  *   approachOf(telemetry, target) -> { seconds, side, over } | null
  *           where the bird passes the target if nobody touches anything: in
  *           how long, how far to the side and how far above, metres (below
- *           is negative). null: it is not coming nearer
+ *           is negative). null: it is not coming nearer. Of a target that
+ *           moves, vx and vy are where it goes meanwhile
  *   prompt  { id, keys: [[...], ...], text }   keys: rows of key caps
  *
  * THE DRAWN PART
@@ -80,9 +83,10 @@ const cap = (now, action, key) => [[(pad(now) && now.switches && switchCap(now.s
 const stick = (now, ...names) => Object.values(names).some((n) => Math.abs(now.sticks?.[n] ?? 0) > MOVED);
 
 const ARROWS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-/* Metres within which setting it off by hand does something. And on a line
- * that goes by him, not into him: the seconds before that, so that whoever
- * reads it and then finds the key is about there. */
+/* Metres within which setting it off by hand is worth asking for, where it
+ * does something at all: nobody is told to press a key that does nothing. And
+ * on a line that goes by him, not into him: the seconds before that, so that
+ * whoever reads it and then finds the key is about there. */
 const TRIGGER_NEAR = 6;
 const TRIGGER_AHEAD = 0.65;
 const GOES_BY = [1.2, 8];
@@ -100,22 +104,29 @@ const TURN_OFF = 0.7;
  * metres. This fast it comes down again, m/s. */
 const TOO_HIGH = 40;
 const SINKS = -1;
+/* The display is written twelve times a second (osd.js) and this at once: a shout
+ * that is over still stands there for so long, seconds. */
+const CLEARS = 0.12;
 
 export function approachOf({ pos, vel }, target) {
-  const v2 = vel.x * vel.x + vel.y * vel.y;
-  if (!target || v2 < 4) return null;
+  if (!target) return null;
+  const vx = vel.x - (target.vx ?? 0);
+  const vy = vel.y - (target.vy ?? 0);
+  const v2 = vx * vx + vy * vy;
+  if (v2 < 4) return null;
   const dx = target.x - pos.x;
   const dy = target.y - pos.y;
-  const seconds = (dx * vel.x + dy * vel.y) / v2;
+  const seconds = (dx * vx + dy * vy) / v2;
   if (seconds <= 0) return null;
-  return { seconds, side: Math.hypot(dx - vel.x * seconds, dy - vel.y * seconds), over: pos.z + vel.z * seconds - target.z };
+  return { seconds, side: Math.hypot(dx - vx * seconds, dy - vy * seconds), over: pos.z + vel.z * seconds - target.z };
 }
 
 const oneKey = (now) => (bare(now) ? undefined : ONE_KEY[now.level]);
-const goesBy = ({ approach: a }) => {
+const within = (now) => Math.min(TRIGGER_NEAR, now.reach ?? TRIGGER_NEAR);
+const goesBy = ({ approach: a, reach = GOES_BY[1] }) => {
   if (!a || a.seconds > TRIGGER_AHEAD) return false;
   const miss = Math.hypot(a.side, a.over);
-  return miss > GOES_BY[0] && miss < GOES_BY[1];
+  return miss > GOES_BY[0] && miss < Math.min(GOES_BY[1], reach);
 };
 const wrongHeight = ({ approach: a }) => Boolean(a) && a.seconds < HEIGHT_SECONDS && Math.abs(a.over) > HEIGHT_OFF;
 const pointsAway = (now) => Number.isFinite(now.bearing) && Math.abs(now.bearing) > TURN_OFF;
@@ -147,7 +158,7 @@ const PROMPTS = [
   },
   {
     id: 'trigger', keys: (now) => cap(now, 'detonate', 'F'), text: () => say('SET IT OFF'),
-    when: (now) => !now.holding && !now.handsUp && Number.isFinite(now.distance) && (now.distance < TRIGGER_NEAR || goesBy(now)),
+    when: (now) => !now.holding && !now.handsUp && Number.isFinite(now.distance) && (now.distance < within(now) || goesBy(now)),
     on: 'KeyF', action: 'detonate', wait: 0, stay: 8, urgent: true, least: 0.35,
   },
   {
@@ -165,8 +176,8 @@ const PROMPTS = [
     when: (now) => Boolean(now.blind), on: 'KeyN', action: 'night', wait: 1.5, stay: 14,
   },
   {
-    id: 'thermal', keys: (now) => cap(now, 'thermal', 'T'), text: () => say('THERMAL. HE IS WARM'),
-    when: (now) => now.dark || now.level === 'warm', on: 'KeyT', action: 'thermal', wait: 4, stay: 14,
+    id: 'thermal', keys: (now) => cap(now, 'thermal', 'T'), text: (now) => (now.level === 'balloons' ? say('THERMAL. ONE IS WARM') : say('THERMAL. HE IS WARM')),
+    when: (now) => now.dark || now.level === 'warm' || now.level === 'balloons', on: 'KeyT', action: 'thermal', wait: 4, stay: 14,
   },
   {
     id: 'fly', keys: (now) => (pad(now) ? [[say('RIGHT STICK')]] : oneKey(now) ? [['↑']] : [['↑'], ['←', '↓', '→']]),
@@ -208,6 +219,7 @@ export function createPrompts(storage = browserStorage()) {
   const tapped = new Set();
   const known = new Set(load());
   let state = fresh();
+  let sinceBusy = Infinity;
 
   function fresh() {
     return new Map(PROMPTS.map((p) => [p.id, { possible: 0, done: 0, shown: 0, up: 0 }]));
@@ -252,6 +264,7 @@ export function createPrompts(storage = browserStorage()) {
     },
     update(now, dt) {
       for (const code of held) tapped.add(code);
+      sinceBusy = now.busy ? 0 : sinceBusy + dt;
       let up = null;
       for (const p of PROMPTS) {
         const s = state.get(p.id);
@@ -271,7 +284,7 @@ export function createPrompts(storage = browserStorage()) {
         }
         s.possible += dt;
         const wait = typeof p.wait === 'function' ? p.wait(now) : p.wait;
-        if (up !== null || s.possible < wait || s.shown >= p.stay || (now.busy && !p.urgent)) continue;
+        if (up !== null || s.possible < wait || s.shown >= p.stay || (sinceBusy < CLEARS && !p.urgent)) continue;
         /* Nothing goes on until it is done: then it is not taken away either. */
         if (!(now.waiting && p.id === 'fly')) s.shown += dt;
         s.up += dt;

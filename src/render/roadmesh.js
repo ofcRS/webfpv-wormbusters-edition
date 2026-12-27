@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { simPosToThree } from './frame.js';
 import { GROUND, SNOW_DIRTY, SNOW } from './palette.js';
+import { clearOfTown } from './townground.js';
 import { createRng } from '../util/rng.js';
 import { hash2 } from '../world/noise.js';
 
@@ -115,6 +116,8 @@ export function buildRoadMesh(terrain) {
     const reach = road.width / 2 + SHOULDER;
     const first = positions.length / 3;
     let pairs = 0;
+    /* In a town it is a street, drawn there. */
+    const shown = [];
     for (let i = 0; i < pts.length; i += EVERY) {
       /* The last pair sits on the road's last point. */
       const k = i + EVERY >= pts.length ? pts.length - 1 : i;
@@ -130,9 +133,11 @@ export function buildRoadMesh(terrain) {
         positions.push(v.x, v.y, v.z);
         uvs.push(side > 0 ? 0 : 1, (k * (road.length / (pts.length - 1))) / TILE);
       }
+      shown.push(clearOfTown(terrain, pts[k].x, pts[k].y));
       pairs += 1;
     }
     for (let p = 0; p < pairs - 1; p += 1) {
+      if (!shown[p] || !shown[p + 1]) continue;
       const a = first + 2 * p;
       index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3);
     }

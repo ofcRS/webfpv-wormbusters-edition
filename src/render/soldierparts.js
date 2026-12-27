@@ -3,11 +3,18 @@
  * bone, with his clothes painted into the vertex colours.
  *
  *   buildSoldierParts({ kit, headgear, face, cloaked }) -> { name: geometry }
- *         kit       'white' | 'olive' | 'mixed'
- *         headgear  'helmet' | 'hat'
+ *         kit       'white' | 'olive' | 'mixed', or 'dress': a long grey coat, a
+ *                   belt and more medals than one man can have earned, and
+ *                   neither vest nor pack
+ *         headgear  'helmet' | 'hat' | 'cap', which goes with 'dress' and is a size
+ *                   too large
  *         face      0..1, a shade and a stubble; nobody in particular
  *         names: hips chest head armL armR foreL foreR openL openR thighL
  *         thighR shinL shinR footL footR rifle gaze lids cloak?
+ *         and head once more in two: bare is the head itself, worn what he
+ *         wears on it. The same vertices, each drawing its own share of them
+ *   stump() -> geometry   what an arm or a leg ends in where it has come off,
+ *         1 across, to be scaled; nothing lies along any one axis of it
  *   SIZE  the joints' distances, metres, shared with soldiermodel.js
  *
  * His helmet or hat, his plate carrier, his rucksack and his rifle come
@@ -65,6 +72,7 @@ function cloth(base, blots, { size = 11, dirt = 0, dirtAt = 0, seed = 0, shade =
 }
 
 function wardrobe(kit) {
+  if (kit === 'dress') return dressed();
   const camo = (seed, extra) => cloth(0x565a3c, [[0x2f3524, 0.56], [0x7d6e4c, 0.6], [0x22241c, 0.66]], { seed, size: 15, shade: 0.24, ...extra });
   const white = (seed, extra) => cloth(0xdadcda, [[0xb4b7b2, 0.6]], { seed, dirt: 0.9, dirtAt: -0.1, shade: 0.3, ...extra });
   const jacket = kit === 'white' ? white : camo;
@@ -80,6 +88,16 @@ function wardrobe(kit) {
     tourniquet: cloth(0x74391f, [[0x4a2a1c, 0.55]], { seed: 5, size: 40 }),
   };
 }
+
+/* Pressed cloth: no blotches, no mud, and nobody has knelt in it. */
+function dressed() {
+  const coat = (seed, extra) => cloth(0x5c6357, [[0x515849, 0.62]], { seed, size: 9, shade: 0.14, ...extra });
+  const legs = (seed) => cloth(0x23262c, [[0x1b1e23, 0.6]], { seed, shade: 0.16 });
+  return { dress: true, jacket: coat, legs, cover: coat(9), hat: coat(12), pack: coat(4), vest: coat(6), pouch: coat(16), tourniquet: coat(5) };
+}
+const RED = 0x7d2420;
+const GOLD = 0xb08f3f;
+const SILVER = 0x9a9d9f;
 
 /* ---- What comes from Blender ---- */
 
@@ -109,6 +127,17 @@ const handle = (x, y, z, nx, ny, nz, out) => out.setHex(0x3a2f22).multiplyScalar
 
 function hips(w) {
   const k = createKit();
+  if (w.dress) {
+    /* The skirts of the coat, down to the knee, and a belt of real leather. */
+    k.loft([
+      { y: -0.44, w: 0.225, d: 0.2, z: 0.012, sq: 2.3 }, { y: -0.435, w: 0.234, d: 0.208, z: 0.012, sq: 2.3 }, { y: -0.2, w: 0.212, d: 0.182, z: 0.008, sq: 2.4 },
+      { y: 0.0, w: 0.184, d: 0.146, z: 0.004, sq: 2.4 }, { y: 0.17, w: 0.158, d: 0.12, sq: 2.3 },
+    ], w.jacket(1), { sides: 24, wrinkle: 0.012, seed: 2 });
+    k.loft([{ y: 0.05, w: 0.184, d: 0.142, sq: 2.4 }, { y: 0.054, w: 0.188, d: 0.146, sq: 2.4 }, { y: 0.1, w: 0.182, d: 0.14, sq: 2.4 }, { y: 0.104, w: 0.176, d: 0.134, sq: 2.4 }], 0x3b2417, { sides: 24 });
+    k.box([0.06, 0.056, 0.014], GOLD, { at: [0, 0.077, -0.148] });
+    for (const y of [0.0, -0.13, -0.26]) for (const s of [-1, 1]) k.add(new THREE.SphereGeometry(0.012, 7, 5), GOLD, { at: [s * 0.055, y, -0.148 - 0.11 * Math.max(0, -y)] });
+    return k.build();
+  }
   /* The jacket hangs over the hips; the legs come out from under it. */
   k.loft([
     { y: -0.17, w: 0.182, d: 0.142, z: 0.006, sq: 2.6 },
@@ -152,6 +181,7 @@ function chest(w, cloaked) {
     { y: 0.475, w: 0.088, d: 0.088, z: -0.002 },
   ], w.jacket(8), { sides: 18, wrinkle: 0.01, seed: 9 });
   k.add(new THREE.SphereGeometry(1, 14, 10), w.jacket(12), { at: [0, 0.4, 0.105], scale: [0.115, 0.062, 0.062], turn: [0.35, 0, 0] });
+  if (w.dress) return finery(k).build();
   const vest = fitted('vest');
   /* Nobody gets a poncho over a rucksack: that one he has left behind. */
   const rucksack = cloaked ? null : fitted('rucksack');
@@ -161,6 +191,27 @@ function chest(w, cloaked) {
     vest && { geometry: vest, cloths: { vest: w.vest, pouch: w.pouch, tourniquet: w.tourniquet } },
     rucksack && { geometry: rucksack, cloths: { pack: w.pack, wood: handle } },
   ].filter(Boolean));
+}
+
+/* Two rows of buttons, boards on the shoulders, red on the collar, and medals
+ * on both sides, since one was full. */
+function finery(k) {
+  for (const s of [-1, 1]) {
+    for (const y of [0.05, 0.15, 0.25, 0.33]) k.add(new THREE.SphereGeometry(0.012, 7, 5), GOLD, { at: [s * 0.05, y, -0.131 + 0.02 * Math.max(0, y - 0.24)] });
+    k.box([0.13, 0.014, 0.075], GOLD, { at: [s * 0.142, 0.402, 0.006], turn: [0, 0, -s * 0.5] });
+    k.box([0.13, 0.017, 0.012], RED, { at: [s * 0.142, 0.4025, 0.006], turn: [0, 0, -s * 0.5] });
+    k.box([0.04, 0.05, 0.012], RED, { at: [s * 0.042, 0.425, -0.094], turn: [-0.2, -s * 0.3, 0] });
+    for (let row = 0; row < 4; row += 1) {
+      for (let i = 0; i < 4 - (row > 2 ? 1 : 0); i += 1) {
+        const x = 0.075 + i * 0.026;
+        const y = 0.315 - row * 0.058;
+        const z = -0.139 + 0.9 * (x - 0.07) * (x - 0.07) * 6;
+        k.box([0.02, 0.022, 0.008], [RED, 0x2b3a5c, 0xa58e52, 0x3c4a34][(i + row * 3 + (s > 0 ? 1 : 0)) % 4], { at: [s * x, y, z], turn: [0, -s * 0.35, 0] });
+        k.tube([s * x, y - 0.025, z - 0.002], [s * x, y - 0.025, z - 0.01], 0.0125, (i + row) % 3 ? GOLD : SILVER, { sides: 9 });
+      }
+    }
+  }
+  return k;
 }
 
 function carrier(k, w) {
@@ -248,6 +299,8 @@ function headSkin(tone, stubble) {
     mix(out, cold, front * 0.75 * bump(x, y, 0, -0.028, 0.016, 0.016));
     mix(out, cold, front * 0.5 * bump(ax, y, 0.045, -0.03, 0.02, 0.018));
     if (ax > 0.07 && Math.abs(y + 0.01) < 0.04) mix(out, cold, 0.6);
+    /* Shaved some weeks ago: seen only when his helmet has gone. */
+    mix(out, beard, 0.75 * Math.min(1, Math.max(0, (y - (z < -0.02 ? 0.066 : 0.03)) * 60)));
     const jaw = Math.min(1, Math.max(0, (-0.04 - y + (ax > 0.045 ? 0.02 : 0)) * 28));
     mix(out, beard, jaw * stubble * (0.6 + 0.5 * noise3(x * 150, y * 150, z * 150)));
     mix(out, lip, front * 0.85 * bump(x, y, 0, -0.062, 0.022, 0.0075));
@@ -299,6 +352,14 @@ function head(w, headgear, face) {
     k.add(new THREE.SphereGeometry(0.0141, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.41), 0x7c5344, { at: [s * 0.032, EYES - 0.0015, -0.0735], scale: [1.2, 0.8, 1.02], turn: [-0.16, 0, 0] });
     k.add(new THREE.SphereGeometry(0.0139, 14, 8, 0, Math.PI * 2, Math.PI * 0.68, Math.PI * 0.32), 0x8a5c4c, { at: [s * 0.032, EYES - 0.0015, -0.0735], scale: [1.18, 0.78, 1.0] });
   }
+  /* The higher the rank, the more of it. */
+  if (headgear === 'cap' && face > 0.35) {
+    for (const s of [-1, 1]) {
+      const thick = 0.009 + 0.007 * ((face * 5.1) % 1);
+      k.tube([0, EYES - 0.045, -0.106], [s * 0.034, EYES - 0.052, -0.099], thick, 0x3a332d, { sides: 7, end: thick * 0.95 });
+      k.tube([s * 0.034, EYES - 0.052, -0.099], [s * 0.062, EYES - 0.043, -0.078], thick * 0.95, 0x3a332d, { sides: 7, end: 0.003 });
+    }
+  }
   /* Neck, and a knitted tube pulled down to the chin. */
   k.loft([
     { y: -0.05, w: 0.066, d: 0.07, z: 0.01 },
@@ -307,8 +368,22 @@ function head(w, headgear, face) {
     { y: 0.045, w: 0.058, d: 0.07, z: -0.008 },
   ], cloth(0x2c2f2a, [[0x1f211d, 0.5]], { seed: 2 }), { sides: 16, wrinkle: 0.012, seed: 5 });
 
+  const bare = k.count;
+  const inTwo = (whole) => {
+    const share = (first, count) => {
+      const g = new THREE.BufferGeometry();
+      for (const [name, attribute] of Object.entries(whole.attributes)) g.setAttribute(name, attribute);
+      g.setDrawRange(first, count);
+      return g;
+    };
+    return { head: whole, bare: share(0, bare), worn: share(bare, whole.attributes.position.count - bare) };
+  };
+  if (headgear === 'cap') {
+    cap(k, w);
+    return inTwo(k.build());
+  }
   const worn = fitted(headgear);
-  if (worn) return wear(k.build(), [{ geometry: worn, cloths: { cover: headgear === 'hat' ? w.hat : w.cover } }]);
+  if (worn) return inTwo(wear(k.build(), [{ geometry: worn, cloths: { cover: headgear === 'hat' ? w.hat : w.cover } }]));
 
   if (headgear === 'helmet') {
     const cover = w.cover;
@@ -355,7 +430,23 @@ function head(w, headgear, face) {
     /* It comes down over the ears. */
     for (const s of [-1, 1]) k.add(new THREE.SphereGeometry(1, 10, 8), wool, { at: [s * 0.077, EYES + 0.017, 0.012], scale: [0.016, 0.032, 0.045] });
   }
-  return k.build();
+  return inTwo(k.build());
+}
+
+/* A peaked cap whose crown stands out all round like a tray. */
+function cap(k, w) {
+  const y = EYES + 0.035;
+  k.loft([{ y, w: 0.092, d: 0.11, z: 0.004 }, { y: y + 0.004, w: 0.096, d: 0.114, z: 0.004 }, { y: y + 0.048, w: 0.097, d: 0.115, z: 0.004 }], RED, { sides: 26 });
+  k.loft([
+    { y: y + 0.046, w: 0.096, d: 0.113, z: 0.004 }, { y: y + 0.062, w: 0.12, d: 0.138, z: 0.002 }, { y: y + 0.098, w: 0.186, d: 0.198, z: -0.004 },
+    { y: y + 0.11, w: 0.19, d: 0.202, z: -0.006 }, { y: y + 0.124, w: 0.176, d: 0.19, z: -0.004 }, { y: y + 0.134, w: 0.1, d: 0.11, z: 0 }, { y: y + 0.136, w: 0.02, d: 0.02 },
+  ], w.hat, { sides: 30, wrinkle: 0.004, seed: 1 });
+  /* The front of it stands up, with something shiny there. */
+  k.add(new THREE.SphereGeometry(1, 12, 8), GOLD, { at: [0, y + 0.032, -0.113], scale: [0.03, 0.024, 0.01] });
+  k.tube([-0.086, y + 0.012, -0.054], [0, y + 0.006, -0.117], 0.006, GOLD, { sides: 6 });
+  k.tube([0.086, y + 0.012, -0.054], [0, y + 0.006, -0.117], 0.006, GOLD, { sides: 6 });
+  const peak = new THREE.CylinderGeometry(0.1, 0.106, 0.006, 22, 1, false, Math.PI - 0.95, 1.9);
+  k.add(peak, 0x101113, { at: [0, y + 0.012, -0.048], turn: [-0.3, 0, 0] });
 }
 
 function gaze() {
@@ -461,7 +552,7 @@ function thigh(w, s) {
     { y: -0.125, w: 0.022, d: 0.066, sq: 3 },
     { y: -0.12, w: 0.008, d: 0.055, sq: 3 },
   ], paint, { sides: 14, wrinkle: 0.005, seed: 41 + s, at: [s * 0.083, 0, 0.012], turn: [0, 0, s * 0.07] });
-  if (s > 0) k.add(new THREE.SphereGeometry(1, 12, 8), 0x2a2c24, { at: [0, -0.43, -0.04], scale: [0.066, 0.085, 0.052] });
+  if (s > 0 && !w.dress) k.add(new THREE.SphereGeometry(1, 12, 8), 0x2a2c24, { at: [0, -0.43, -0.04], scale: [0.066, 0.085, 0.052] });
   return k.build();
 }
 
@@ -592,10 +683,17 @@ function cloak(kit) {
   return k.build();
 }
 
+export function stump() {
+  const k = createKit();
+  const flesh = new THREE.Color(0x3d0906);
+  k.add(new THREE.SphereGeometry(0.5, 7, 5), (x, y, z, nx, ny, nz, out) => out.copy(flesh).multiplyScalar(0.7 + 0.6 * noise3(x * 9, y * 9, z * 9)), { flat: true });
+  return k.build();
+}
+
 export function buildSoldierParts({ kit = 'olive', headgear = 'helmet', face = 0.5, cloaked = false } = {}) {
   const w = wardrobe(kit);
   const parts = {
-    hips: hips(w), chest: chest(w, cloaked), head: head(w, headgear, face),
+    hips: hips(w), chest: chest(w, cloaked), ...head(w, headgear, face),
     armL: upperArm(w, -1), armR: upperArm(w, 1),
     foreL: foreArm(w, -1, false), foreR: foreArm(w, 1, false),
     openL: foreArm(w, -1, true), openR: foreArm(w, 1, true),

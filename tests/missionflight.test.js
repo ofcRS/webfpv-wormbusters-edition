@@ -115,7 +115,7 @@ test('three birds in one world: a hole in the field, the first man, then the sec
 });
 
 for (const kind of ['moto', 'van', 'armour']) {
-  test(`${kind}: a bird put onto it on the move strikes it or a rider, and it stops`, async () => {
+  test(`${kind}: a bird put onto it on the move strikes it or a rider, and the wreck rolls on and stops`, async () => {
     const game = await start(3, kind);
     const { sim, flight, mission, people, hunt } = game;
     const v = hunt.vehicles[0];
@@ -137,10 +137,11 @@ for (const kind of ['moto', 'van', 'armour']) {
     expect(lastStrike.casualties.length).toBe(2);
     expect(people.list.some((p) => p.health !== 'ok')).toBe(true);
     run(game, 'impact', 200);
-    run(game, 'spotter', 20);
-    const { x, y } = pose;
-    run(game, 'spotter', 200);
-    expect(Math.hypot(pose.x - x, pose.y - y)).toBeLessThan(0.02);
+    const { x, y } = lastStrike.kind === 'vehicle' ? mission.focus : pose;
+    run(game, 'spotter', 250);
+    const ran = Math.hypot(pose.x - x, pose.y - y);
+    expect(ran).toBeGreaterThan(kind === 'armour' ? 1 : 3);
+    expect(ran).toBeLessThan(16);
     expect(pose.speed).toBe(0);
   });
 }

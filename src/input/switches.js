@@ -21,6 +21,10 @@
  *     found,           the control being watched for it already, or null
  *     displaced,       { action, by }: what the last one took the control from
  *     set(action, binding), clear(action),
+ *     silent,          the radio sends its sticks and nothing else (padreader.js)
+ *     channels,        what it sends besides the sticks, for a picture of it:
+ *                      { axes: [{ n, value }], buttons: [n, ...] }, n as on the
+ *                      radio (channel 5 is axis 4), the buttons that are down
  *     revision,        goes up whenever anything to be drawn has changed
  *   }
  *   sticks() -> input.stickAxes; clock() -> seconds
@@ -56,13 +60,13 @@ const WORKS = Object.freeze({
   thermal: PICTURE_SCREENS,
   night: PICTURE_SCREENS,
   prisoner: ['flying'],
-  go: ['briefing', 'next', 'spotter', 'result', 'paused'],
+  go: ['briefing', 'next', 'impact', 'spotter', 'result', 'paused'],
   giveup: ['flying'],
 });
 /* A paper just opened, or a blast just seen, is not to be waved away by a
  * switch that was already moving. Seconds; as long as main.js makes Enter
  * wait. */
-export const GO_AFTER = Object.freeze({ result: 0.6, briefing: 0.4, spotter: 0.35 });
+export const GO_AFTER = Object.freeze({ result: 0.6, briefing: 0.4, impact: 0.35, spotter: 0.35 });
 
 /* An axis is at its place this near to it, and has left it this far off. */
 const ARRIVE = 0.15;
@@ -94,6 +98,7 @@ export function createSwitches({ sticks, nav = globalThis.navigator, storage = b
   let lastId = null;
   let bindings = {};
   let revision = 0;
+  let silent = false;
   let screen = null;
   let bird = 0;
   let openedAt = 0;
@@ -207,6 +212,12 @@ export function createSwitches({ sticks, nav = globalThis.navigator, storage = b
     get found() { return learner?.found ?? null; },
     get displaced() { return displaced; },
     get revision() { return revision; },
+    get silent() { return silent; },
+    get channels() {
+      const axes = [];
+      for (let i = 0; i < pad.axes; i += 1) if (!Number.isNaN(pad.axis(i))) axes.push({ n: i + 1, value: pad.axis(i) });
+      return { axes, buttons: Array.from({ length: pad.buttons }, (_, i) => i + 1).filter((n) => pad.button(n - 1) === 1) };
+    },
 
     sample(nextScreen, nextBird = 0) {
       const now = clock();
@@ -214,6 +225,10 @@ export function createSwitches({ sticks, nav = globalThis.navigator, storage = b
       out.events.length = 0;
       out.picture = null;
       if (pad.device !== device) meet();
+      if (pad.silent !== silent) {
+        silent = pad.silent;
+        revision += 1;
+      }
       const changed = nextScreen !== screen || nextBird !== bird;
       if (nextScreen !== screen) {
         openedAt = now;

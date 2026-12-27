@@ -37,6 +37,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { MATERIAL, MORE, OPERATOR, HEAT_LINES, HANDS_UP } from '../mission/dossier.js';
+import { REMARKS } from '../mission/remarks.js';
+import { SPECIALS } from '../mission/specials.js';
 import { DAMAGE_RULES, FALLBACK_RULE } from '../mission/damage.js';
 import { CAL_PROMPTS } from '../input/calibration.js';
 import { CHARS } from '../ui/osdfont.js';
@@ -55,8 +57,9 @@ const ONE_OF = /^\(one of the words "##(.+)"\)$/;
 const EXAMPLES = {
   n: '3', total: '10', number: oneOf('of birds'), max: '5', time: '1:15.4', name: 'RadioMaster Pocket', price: '$430', bird: '$430',
   title: 'White goods', kind: oneOf('kind of hunt'), distance: '87 m', point: 'north-east', bearing: '045', radius: '220', speed: '17',
-  where: '(see fills)', verdict: 'destroyed', what: 'field, 9 m off', min: '3', sec: '07', flying: '3', forms: '40', points: '12', region: 'Samara region',
+  where: '(see fills)', verdict: 'destroyed', what: 'field, 9 m off', min: '3', sec: '07', flying: '3', forms: '40', points: '12', dead: '11', held: '2', hurt: '5', region: 'Samara region',
   first: 'Nikita', initial: 'A', percent: '-40', action: 'Night vision', key: 'SWITCH 5 ↑', message: 'sim.wasm: HTTP 404',
+  nth: '4', age: '51', km: '1.4', kmh: '96', all: '18',
 };
 const EXAMPLE_OF = {
   'Hunt {number}': { number: '004217' },
@@ -87,15 +90,12 @@ const BY_KEY = {
   SPENT: { ...UNDER, note: 'The bird of the line above it is used up. In a corner of the display.' },
   DAY: { ...CORNER, note: 'The camera\'s ordinary picture, where WHT HOT and NVG stand otherwise. In a corner of the display.' },
   SPOTTER: { ...DISPLAY, line: 11, note: 'Name of the second drone\'s picture, in the middle at the top.' },
-  'BLINK 10 ARMED': { ...DISPLAY, line: 15, note: 'BLINK 10 is the name of the drone and stays. The warhead is live.' },
-  'BLINK 10 READY': { ...DISPLAY, line: 15, note: 'BLINK 10 is the name of the drone and stays. The warhead is not live yet.' },
   'HANDS UP  [E] PRISONER  [F] SET IT OFF': { ...DISPLAY, lines: 2, note: 'Two keys and what they do to a man with his hands up. Two spaces between the three parts: the first gets a line of its own, the other two share one of 28 characters. [E] and [F] stay.' },
   /* The name of the switch may be four letters longer than in the example. */
   '[{key}] PRISONER': { ...DISPLAY, line: 24, note: 'Under HANDS UP: which control takes him prisoner. {key} is what "SWITCH {n} ↑" and its like are in this language, or one letter.' }, '[{key}] SET IT OFF': { ...DISPLAY, line: 24, note: 'Under HANDS UP: which control sets the drone off beside him.' },
-  'HE HEARS YOU': { ...DISPLAY, note: 'He has heard the drone.' }, 'HE HIT IT': { ...DISPLAY, note: 'He has hit the drone with his rifle.' },
-  'HE STOPPED': { ...DISPLAY, note: 'He has died. The display does not say so.' }, 'THEY STOPPED': { ...DISPLAY, note: 'Both have died.' },
-  'IT STOPPED': { ...DISPLAY, note: 'The washing machine is destroyed.' }, 'HE WILL WAIT': { ...DISPLAY, note: 'He has been taken prisoner and waits for whoever fetches him.' },
-  'THEY ARE OUT': { ...DISPLAY, note: 'The men have jumped off the vehicle.' }, 'THAT ONE FLEW OFF': { ...DISPLAY, note: 'The last drone got lost.' },
+  'HE HIT IT': { ...DISPLAY, note: 'He has hit the drone with his rifle.' },
+  'HE WILL WAIT': { ...DISPLAY, note: 'He has been taken prisoner and waits for whoever fetches him.' },
+  'THAT ONE FLEW OFF': { ...DISPLAY, note: 'The last drone got lost.' },
   'ARROWS##the arrow keys': CAP, 'SPACE##the space bar': CAP, ARROWS: { ...CAP, note: 'The arrow keys, in the list of keys.' }, SPACE: { ...CAP, note: 'The space bar, in the list of keys.' }, 'RIGHT STICK': CAP, 'LEFT STICK': CAP,
   'SWITCH {n}': CAP, 'SWITCH {n} ↑': CAP, 'SWITCH {n} ↓': CAP, 'SWITCH {n} -': CAP, 'BUTTON {n}': CAP, CROSS: CAP, CIRCLE: CAP, SQUARE: CAP, TRIANGLE: CAP,
   'FLY INTO IT': { ...PROMPT, note: 'Beside the arrow-up key. "It" is the washing machine.' }, 'FLY INTO HIM': { ...PROMPT, note: 'Beside the arrow-up key. "Him" is the man.' },
@@ -111,8 +111,7 @@ const BY_KEY = {
   'one bird, {time}': { note: 'The best this sortie has been flown: how many drones, how long.' },
   '{number} birds, {time}': { note: 'The best this sortie has been flown: how many drones, how long. {n} is there too, as a figure.', also: ['n'] },
   '{first} {initial}.': { note: 'A man\'s first name and the initial of his patronymic. Never a surname.' },
-  'There is a vacancy in the {region}.': { note: 'He came from there and is dead. {region:loc} asks for the form for "in".' },
-  'He was {n}. The drone was four days old.': { note: '{n} is his age, 19 to 58.' },
+  'In the {region} they are already knocking at the next door.': { note: 'He came from there and is dead: they are looking for the next one to sign. {region:loc} asks for the form for "in".' },
   'Daughter, {n}.': { note: 'Her age, 3 to 32.' }, 'Son, {n}.': { note: 'His age, 3 to 32.' },
   '{n}##his age, after his name': { note: 'Printed after the name: "Nikita A. 34". 19 to 58.' }, ', {n}##its age, after its name': { note: 'Printed after "Washing machine". Always 9.' },
   '{n} washing machines': { note: 'What the drones would have bought. In the count.' },
@@ -123,7 +122,7 @@ const BY_KEY = {
   'None until seven.': { note: 'The hunt is at night. In answer to "Light".' },
   'Light': { note: 'On the order: how much light there is.' }, 'With him.': { note: 'His pockets: he got away with them.' },
   'If nobody showed you': { note: 'Heading over the list of keys.' }, 'Signed for': { note: 'Why he signed the contract. What follows is a reason, or a thing he wanted money for.' },
-  'Form 9, sheet {n}': { note: '1 or 2.' }, '{where}, {verdict}': { note: 'Where a drone hit a vehicle, and what came of it.' },
+  '{where}, {verdict}': { note: 'Where a drone hit a vehicle, and what came of it.' },
   '{where}, {distance} off': { note: 'What the drone hit instead, and how far that was from the nearest man.' },
   'Bird {n}: {what}': { note: 'One line of the log.' }, 'Cancel  [Esc]': { note: 'Two spaces before [Esc], which stays.' },
 };
@@ -226,7 +225,7 @@ export function catalogue() {
   const list = (name, texts, extra = {}) => texts.forEach((text) => add(text, `dossier: ${name}`, extra));
   list('first names', MATERIAL.names, { fills: ['first'], chars: 14, note: 'A man\'s first name, as his own mother tongue, Russian, has it.' });
   list('initials', MATERIAL.initials.map((i) => `${i}##initial`), { fills: ['initial'], chars: 2, note: 'Initial of a patronymic, without the full stop.' });
-  list('regions', MATERIAL.regions.map((r) => `${r} region`), { fills: ['region'], chars: 30, note: 'Forms: nom as an answer to "From", and one for "There is a vacancy in the {region}."' });
+  list('regions', MATERIAL.regions.map((r) => `${r} region`), { fills: ['region'], chars: 30, note: 'Forms: nom as an answer to "From", and one for "In the {region} they are already knocking"' });
   const people = [
     ['before', 'What he did before, on the form.'], ['reason', 'Why he signed the contract, on the form under "Signed for".'], ['service', 'How his service went.'],
     ['pocket', 'A thing in his pocket.'], ['paid', 'What the family got for a dead man.'], ['prisoner', 'The clerk on a prisoner, alive in the next room.'],
@@ -257,6 +256,9 @@ export function catalogue() {
   for (const [ending, lines] of Object.entries(MORE.closings)) {
     for (const [text, , values] of lines) add(text, 'dossier: closing', { ...BY_KEY[text], ...(text.includes('{n}') && values ? { plural: true } : {}), note: `The last line of the report. The hunt ended: ${ending}.${BY_KEY[text] ? ` ${BY_KEY[text].note}` : ''}` });
   }
+  for (const [about, lines] of Object.entries(REMARKS)) {
+    for (const [text] of lines) add(text, 'remarks', { ...(text.includes('{n}') ? { plural: true } : {}), note: `The clerk on what happened in this very hunt: ${{ lastWords: 'the last thing he shouted', deeds: 'what the man did', hunt: 'the birds' }[about]}. {n} is never 1.` });
+  }
   for (const [what, lines] of Object.entries(MORE.next)) list('next', lines, { note: `Between two drones. The last one, or how they are: ${what}.` });
   list('same money', Object.values(MORE.sameMoney).flat(), { note: 'What the drones would have bought instead: a thing at that price, after the label "Same money elsewhere".' });
   for (const row of Object.values(MORE.vehicles)) list('vehicles', row, { note: 'A vehicle written off, in the account.' });
@@ -264,6 +266,18 @@ export function catalogue() {
     add(words.title, 'dossier: levels', { chars: 24, word: 12, note: `Name of a sortie, on a narrow coupon. Its order: "${words.order}"` });
     add(words.order, 'dossier: levels', { chars: 115, note: `The order for the sortie "${words.title}".` });
     add(words.adds, 'dossier: levels', { chars: 60, note: `What is new in the sortie "${words.title}".` });
+  }
+  for (const { title, order, adds, words } of SPECIALS) {
+    add(title, 'specials', { chars: 24, note: `Name of a special sortie. Its order: "${order}"` });
+    add(order, 'specials', { chars: 115, note: `The order for the special sortie "${title}".` });
+    add(adds, 'specials', { chars: 60, note: `What is new in the special sortie "${title}".` });
+    if (words.who) add(words.who, 'specials', { chars: 40, note: `Who is out there, on the order for "${title}".` });
+    if (words.kind) add(words.kind, 'specials', { note: 'Between commas in the head of the report.' });
+    for (const text of [words.won, words.lost]) if (text) add(text, 'specials', { chars: 24, note: `The heading of the report on "${title}", in capitals.` });
+    list('specials', (words.closing ?? []).map((line) => [line].flat()[0]), { note: `The last line of the report on "${title}", when it was cleared.` });
+    for (const [situation, lines] of Object.entries(words.operator ?? {})) {
+      list('specials', lines, { display: true, words: 8, line: 28, lines: 2, note: `The second operator, in the air, in "${title}". When: ${situation}.` });
+    }
   }
   for (const [part, lines] of Object.entries(MORE.washer)) list(`washing machine, ${part}`, lines, { note: 'The file of the washing machine, filled in as if it were a man\'s.' });
   for (const [way, lines] of Object.entries(HEAT_LINES)) list('heat', lines, { note: `After an open hunt, after "Heat ... of 5.": ${way}.` });

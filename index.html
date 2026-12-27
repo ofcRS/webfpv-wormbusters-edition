@@ -16,21 +16,29 @@
 <body>
   <!-- Until the game is there (src/main.js takes it away), or if it never comes. -->
   <div id="loading" role="status">
-    <b>Wormbusters</b>
-    <p></p>
+    <h1>Wormbusters: FPV drone simulator</h1>
+    <!-- For whoever waits, and for search engines. The pause menu says it again. -->
+    <p id="about">A free game about FPV strike drones, and against the war. It runs in the browser, with real Betaflight flight physics. You fly with the keyboard or a USB radio such as a RadioMaster Pocket. Ten short sorties show you how. Then comes the open hunt, on a new map every time.</p>
+    <p id="progress">Loading, about 6 MB. Contains killing, blood, and paperwork. You need a keyboard or a USB radio.</p>
   </div>
   <script>
     (() => {
       const TEXTS = {
         en: ['Loading, about 6 MB. Contains killing, blood, and paperwork. You need a keyboard or a USB radio.', 'It did not load. Reload the page.'],
-        uk: ['Завантажується, близько 6 МБ. Тут убивають, є кров і папери. Потрібна клавіатура або пульт через USB.', 'Не завантажилося. Оновіть сторінку.'],
-        ru: ['Загружается, около 6 МБ. Здесь убивают, есть кровь и бумаги. Нужна клавиатура или пульт по USB.', 'Не загрузилось. Обновите страницу.'],
+        uk: ['Завантажується, близько 6 МБ. Тут убивають, є кров і папери. Потрібна клавіатура або пульт через USB.', 'Не завантажилося. Оновіть сторінку.',
+          'Wormbusters: симулятор FPV-дрона', 'Безплатна гра про ударні FPV-дрони, і проти війни. Працює в браузері, зі справжньою фізикою польоту Betaflight. Літаєте з клавіатури або з пульта через USB, наприклад RadioMaster Pocket. Десять коротких вильотів показують, як це робиться. Далі вільне полювання, щоразу на новій мапі.'],
+        ru: ['Загружается, около 6 МБ. Здесь убивают, есть кровь и бумаги. Нужна клавиатура или пульт по USB.', 'Не загрузилось. Обновите страницу.',
+          'Wormbusters: симулятор FPV-дрона', 'Бесплатная игра про ударные FPV-дроны, и против войны. Работает в браузере, с настоящей физикой полёта Betaflight. Летаете с клавиатуры или с пульта по USB, например RadioMaster Pocket. Десять коротких вылетов показывают, как это делается. Дальше свободная охота, каждый раз на новой карте.'],
       };
       let code = navigator.language.slice(0, 2);
       try { code = JSON.parse(localStorage.getItem('fpvstrike.picture.v1')).lang ?? code; } catch { /* A new player. */ }
-      const [loading, failed] = TEXTS[code] ?? TEXTS.en;
-      const line = document.querySelector('#loading p');
+      const [loading, failed, title, about] = TEXTS[code] ?? TEXTS.en;
+      const line = document.getElementById('progress');
       line.textContent = loading;
+      if (title) {
+        document.querySelector('#loading h1').textContent = title;
+        document.getElementById('about').textContent = about;
+      }
       window.gameFailed = () => { line.textContent = failed; };
     })();
   </script>

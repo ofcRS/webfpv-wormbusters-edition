@@ -245,7 +245,7 @@ test('coasting is the same world as flying through the same time', async () => {
   expect(coasted).toEqual(flown);
 });
 
-test('riders jump, the vehicle stands there solid, at an angle to the axes too', async () => {
+test('a wreck runs out and stands there solid, at an angle to the axes too', async () => {
   /* A road at 37 degrees: a standing vehicle must keep its heading. */
   const slant = { points: Array.from({ length: 61 }, (_, i) => ({ x: -240 + 8 * i, y: 100 - 180 + 6 * i, z: 0 })), width: 5, closed: false };
   const men = [0, 1].map((seat) => ({ vehicle: 0, seat }));
@@ -253,10 +253,20 @@ test('riders jump, the vehicle stands there solid, at an angle to the axes too',
   const pose = flight.vehiclePoses[0];
   flight.advance(20, IDLE);
   flight.advance(20, { ...CENTRED, throttle: 0.2 });
-  for (let i = 0; i < 60; i += 1) {
+  /* A bird over it only makes it go faster. */
+  for (let i = 0; i < 100; i += 1) {
     sim.setPose(pose.x, pose.y, 15);
     flight.advance(20, { ...CENTRED, throttle: 0.2 });
   }
+  expect(people.vehicles[0].state).toBe('flee');
+  expect(people.list.every((p) => p.vehicle === 0)).toBe(true);
+  expect(pose.speed).toBeGreaterThan(1.1 * van.speed);
+  people.wreck(0, 'disabled');
+  const at = { x: pose.x, y: pose.y };
+  flight.advance(200, IDLE);
+  expect(pose.speed).toBeGreaterThan(3);
+  flight.coast(8000);
+  expect(Math.hypot(pose.x - at.x, pose.y - at.y)).toBeGreaterThan(5);
   expect(people.vehicles[0].stopped).toBe(true);
   expect(people.list.every((p) => p.vehicle === null)).toBe(true);
   const { x, y } = pose;
@@ -281,6 +291,25 @@ test('riders jump, the vehicle stands there solid, at an angle to the axes too',
   expect(roof.local.up).toBeCloseTo(2.1, 1);
   expect(roof.local.along).toBeCloseTo(1.7, 0);
   expect(land(0, 1.7).kind).toBe('ground');
+});
+
+test('each vehicle keeps its own clock: one stops, the other goes on as if nothing had been', async () => {
+  const other = { ...van, startDistance: 80, crew: [] };
+  const both = async (stop) => {
+    const { flight, people } = await withMen([], { vehicles: [{ ...van, startDistance: 20, crew: [] }, other], roads: [roadX] });
+    flight.coast(1000);
+    if (stop) people.vehicles[0].roll();
+    for (let i = 0; i < 400; i += 1) flight.coast(16);
+    return { flight, people };
+  };
+  const [a, b] = [await both(false), await both(true)];
+  expect(b.people.vehicles.map((v) => v.stopped)).toEqual([true, false]);
+  expect(b.flight.vehiclePoses[0].speed).toBe(0);
+  expect(b.flight.vehiclePoses[1].x).toBeCloseTo(a.flight.vehiclePoses[1].x, 6);
+  expect(a.flight.vehiclePoses[0].x - b.flight.vehiclePoses[0].x).toBeGreaterThan(20);
+  const { x } = b.flight.vehiclePoses[0];
+  b.flight.coast(5000);
+  expect(b.flight.vehiclePoses[0].x).toBeCloseTo(x, 2);
 });
 
 test('a washing machine in a field is solid, a hit on it is always a crash, and it goes with the map', async () => {

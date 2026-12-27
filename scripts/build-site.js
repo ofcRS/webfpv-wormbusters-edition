@@ -26,8 +26,30 @@ import { dirname, join, posix, resolve, sep } from 'node:path';
 
 const ROOT = resolve(import.meta.dir, '..');
 const URL_OF_THE_PAGE = 'https://shck.dev/wormbuster/';
-const TITLE = 'WebFPV: Wormbusters Edition';
+/* What people look for, and the name in full. */
+const TITLE = 'Wormbusters: free FPV drone simulator in the browser';
+const NAME = 'WebFPV: Wormbusters Edition';
 const ABOUT = 'A browser FPV drone simulator, and a game against the war. First a washing machine. Then a man, and his file. Contains killing, blood, and paperwork.';
+
+/* The same for search engines: https://schema.org/VideoGame. */
+const gameData = (name) => JSON.stringify({
+  '@context': 'https://schema.org',
+  '@type': ['VideoGame', 'WebApplication'],
+  name: 'Wormbusters',
+  alternateName: NAME,
+  url: URL_OF_THE_PAGE,
+  description: ABOUT,
+  image: `${URL_OF_THE_PAGE}${name}/preview.jpg`,
+  genre: ['Simulation', 'Flight simulator'],
+  applicationCategory: 'GameApplication',
+  operatingSystem: 'Any, in a desktop browser with WebGL',
+  gamePlatform: 'Web browser',
+  playMode: 'https://schema.org/SinglePlayer',
+  inLanguage: ['en', 'uk', 'ru'],
+  isAccessibleForFree: true,
+  offers: { '@type': 'Offer', price: 0, priceCurrency: 'USD' },
+  license: 'https://www.gnu.org/licenses/gpl-3.0.html',
+}).replaceAll('<', '\\u003c');
 
 /* What the running game asks for besides its modules. */
 const RUNTIME = [
@@ -111,7 +133,7 @@ async function build(target) {
   await rm(work, { recursive: true });
 
   let page = await Bun.file(join(ROOT, 'index.html')).text();
-  page = once(page, '<title>', `<meta name="description" content="${ABOUT}">
+  page = once(page, `<title>${NAME}</title>`, `<meta name="description" content="${ABOUT}">
   <link rel="canonical" href="${URL_OF_THE_PAGE}">
   <meta property="og:type" content="website">
   <meta property="og:title" content="${TITLE}">
@@ -122,7 +144,8 @@ async function build(target) {
   <!-- Free software, GPL-3.0-or-later: ./LICENSE.txt, ./NOTICE.txt, and all of its source in ./${name}/source.zip -->
   <link rel="license" href="./LICENSE.txt">
   <link id="source" rel="alternate" type="application/zip" href="./${name}/source.zip">
-  <title>`);
+  <script type="application/ld+json">${gameData(name)}</script>
+  <title>${TITLE}</title>`);
   for (const file of ['styles.css', 'osd.css', 'vendor/three/three.module.min.js', 'src/main.js']) {
     page = once(page, `"./${file}"`, `"./${name}/${file}"`);
   }

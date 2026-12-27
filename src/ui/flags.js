@@ -1,8 +1,15 @@
 /*
- * flags.js: the three languages, each with its own name and a flag, in one
- * row: on the start sheet, the order and the pause sheet.
+ * flags.js: the language: one flag in the top right corner of the window, on
+ * the paper screens only. A click opens the three, each with its flag and its
+ * own name; a choice, Escape or a click anywhere else closes them again.
  *
- *   createFlags(settings) -> element      a click sets settings.lang
+ *   createLanguageMenu(container, settings) -> {
+ *     el,
+ *     setVisible(on),     in the air and in the spotter's picture it is away
+ *   }
+ * container is the #screens element. A choice sets settings.lang. While the menu
+ * is open the keys belong to it: the window's own (Enter, Escape) are main.js's.
+ * Afterwards the focus is back where it was, so Enter is the big button again.
  *
  * The names are never translated: whoever cannot read the page has to find
  * his own. Russian has the flag of the Russian Volunteer Corps, a white
@@ -12,6 +19,7 @@
  */
 
 import { el } from './dom.js';
+import { say } from '../i18n/index.js';
 
 /* The Corps' emblem, 192 by 343. What is dark in it is the field. */
 const CORPS = '#003366';
@@ -45,14 +53,81 @@ function flag({ box, art }) {
   return svg;
 }
 
-export function createFlags(settings) {
-  const buttons = FLAGS.map((f) => {
-    const button = el('button', { type: 'button', lang: f.code, onclick: () => settings.set({ lang: f.code }) }, flag(f), el('span', {}, f.name));
-    settings.subscribe((s) => {
-      button.classList.toggle('ringed', s.lang === f.code);
-      button.setAttribute('aria-pressed', String(s.lang === f.code));
-    });
-    return button;
+export function createLanguageMenu(container, settings) {
+  const face = el('button', { type: 'button', className: 'language', onclick: () => (open ? close() : show()) });
+  const list = el('div', { className: 'languages', hidden: true });
+  const root = el('div', { className: 'corner', hidden: true }, face, list);
+  let open = false;
+  /* What had the focus before the menu took it. */
+  let before = null;
+
+  const rows = FLAGS.map((f) => {
+    const row = el('button', { type: 'button', lang: f.code, onclick: () => { settings.set({ lang: f.code }); close(); } }, flag(f), el('span', {}, f.name));
+    row.setAttribute('role', 'menuitemradio');
+    return row;
   });
-  return el('div', { className: 'options flags' }, ...buttons);
+  list.append(...rows);
+  list.setAttribute('role', 'menu');
+  face.setAttribute('aria-haspopup', 'menu');
+  /* The subscribers hear of a new language too. */
+  settings.subscribe((s) => {
+    const now = FLAGS.find((f) => f.code === s.lang) ?? FLAGS.at(-1);
+    face.replaceChildren(flag(now));
+    face.setAttribute('aria-label', `${say('Language')}: ${now.name}`);
+    rows.forEach((row, i) => {
+      row.classList.toggle('chosen', FLAGS[i] === now);
+      row.setAttribute('aria-checked', String(FLAGS[i] === now));
+    });
+  });
+
+  function set(on) {
+    open = on;
+    list.hidden = !on;
+    face.setAttribute('aria-expanded', String(on));
+  }
+  function show() {
+    if (!root.contains(document.activeElement)) before = document.activeElement;
+    set(true);
+    rows.find((row) => row.classList.contains('chosen'))?.focus();
+  }
+  function close() {
+    if (!open) return;
+    set(false);
+    before?.focus?.();
+    before = null;
+  }
+  set(false);
+
+  /* An event of the window itself has no place in the page. */
+  const mine = (ev) => ev.target !== window && root.contains(ev.target);
+  /* A press on the flag takes the focus before the click says why. */
+  face.addEventListener('pointerdown', () => { if (!open) before = document.activeElement; });
+  window.addEventListener('pointerdown', (ev) => { if (!mine(ev)) close(); }, true);
+  window.addEventListener('keydown', (ev) => {
+    if (open && ev.code === 'Escape') {
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      close();
+    } else if (mine(ev) && ['Enter', 'NumpadEnter', 'Space'].includes(ev.code)) {
+      /* The browser presses the button; nobody else is to hear of it. */
+      ev.stopPropagation();
+    } else if (open) {
+      /* R on the report would otherwise fly it again behind the menu. */
+      ev.stopPropagation();
+      if (ev.code !== 'ArrowDown' && ev.code !== 'ArrowUp') return;
+      ev.preventDefault();
+      const at = rows.indexOf(document.activeElement);
+      rows[(at + (ev.code === 'ArrowDown' ? 1 : rows.length - 1) + rows.length) % rows.length].focus();
+    }
+  }, true);
+  container.append(root);
+
+  return {
+    el: root,
+    setVisible(on) {
+      /* Another sheet, too, is no place for a menu opened on the last one. */
+      close();
+      root.hidden = !on;
+    },
+  };
 }

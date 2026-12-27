@@ -1,0 +1,71 @@
+{
+  "tool": "codex image_gen via gpt-images",
+  "assets": [
+    {
+      "file": "onions.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly two buckets of carrots and one net sack of onions, arranged like a formal gift around a blank certificate, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a9-85bf-7ad2-9f59-f1ffb95e71ec",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 528818
+    },
+    {
+      "file": "coat.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one cheap fur coat on a wire hanger with a blank return form pinned to it, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a9-85bd-7451-b79e-14c8770a8e78",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 493158
+    },
+    {
+      "file": "fish.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one frozen whole fish wrapped in ribbon with a blank gift card, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3a9-85be-76a0-b724-ed024f624ea0",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 487403
+    },
+    {
+      "file": "desk.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one small wooden school desk with a small empty picture frame on it, seen from above, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3aa-09ab-7d33-baad-a8ba43b469db",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 480235
+    },
+    {
+      "file": "sign.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly one blank blue street name plate leaning on a fence at a muddy dead end, seen from the front, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3aa-15f5-7df1-804b-98744421e18d",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 545668
+    },
+    {
+      "file": "towels.png",
+      "prompt": "Create one production-ready evidence photograph for the report screen of a bleak, darkly comic anti-war FPV drone game. Landscape, opaque, full bleed. Subject: exactly three identical folded towels with a ribbon and a blank certificate, on a stained grey cloth, large in the picture. Style: flash photograph taken by a bored clerk, straight down, harsh on-camera flash, slight sensor noise, muted khaki, mud brown and cold grey, no saturated colours. Constraints: no readable words, letters or numbers, no people, no hands, no blood, no logos, no flags, no border.",
+      "transparent": false,
+      "refs": [],
+      "size": "1536x1024",
+      "thread": "01a2b3aa-3279-7130-9270-85a45d90ad69",
+      "generated_at": "2026-12-26T18:44:04.652Z",
+      "pixels": "720x405 alpha=no",
+      "bytes": 504476
+    }
+  ]
+}

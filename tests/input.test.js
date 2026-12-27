@@ -409,25 +409,61 @@ test('assisted radio: a dead band about the middle, full travel, no step', () =>
   expect(input.sample(0.016).throttle).toBe(1);
 });
 
-test('a bird that starts in the air: the radio flies on hover until its throttle comes up to it', () => {
+test('a bird that starts in the air: the throttle stick works at once, from hover, wherever it lies', () => {
   const pad = { id: 'radio', connected: true, mapping: '', axes: [0, 0, -1, 0] };
   const input = createInput({
     target: { addEventListener() {} },
     storage: { getItem: () => null, setItem() {} },
     nav: { getGamepads: () => [pad] },
   });
-  const throttle = (axis) => { pad.axes = [0, 0, axis, 0]; return input.sample(0.016).throttle; };
-  expect(throttle(-1)).toBe(0);
-  input.clear({ air: true });
-  expect(throttle(-1)).toBe(HOVER_THROTTLE);
-  expect(throttle(-0.6)).toBe(HOVER_THROTTLE);
-  expect(throttle(-0.2)).toBeCloseTo(0.4, 6);
-  /* They have met: from now on the stick is the throttle. */
-  expect(throttle(-0.9)).toBeCloseTo(0.05, 6);
+  /* stick 0..1 */
+  const throttle = (stick) => { pad.axes = [0, 0, stick * 2 - 1, 0]; return input.sample(0.016).throttle; };
+  expect(throttle(0)).toBe(0);
+  for (const from of [0, 0.2, 0.33, 0.6, 1]) {
+    throttle(from);
+    input.clear({ air: true });
+    /* A stick that lies still, or trembles, flies hover and is not a touch. */
+    for (const noise of [0, 0.002, -0.002, 0.001]) expect(throttle(Math.min(1, Math.max(0, from + noise)))).toBe(HOVER_THROTTLE);
+    expect(input.touched).toBe(false);
+    /* Never the wrong way, never a jump, and at the end it is where it says. */
+    let last = HOVER_THROTTLE;
+    const steps = 50;
+    for (let i = 1; i <= steps && from < 1; i += 1) {
+      const now = throttle(from + ((1 - from) * i) / steps);
+      expect(now).toBeGreaterThanOrEqual(last);
+      expect(now - last).toBeLessThan(0.1);
+      last = now;
+    }
+    if (from < 1) expect(last).toBeCloseTo(1, 6);
+    if (from < 1) expect(input.touched).toBe(true);
+    throttle(from);
+    input.clear({ air: true });
+    throttle(from);
+    last = HOVER_THROTTLE;
+    for (let i = 1; i <= steps && from > 0; i += 1) {
+      const now = throttle(from * (1 - i / steps));
+      expect(now).toBeLessThanOrEqual(last);
+      expect(last - now).toBeLessThan(0.1);
+      last = now;
+    }
+    if (from > 0) expect(last).toBeCloseTo(0, 6);
+  }
+  /* Once they have met the stick is the throttle. */
+  expect(throttle(0.4)).toBeCloseTo(0.4, 6);
   /* A bird on the ground wants the real one. */
   input.clear({ air: true });
   input.clear();
-  expect(throttle(-1)).toBe(0);
+  expect(throttle(0.1)).toBeCloseTo(0.1, 6);
+});
+
+test('the first word of a radio is no move of its throttle', () => {
+  const pad = { id: 'radio', connected: true, mapping: '', axes: [0, 0, 0, 0] };
+  const input = createInput({ target: { addEventListener() {} }, storage: { getItem: () => null, setItem() {} }, nav: { getGamepads: () => [pad] } });
+  input.clear({ air: true });
+  expect(input.sample(0.016).throttle).toBe(HOVER_THROTTLE);
+  pad.axes = [0.0005, 0.0005, -1, 0.0005];
+  expect(input.sample(0.016).throttle).toBe(HOVER_THROTTLE);
+  expect(input.touched).toBe(false);
 });
 
 test('a key tapped between two frames still counts, once', () => {

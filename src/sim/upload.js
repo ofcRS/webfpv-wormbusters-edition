@@ -23,7 +23,8 @@
 import { clearWorld, addBox, addCapsule, buildWorld, addRoad, addVehicle, setVehicleClock, MAX_ROADS, VEHICLE_SLOTS } from './world.js';
 
 /* How far a house box reaches below its ground height, so a house on a
- * slope leaves no gap under its downhill wall. */
+ * slope leaves no gap under its downhill wall. One with a base hangs over the
+ * ground instead (src/world/town.js): a bird passes below it. */
 const HOUSE_FOOTING = 1.5;
 
 export function seatVehicle(sim, slot, v, distance = v.startDistance, speed = v.speed) {
@@ -45,7 +46,7 @@ export function uploadWorld(sim, terrain, vehicles = []) {
     shapes.push({ kind: 'tree', index });
   });
   terrain.houses.forEach((h, index) => {
-    addBox(sim, h.x - h.sx / 2, h.y - h.sy / 2, h.z - HOUSE_FOOTING, h.x + h.sx / 2, h.y + h.sy / 2, h.z + h.height, 0.2, 0.7);
+    addBox(sim, h.x - h.sx / 2, h.y - h.sy / 2, h.z + (h.base ?? -HOUSE_FOOTING), h.x + h.sx / 2, h.y + h.sy / 2, h.z + h.height, 0.2, 0.7);
     shapes.push({ kind: 'house', index });
   });
   buildWorld(sim);

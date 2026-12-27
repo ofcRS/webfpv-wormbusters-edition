@@ -26,7 +26,16 @@ const SIZE = Object.freeze({
   dead: { height: 0.3, radius: 0.32, long: 0.9 },
   ride: { height: 1.0, radius: 0.35 },
   sit: { height: 0.95, radius: 0.35 },
+  pump: { height: 1.7, radius: 0.32 },
   flail: { height: 1.9, radius: 0.45 },
+  /* Those of a man with a part to play (act.js). */
+  salute: { height: 1.75, radius: 0.3 },
+  saluteleft: { height: 1.75, radius: 0.3 },
+  raise: { height: 1.7, radius: 0.35 },
+  stoop: { height: 1.2, radius: 0.4 },
+  film: { height: 1.6, radius: 0.32 },
+  direct: { height: 1.8, radius: 0.35 },
+  despair: { height: 1.8, radius: 0.35 },
 });
 
 /* Ground covered in one full cycle of the legs, metres. */

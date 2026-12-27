@@ -8,9 +8,10 @@
  *                 the same for other settings; a line is an entry of CHOICES,
  *                 notes left out, off(values) true when it does not apply.
  *                 The words of a line are English, marked for translation
+ *   choiceWords(values) -> 'assisted, as needed, quick'   how things stand
  * settings is createSettings'. A click changes it directly; whoever
  * subscribed applies it. notes: true puts what the answer means under it;
- * remark(key, value) may return something else to say there, in the player's
+ * remark(key, value), also without notes, may return something else to say there, in the player's
  * language, or null. After its answer has changed, element.redraw() asks it
  * again; a change of language does so by itself.
  *
@@ -35,7 +36,7 @@ export const CHOICES = Object.freeze([
   {
     key: 'help', label: mark('Help'), values: HELPS, words: { auto: mark('as needed##help'), always: mark('always##help'), off: mark('none##help') },
     notes: {
-      auto: mark('A lot at first. Then less, unless you are lost.'),
+      auto: mark('Until you can do without.'),
       always: mark('An arrow to him, the whole way.'),
       off: mark('Nobody says anything.'),
     },
@@ -49,9 +50,11 @@ export const CHOICES = Object.freeze([
   },
 ]);
 
+export const choiceWords = (values) => CHOICES.map(({ key, words }) => say(words[values[key]])).join(', ');
+
 export const createChoices = (settings, options) => createForm(settings, CHOICES, options);
 
-export function createForm(settings, lines, { notes = false, remark = () => null } = {}) {
+export function createForm(settings, lines, { notes = false, remark = null } = {}) {
   const list = el('dl', { className: `form choices-form${notes ? ' noted' : ''}` });
   const marks = [];
   for (const { key, label, values, words, notes: meaning = {}, off = () => false } of lines) {
@@ -67,9 +70,9 @@ export function createForm(settings, lines, { notes = false, remark = () => null
       return button;
     });
     const answer = el('dd', {}, el('div', { className: 'options' }, ...buttons));
-    if (notes) {
+    if (notes || remark) {
       const note = el('span', { className: 'note' });
-      marks.push((s) => { note.textContent = remark(key, s[key]) ?? say(meaning[s[key]]); });
+      marks.push((s) => { note.textContent = remark?.(key, s[key]) ?? (notes ? say(meaning[s[key]]) : ''); });
       answer.append(note);
     }
     const question = el('dt');

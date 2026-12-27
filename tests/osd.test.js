@@ -149,7 +149,9 @@ test('long text is cut into lines, whole parts first', () => {
 });
 
 test('a person event becomes a notice', () => {
-  expect(noticeFor({ type: 'spotted', id: 0, line: { ru: 'Птичка.', en: 'Bird.' } })).toEqual({ text: 'HE HEARS YOU', sub: 'Птичка.\nBird.' });
+  expect(noticeFor({ type: 'spotted', id: 0, line: { ru: 'Птичка.', en: 'Bird.' } })).toEqual({ text: '', sub: 'Птичка.\nBird.' });
+  /* The picture shows it: no words of the display's own. */
+  for (const type of ['spotted', 'died', 'dismount']) expect(noticeFor({ type, id: 0, line: null })).toBe(null);
   expect(noticeFor({ type: 'shot', id: 0, line: null })).toEqual({ text: 'TAKING FIRE', sub: '' });
   expect(noticeFor({ type: 'shout', id: 0, line: 'Беги.' })).toEqual({ text: '', sub: 'Беги.' });
   expect(noticeFor({ type: 'shout', id: 0, line: null })).toBe(null);
@@ -159,7 +161,6 @@ test('the display carries every required element', () => {
   const items = osdItems(telemetry({ time: 75, heading: -90 * RAD, armState: 'ready', bird: 2, birds: 3, link: 0.88 }), 321);
   const text = items.map((i) => i.text);
   expect(text).toContain('WORMBUSTERS');
-  expect(text).toContain('BLINK 10 READY');
   expect(text).toContain('BIRD 2/3');
   expect(text).toContain('LINK 88%');
   expect(text).toContain('ACRO');
@@ -172,7 +173,8 @@ test('the display carries every required element', () => {
   expect(text).toContain('THR 45%');
   expect(text).toContain(`${ICON.home} 321M`);
   expect(text).toContain('RAISE THROTTLE TO ARM');
-  expect(osdItems(telemetry(), 0).map((i) => i.text)).toContain('BLINK 10 ARMED');
+  /* Whether the warhead is live nobody asked. */
+  expect(osdItems(telemetry(), 0).map((i) => i.text).join()).not.toMatch(/BLINK|ARMED/);
   expect(osdItems(telemetry({ thermal: true }), 0).map((i) => i.text)).toContain('WHT HOT');
   /* What main.js says of the picture goes before the old yes or no. */
   const says = (extra) => osdItems(telemetry(extra), 0).map((i) => i.text).filter((text) => text === 'WHT HOT' || text === 'NVG');
@@ -212,7 +214,7 @@ function boxes(items, columns) {
   });
 }
 
-test('where he is, only he has words: warnings and the warhead lie over the sky', () => {
+test('where he is, only he has words: warnings lie over the sky', () => {
   for (const mode of ['ANGLE', 'ACRO']) for (const armState of ['wait-low', 'ready', 'armed']) {
     const now = telemetry({ mode, armState, time: 1, source: 'gamepad', device: 'Radio', calibrated: false });
     for (const item of osdItems(now, 0)) if (item.ax === 'c') expect([item.text, item.ay, item.dy < 5]).toEqual([item.text, 't', true]);
@@ -269,7 +271,6 @@ test('assisted flight: the machine\'s own numbers go, and the foot of the pictur
   const text = items.map((i) => i.text);
   expect(text).toContain('ASSIST');
   expect(text).toContain('BIRD 4');
-  expect(text).toContain('BLINK 10 ARMED');
   expect(text.join()).not.toMatch(/THR|INFINITY/i);
   expect(items.filter((i) => i.ax === 'c' && i.ay === 'b')).toEqual([]);
 });
@@ -283,16 +284,6 @@ test('what he shouts keeps out of the half of the picture he is in', () => {
   expect([shoutLowAt(0.3), shoutLowAt(0.8, true), shoutLowAt(0.5, true), shoutLowAt(0.5, false), shoutLowAt(null, true)]).toEqual([true, false, true, false, true]);
 });
 
-test('both at once is one notice for both; the washing machine has its own', () => {
-  const n = createNotices();
-  n.push({ type: 'died', id: 0, line: null }, 1);
-  expect(n.current(1).text).toBe('HE STOPPED');
-  n.push({ type: 'died', id: 1, line: null }, 1);
-  expect(n.current(1).text).toBe('THEY STOPPED');
-  n.clear();
-  n.push({ type: 'stopped' }, 9);
-  expect(n.current(9).text).toBe('IT STOPPED');
-});
 
 /* ---- Help over the picture (src/ui/guideplace.js). ---- */
 

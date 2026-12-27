@@ -9,28 +9,33 @@
 
 import { say, count as counted, term, mark, number } from '../i18n/index.js';
 
-/* Who is out there, by hunt kind: [one man, two men]. */
+/* Who is out there, by hunt kind: [one man, more than one]. */
 const KIND_WORDS = Object.freeze({
   field: [mark('One man, on foot'), mark('Two men, on foot')],
   treeline: [mark('One man, in the trees'), mark('Two men, in the trees')],
   trench: [mark('One man, dug in'), mark('Two men, dug in')],
+  street: [mark('One man, in an empty town'), mark('Two men, in an empty town')],
   moto: [mark('Two men, one motorcycle'), mark('Two men, one motorcycle')],
   van: [mark('Two men, one UAZ van'), mark('Two men, one UAZ van')],
   armour: [mark('Armour, two men on top'), mark('Armour, two men on top')],
+  lorry: [mark('Eighteen men, one open truck'), mark('Eighteen men, one open truck')],
   washer: [mark('One washing machine'), mark('One washing machine')],
 });
 
-export function whoWords(kind, count) {
+/* own: the words of a special (src/mission/specials.js), for a kind that is not
+ * here. */
+export function whoWords(kind, count, own = null) {
+  if (!KIND_WORDS[kind] && own?.who) return say(own.who);
   const words = KIND_WORDS[kind] ?? KIND_WORDS.field;
   return say(words[count === 1 ? 0 : 1]);
 }
 
 /* The same as one word, for the head of the report. */
 const KIND = Object.freeze({
-  field: mark('field##kind of hunt'), treeline: mark('tree line##kind of hunt'), trench: mark('trench##kind of hunt'), moto: mark('motorcycle##kind of hunt'),
-  van: mark('van##kind of hunt'), armour: mark('armour##kind of hunt'), washer: mark('appliance##kind of hunt'),
+  field: mark('field##kind of hunt'), treeline: mark('tree line##kind of hunt'), trench: mark('trench##kind of hunt'), street: mark('town##kind of hunt'), moto: mark('motorcycle##kind of hunt'),
+  van: mark('van##kind of hunt'), armour: mark('armour##kind of hunt'), lorry: mark('truck##kind of hunt'), washer: mark('appliance##kind of hunt'),
 });
-export const kindWord = (kind) => (KIND[kind] ? say(KIND[kind]) : kind);
+export const kindWord = (kind, own = null) => (KIND[kind] ? say(KIND[kind]) : own?.kind ? say(own.kind) : kind);
 
 const NUMBERS = [
   mark('none##of birds'), mark('one##of birds'), mark('two##of birds'), mark('three##of birds'), mark('four##of birds'),
@@ -72,14 +77,33 @@ export function howWords(man) {
   return man.bird ? say(withBird, { n: man.bird }) : say(without);
 }
 
-/* The report's heading. */
-export function headline(result) {
+/* The same for more than two of them: the figures. */
+function crowdHeadline({ dead, held, hurt, all, left }) {
+  if (dead === all) return say('ALL DEAD');
+  if (dead && held) return say('{dead} DEAD, {held} TAKEN', { dead, held });
+  if (dead && hurt) return say('{dead} DEAD, {hurt} HURT', { dead, hurt });
+  if (dead) return say('{n} DEAD', { n: dead });
+  if (held) return say('{n} TAKEN', { n: held });
+  if (hurt) return say('{n} HURT', { n: hurt });
+  return left ? say('YOU LEFT') : say('NOBODY');
+}
+
+/* The report's heading; own as above. */
+export function headline(result, own = null) {
+  const special = result.outcome === 'cleared' ? own?.won : own?.lost;
+  if (special) return say(special);
   if (result.kind === 'washer') return result.outcome === 'cleared' ? say('IT IS DEAD') : say('IT IS STILL THERE');
   const men = result.people ?? [];
   const alone = men.length === 1;
   const count = (fate) => men.filter((m) => m.fate === fate).length;
   const dead = count('dead');
   const held = count('captured');
+  /* Things were asked for: it is about those. */
+  if (result.things && (result.things.out > 0 || dead + held === 0)) {
+    const { out, all } = result.things;
+    return out === 0 ? say('NOTHING BROKEN') : out === all ? say('ALL BROKEN') : say('{n} OF {all} BROKEN', { n: out, all });
+  }
+  if (men.length > 2) return crowdHeadline({ dead, held, hurt: count('wounded'), all: men.length, left: result.outcome === 'abandoned' });
   if (dead === 2) return say('BOTH DEAD');
   if (held === 2) return say('BOTH TAKEN');
   if (dead && held) return say('ONE DEAD, ONE TAKEN');
@@ -100,7 +124,10 @@ export function strikeWords(s) {
   const speed = s.impactSpeed > 0 ? Math.round(s.impactSpeed) : null;
   if (s.kind === 'person') return speed === null ? say('him##what a bird hit') : say('him, {speed} m/s', { speed });
   if (s.kind === 'washer') return speed === null ? say('the door##of the washing machine, what a bird hit') : say('the door, {speed} m/s', { speed });
+  if (s.kind === 'prop') return speed === null ? say(s.where) : say('{where}, {speed} m/s', { where: term(s.where), speed });
   if (s.kind === 'vehicle') {
+    /* What was built round it took that. */
+    if (s.verdict === null && s.things?.length > 0) return speed === null ? say(s.where) : say('{where}, {speed} m/s', { where: term(s.where), speed });
     const what = { where: term(s.where ?? mark('vehicle##what a bird hit')), verdict: term(`${s.verdict ?? 'struck'}##verdict`), speed };
     return speed === null ? say('{where}, {verdict}', what) : say('{where}, {verdict}, {speed} m/s', what);
   }

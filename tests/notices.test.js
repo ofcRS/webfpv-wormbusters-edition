@@ -7,6 +7,7 @@
 
 import { test, expect, afterEach } from 'bun:test';
 import { createNotices, NOTICE_SECONDS, HANDS_SECONDS } from '../src/ui/notices.js';
+import { createVoice, VOICE_SECONDS } from '../src/ui/voice.js';
 import { setLang, setTable } from '../src/i18n/index.js';
 import uk from '../src/i18n/uk.js';
 
@@ -20,10 +21,10 @@ afterEach(() => {
 test('a notice shows for a while and goes', () => {
   const n = createNotices();
   expect(n.current(0)).toBe(null);
-  n.push({ type: 'spotted', id: 0, line: null }, 10);
-  expect(n.current(10).text).toBe('HE HEARS YOU');
+  n.push({ type: 'droneHit', id: 0, line: null }, 10);
+  expect(n.current(10).text).toBe('HE HIT IT');
   expect(n.current(10 + NOTICE_SECONDS + 0.01)).toBe(null);
-  n.push({ type: 'spotted', id: 0, line: null }, 20);
+  n.push({ type: 'droneHit', id: 0, line: null }, 20);
   n.clear();
   expect(n.current(20)).toBe(null);
 });
@@ -46,6 +47,30 @@ test('shouting does not cover shooting, a hit covers everything', () => {
   /* Once the first is over the next one may speak. */
   n.push({ type: 'shout', id: 1, line: line('run') }, 9);
   expect(n.current(9).sub).toContain('run');
+});
+
+test('one voice in eight seconds: the warning comes, the words do not', () => {
+  const voice = createVoice();
+  const n = createNotices(voice);
+  n.push({ type: 'spotted', id: 0, line: line('bird') }, 0);
+  expect(n.current(0)).toEqual({ text: '', sub: expect.stringContaining('bird') });
+  voice.tick(4);
+  n.push({ type: 'shout', id: 1, line: line('run') }, 4);
+  expect(n.current(4)).toBe(null);
+  n.push({ type: 'shot', id: 1, line: line('hold still') }, 4);
+  expect(n.current(4)).toEqual({ text: 'TAKING FIRE', sub: '' });
+  /* His hands are up, and there is nothing to wait for: the keys at once. */
+  n.push({ type: 'surrender', id: 1, line: line('enough') }, 4.1);
+  expect(n.current(5, true).text).toContain('[E] PRISONER');
+  voice.tick(VOICE_SECONDS - 4);
+  n.clear();
+  n.push({ type: 'shout', id: 1, line: line('run') }, 8);
+  expect(n.current(8).sub).toContain('run');
+  /* What was not shown has not taken anybody's turn. */
+  voice.tick(VOICE_SECONDS);
+  n.push({ type: 'droneHit', id: 0, line: null }, 16);
+  n.push({ type: 'shout', id: 1, line: line('away') }, 16.1);
+  expect(voice.take()).toBe(true);
 });
 
 test('hands up stays for as long as he does, and only then', () => {

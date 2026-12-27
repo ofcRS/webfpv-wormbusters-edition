@@ -25,8 +25,16 @@
  *               skipping; the radio unplugged in the air; one switch with three
  *               positions for day, thermal and night; a hunt at night; the hit from a moment before
  *   THE WORDS   another language on the start sheet and in the air
+ *   THE SPECIALS   each of the six picked from the second strip and brought to its
+ *               report: what a click costs, the hit, the counts, the way on, a
+ *               retry, a bird on rubber, the warm one, the report in another
+ *               language, and that nothing of the last sortie is kept
  *
  *   bun run check:browser [screenshot.png]
+ *
+ * PARTS=specials or PARTS=start,words,... runs only those, one after another:
+ * start, words, hunt, again, radio, switches, night, strip, specials. For a
+ * machine that has other things to do; without it all of them run, four at a time.
  *
  * With a file name, a picture of each stage is written beside it:
  * screenshot-briefing.png and so on. CHROME_PATH names the browser;
@@ -45,7 +53,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { generateTerrain } from '../src/world/terrain.js';
 import { placeHunt } from '../src/targets/hunt.js';
-import { openLevel } from '../src/mission/ladder.js';
+import { SPECIALS, openLevel } from '../src/mission/ladder.js';
 import { say, setLang } from '../src/i18n/index.js';
 
 const URL = process.env.GAME_URL || 'http://127.0.0.1:8000/';
@@ -90,6 +98,8 @@ const check = (ok, text) => { if (!ok) problems.push(text); };
 async function newPage(browser) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();
+  /* The radio on the desk of whoever runs this would fly along. */
+  await page.addInitScript(() => { navigator.getGamepads = () => []; });
   page.on('console', (msg) => {
     if (msg.type() === 'error' || msg.type() === 'warning') problems.push(`console ${msg.type()}: ${msg.text()}`);
   });
@@ -121,6 +131,8 @@ function player(page) {
     };
   });
   const button = (name) => page.locator('.screen.open button', { hasText: name }).first();
+  /* What is folded away on the sheet that lies there. */
+  const unfold = (name) => page.locator('.screen.open .fold > summary', { hasText: name }).first().click();
   /* Hold the arrow up until this bird is gone. */
   const straightOn = async () => {
     await page.keyboard.down('ArrowUp');
@@ -157,12 +169,12 @@ function player(page) {
     }
   };
 
-  return { press, wait, onScreen, picture, read, button, straightOn, onward, cleared, order, waste };
+  return { press, wait, onScreen, picture, read, button, unfold, straightOn, onward, cleared, order, waste };
 }
 
 async function playTheStart(browser) {
   const page = await newPage(browser);
-  const { press, wait, onScreen, picture, read, button, straightOn, onward, cleared } = player(page);
+  const { press, wait, onScreen, picture, read, button, unfold, straightOn, onward, cleared } = player(page);
   await page.goto(URL);
   await onScreen('briefing');
   const opened = Date.now();
@@ -265,6 +277,7 @@ async function playTheStart(browser) {
   await onScreen('briefing');
   const real = await read();
   check(!real.air && real.text.includes('LAUNCH'), 'real pace did not come with the next order');
+  await unfold('Flight, help, pace');
   await page.locator('.screen.open .option', { hasText: 'quick' }).click();
   await wait(200);
   check((await read()).air, 'quick pace did not come back');
@@ -425,7 +438,7 @@ const onSwitch = (index, at) => ({ input: 'axis', index, at, momentary: false })
 const SWITCHES = `fpvstrike.switches.v1:${RADIO}`;
 
 async function playWithSwitches(browser) {
-  const { page, axis, push, wait, onScreen, picture, read } = await radioPage(browser, {
+  const { page, axis, push, wait, onScreen, picture, read, unfold } = await radioPage(browser, {
     [SWITCHES]: { go: onButton(GO), giveup: onButton(GIVE_UP), thermal: onSwitch(PICTURES, 0), night: onSwitch(PICTURES, 1) },
   });
   let keys = 0;
@@ -434,6 +447,7 @@ async function playWithSwitches(browser) {
   await page.goto(URL);
   await onScreen('briefing');
   /* The one that is missing, with the mouse and the switch itself. */
+  await unfold('Flight, help, pace');
   const line = page.locator('.screen.open .switch-line button');
   check((await line.textContent()).includes('4'), 'the start sheet does not count the switches');
   await line.click();
@@ -592,7 +606,11 @@ function inLang(code, key, values) {
 async function playTheWords(browser) {
   const page = await newPage(browser);
   const { press, wait, onScreen, picture, read } = player(page);
-  const choose = (name) => page.locator('.screen.open .flags button', { hasText: name }).first().click();
+  /* The one flag in the corner, and then the name. */
+  const choose = async (name) => {
+    await page.locator('.corner .language').click();
+    await page.locator('.languages button', { hasText: name }).click();
+  };
   await page.goto(URL);
   await onScreen('briefing');
   for (const [name, code] of [['Українська', 'uk'], ['Русский', 'ru']]) {
@@ -602,8 +620,13 @@ async function playTheWords(browser) {
     check(sheet.settings.lang === code && sheet.text.includes(inLang(code, 'FLY##the big button')) && !sheet.text.includes('White goods'), `the start sheet in ${code}: ${sheet.text}`);
     check(sheet.screen === 'briefing' && sheet.level === 'whitegoods', 'a flag does more than change the language');
   }
+  /* Escape closes the menu and nothing else; Enter is still the big button. */
+  await page.locator('.corner .language').click();
+  await press('Escape');
+  check(!(await page.locator('.languages').isVisible()), 'Escape does not close the languages');
   await press('Enter');
   await onScreen('flying');
+  check(!(await page.locator('.corner').isVisible()), 'the flag stays in the air');
   await wait(300);
   /* In the air, straight from the pause sheet; the same bird goes on. */
   const bird = (code) => inLang(code, 'BIRD {n}##corner of the display', { n: 1 }).toUpperCase();
@@ -625,6 +648,170 @@ async function playTheWords(browser) {
   await page.reload();
   await onScreen('briefing');
   check((await read()).settings.lang === 'ru', 'the language was not kept');
+}
+
+/* ==== The specials. ==== */
+
+/* Where a bird goes off that has been flown well: in the page, { x, y, z } of the
+ * centre of the charge. */
+const AIM = {
+  /* Into the middle of the bench. */
+  outing: () => { const v = window.game.flight.vehiclePoses[0]; return { x: v.x - 1.2 * v.hx, y: v.y - 1.2 * v.hy, z: v.z + 2.2 }; },
+  /* What is on the truck, and then the gas bottle with the most round it. */
+  removal: () => {
+    const { flight, props } = window.game;
+    const v = flight.vehiclePoses[0];
+    const yard = props.list.filter((p) => p.counts && p.state === 'whole' && p.vehicle === null);
+    if (props.list.some((p) => p.vehicle === 0)) return { x: v.x, y: v.y, z: v.z + 3.4 };
+    const round = (p) => yard.filter((q) => Math.hypot(p.x - q.x, p.y - q.y) < 4).length;
+    const best = yard.reduce((a, b) => (round(b) > round(a) ? b : a));
+    return { x: best.x, y: best.y, z: best.z + 1.4 };
+  },
+  /* By the door. */
+  shed: () => { const v = window.game.flight.vehiclePoses[0]; return { x: v.x - 3.9 * v.hx, y: v.y - 3.9 * v.hy, z: v.z + 1.7 }; },
+  /* The first bird does not know better. */
+  balloons: () => {
+    const { mission, props } = window.game;
+    const { x, y, z } = props.list.find((p) => p.type === (mission.birds.used === 1 ? 'rubbertank' : 'realtank'));
+    return { x, y, z: z + 2.6, falls: true };
+  },
+  roof: () => {
+    const { props, people } = window.game;
+    const flag = props.list.find((p) => p.type === 'flag');
+    if (flag.state === 'whole') return { x: flag.x, y: flag.y + 0.8, z: flag.z + 3 };
+    const man = people.list.find((p) => p.health !== 'dead');
+    return { x: man.x, y: man.y, z: man.z + man.height + 0.4 };
+  },
+  parade: () => { const v = window.game.flight.vehiclePoses[0]; return { x: v.x, y: v.y, z: v.z + 2.1 }; },
+};
+
+async function playTheSpecials(browser) {
+  const page = await newPage(browser);
+  const { press, wait, onScreen, picture, read } = player(page);
+  const seen = {};
+  await page.goto(URL);
+  await onScreen('briefing');
+  const held = () => page.evaluate(() => { const { geometries, textures } = window.game.view.renderer.info.memory; return { geometries, textures }; });
+
+  /* How long the click itself takes, and the longest the page then stands still. */
+  const pickOne = async (i) => {
+    const cost = await page.evaluate(async (n) => {
+      const from = performance.now();
+      document.querySelectorAll('.screen.open .stamp')[n].click();
+      const click = performance.now() - from;
+      let still = 0;
+      let last = performance.now();
+      while (window.game.building) {
+        await new Promise(requestAnimationFrame);
+        still = Math.max(still, performance.now() - last);
+        last = performance.now();
+      }
+      return { click: Math.round(click), still: Math.round(still) };
+    }, i);
+    await onScreen('briefing');
+    await wait(ORDER_MS);
+    return cost;
+  };
+  /* This bird is where it should be, and goes off. */
+  const goOff = async (id) => {
+    const falls = await page.evaluate((aim) => {
+      const { sim, flight } = window.game;
+      const at = (0, eval)(aim)();
+      sim.setPose(at.x, at.y, at.z);
+      sim.rest();
+      if (!at.falls) flight.trigger();
+      return at.falls === true;
+    }, `(${AIM[id]})`);
+    if (falls) await press('KeyX');
+    await page.waitForFunction(() => window.game.screen !== 'flying', null, { timeout: 5000 });
+  };
+  /* Bird after bird until the report, without waiting for the spotter. */
+  const bringDown = async (id, eachStrike = null) => {
+    for (;;) {
+      await wait(250);
+      await goOff(id);
+      await onScreen('spotter');
+      await eachStrike?.(await read());
+      await wait(450);
+      if ((await read()).screen === 'spotter') await press('Enter');
+      await page.waitForFunction(() => ['result', 'flying'].includes(window.game.screen), null, { timeout: 5000 });
+      if ((await read()).screen === 'result') return;
+    }
+  };
+
+  const ids = await page.evaluate(() => [...document.querySelectorAll('.stamp')].length);
+  check(ids === SPECIALS.length, `${ids} specials on the strip, not ${SPECIALS.length}`);
+  let first = null;
+  for (const [i, special] of SPECIALS.entries()) {
+    const { id } = special;
+    const cost = await pickOne(i);
+    const order = await read();
+    await picture(`special-${id}`);
+    check(order.level === id && order.text.includes(special.words.title), `${id}: the strip gave ${order.level}: ${order.text}`);
+    check(cost.click < 150, `${id}: a click held the page up for ${cost.click} ms`);
+    first ??= await held();
+    await press('Enter');
+    await onScreen('flying');
+    await wait(200);
+    if (id === 'balloons') {
+      await press('KeyT');
+      await wait(200);
+      const warm = await read();
+      await picture('special-balloons-warm');
+      check(warm.thermal && warm.osd.includes('WHT HOT'), 'the tanks have no thermal picture');
+      await press('KeyT');
+    }
+    const duds = [];
+    await bringDown(id, async ({ strike }) => {
+      duds.push(strike.dud);
+      if (duds.length === 1) await picture(`special-${id}-hit`);
+    });
+    if (id === 'balloons') check(duds.join() === 'true,false', `a bird on rubber, then one on iron: ${duds}`);
+    await wait(REPORT_MS);
+    const report = await read();
+    await picture(`special-${id}-report`);
+    const { out, birds, things, men } = await page.evaluate(() => {
+      const { result, birds: b } = window.game.mission;
+      return { out: result.out ?? null, birds: b.used, things: result.things ?? null, men: result.people.map((p) => p.fate) };
+    });
+    check(report.outcome === 'cleared' && report.text.includes(special.words.won), `${id}: ${report.outcome} after ${birds} birds: ${JSON.stringify(report.strike)}`);
+    if (things) {
+      const sum = (what) => things.kinds.reduce((n, kind) => n + kind[what], 0);
+      check(sum('out') === things.out && sum('all') === things.all && things.out >= things.enough, `${id}: the inventory does not add up: ${JSON.stringify(things)}`);
+    }
+    if (out !== null) check(out === men.filter((fate) => fate !== 'escaped').length, `${id}: ${out} in the heading, ${men} on the roll`);
+    check(report.buttons[0].startsWith('NEXT') && report.buttons[1].startsWith('RETRY'), `${id}: no way on: ${report.buttons}`);
+    seen[id] = { birds, ...cost };
+
+    if (id === 'removal') {
+      /* The same one again: in the air at once, and everything is back. */
+      await press('KeyR');
+      await onScreen('flying');
+      const again = await page.evaluate(() => ({ level: window.game.level.id, used: window.game.mission.birds.used, broken: window.game.props.list.filter((p) => p.state !== 'whole').length }));
+      check(again.level === id && again.used === 1 && again.broken === 0, `a retry of ${id}: ${JSON.stringify(again)}`);
+      await press('Escape');
+      await onScreen('paused');
+      await page.locator('.screen.open button', { hasText: 'ANOTHER SORTIE' }).first().click();
+    } else {
+      if (id === 'outing') {
+        await page.locator('.corner .language').click();
+        await page.locator('.languages button', { hasText: 'Українська' }).click();
+        const uk = await read();
+        check(uk.text.includes(inLang('uk', special.words.won)) && !uk.text.includes(special.words.won), `the report in Ukrainian: ${uk.text}`);
+        await page.evaluate(() => window.game.settings.set({ lang: 'en' }));
+      }
+      await press('Enter');
+      const next = SPECIALS[i + 1];
+      if (next) await page.waitForFunction((want) => window.game.level.id === want, next.id, { timeout: 20000 });
+    }
+    await onScreen('briefing');
+    await wait(ORDER_MS);
+  }
+  /* The first of them again: nothing of the others is left. */
+  await pickOne(0);
+  const last = await held();
+  check(last.geometries <= first.geometries + 6 && last.textures <= first.textures + 2, `six specials left something behind: ${JSON.stringify({ first, last })}`);
+  return seen;
 }
 
 /* ==== The hunt, at real pace. ==== */
@@ -664,6 +851,25 @@ async function playTheHunt(browser) {
     sim.setPose(p.x, p.y, p.z + p.height + h);
     sim.rest();
   }, [id, up]);
+  /* Flown at his face, level, so that the last picture is one of him: whoever
+   * is dropped on from above is under the lens and has none. */
+  const flyAt = (id) => page.evaluate((i) => new Promise((done) => {
+    const { sim, people } = window.game;
+    const p = people.list[i];
+    const [c, s] = [Math.cos(p.heading), Math.sin(p.heading)];
+    const yaw = (p.heading + Math.PI) / 2;
+    let left = 12;
+    let last = performance.now();
+    const step = (now) => {
+      if (window.game.screen !== 'flying') { done(); return; }
+      left -= 15 * Math.min(0.05, (now - last) / 1000);
+      last = now;
+      sim.setPose(p.x + left * c, p.y + left * s, p.z + p.height - 0.4 + 0.2 * left, Math.cos(yaw), 0, 0, Math.sin(yaw));
+      sim.rest();
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }), id);
   const strikeWords = (r) => JSON.stringify({ strike: r.strike, men: r.men });
 
   /* ---- The order. ---- */
@@ -688,7 +894,7 @@ async function playTheHunt(browser) {
   await wait(400);
   const parked = await read();
   check(parked.altitude < 0.05 && parked.armState === 'ready', 'the parked drone is not parked and ready');
-  check(/WORMBUSTERS/.test(parked.osd) && /BIRD 1\/3/.test(parked.osd) && /BLINK 10 READY/.test(parked.osd), `the display is wrong: ${parked.osd}`);
+  check(/WORMBUSTERS/.test(parked.osd) && /BIRD 1\/3/.test(parked.osd) && !/BLINK|READY/.test(parked.osd), `the display is wrong: ${parked.osd}`);
   await page.keyboard.down('KeyW');
   await wait(1300);
   await page.keyboard.up('KeyW');
@@ -699,7 +905,7 @@ async function playTheHunt(browser) {
   const flying = await read();
   await picture('flying');
   check(flying.altitude > 2 && flying.speed > 1 && flying.armState === 'armed', `the drone did not climb and move: ${flying.altitude} m, ${flying.speed} m/s`);
-  check(/ARMED/.test(flying.osd) && flying.link > 0.9, 'not armed on the display, or a weak link at the launch point');
+  check(!/ARMED/.test(flying.osd) && flying.link > 0.9, 'the display talks of the warhead, or a weak link at the launch point');
 
   /* ---- Thermal, pause, calibration. ---- */
   await press('KeyT');
@@ -717,6 +923,7 @@ async function playTheHunt(browser) {
   const still = await read();
   check(paused.screen === 'paused' && paused.mode === 'ANGLE', 'Esc did not pause or M did not switch to Angle');
   check(still.time === paused.time && still.men[0].x === paused.men[0].x, 'the world went on while paused');
+  await page.locator('.pause-sheet .fold > summary', { hasText: 'Picture and sticks' }).click();
   await page.getByText('Calibrate sticks').first().click();
   await wait(100);
   const calibrating = await read();
@@ -734,13 +941,14 @@ async function playTheHunt(browser) {
   await page.keyboard.down('KeyX');
   await wait(60);
   await page.keyboard.up('KeyX');
-  await dropOn(0, 2);
+  await flyAt(0);
   await onScreen('impact');
   const impactAt = Date.now();
+  check(await page.evaluate(() => window.game.frozen && Boolean(window.game.mission.lastStrike.casualties[0].still)), 'the last picture of him is not held, or not kept');
   await picture('impact');
   await onScreen('spotter');
   const staticMs = Date.now() - impactAt;
-  check(staticMs > 700 && staticMs < 2500, `the static held ${staticMs} ms, not about a second`);
+  check(staticMs > 1500 && staticMs < 3500, `the last picture and the static held ${staticMs} ms, not about two seconds`);
   await wait(1800);
   const spotter = await read();
   await picture('spotter');
@@ -771,15 +979,18 @@ async function playTheHunt(browser) {
   await wait(400);
   const report = await read();
   await picture('result');
-  const photos = await page.evaluate(() => [...document.querySelectorAll('.screen.open .photo img')].map((i) => i.naturalWidth));
+  const photos = await page.evaluate(() => [...document.querySelectorAll('.screen.open .photo img')].filter((i) => i.checkVisibility()).map((i) => i.naturalWidth));
   check(report.strike.kind === 'trigger' && report.result.outcome === 'cleared', `the trigger did not end it: ${strikeWords(report)}`);
   check(report.result.people.length === 2 && report.result.people.every((m) => m.fate === 'dead' && report.text.includes(m.file.name)), 'the report has no file on each man');
-  check(photos.length === 2 && photos.every((w) => w > 100), `pocket photographs did not load: ${photos}`);
+  check(photos.length === 4 && photos.every((w) => w > 100), `the portraits and what they had on them did not load: ${photos}`);
+  await wait(REPORT_MS);
+  await press('KeyO');
+  await wait(300);
+  check((await page.locator('.files .inside').first().isVisible()) && (await read()).screen === 'result', 'O does not open the files');
   check(report.result.flightTime > 1 && report.result.distance > 1 && report.result.birdsUsed === 2, 'the report has no flight time or distance');
   check(report.text.includes('RETRY') && report.osd === '', 'the report has no retry, or the display shows behind it');
 
   /* ---- Retry: the same seed, everyone where he was. ---- */
-  await wait(REPORT_MS);
   await press('KeyR');
   await onScreen('briefing');
   await wait(ORDER_MS);
@@ -852,7 +1063,7 @@ async function playTheHunt(browser) {
     const { sim, flight } = window.game;
     const p = flight.vehiclePoses[0];
     /* A low drop with a lead for the fall, so it cannot drive out from under. */
-    const lead = p.speed * 0.28;
+    const lead = p.speed * 0.4;
     sim.setPose(p.x + lead * p.hx, p.y + lead * p.hy, p.z + 2.2);
     sim.rest();
   });
@@ -861,6 +1072,12 @@ async function playTheHunt(browser) {
   const moto = await read();
   await picture('motorcycle');
   check(moto.strike.kind === 'vehicle' && moto.strike.where && moto.strike.verdict, `the drop did not strike the motorcycle: ${strikeWords(moto)}`);
+  const rolled = await page.evaluate(() => {
+    const { flight, mission } = window.game;
+    const p = flight.vehiclePoses[0];
+    return Math.hypot(p.x - mission.focus.x, p.y - mission.focus.y);
+  });
+  check(rolled > 3, `the motorcycle stopped dead where it was hit: ${rolled.toFixed(1)} m`);
 
   return {
     seeds: { pair: PAIR, meek: MEEK }, staticMs, flying: { altitude: flying.altitude, speed: flying.speed, link: flying.link },
@@ -880,14 +1097,22 @@ async function timed(name, part) {
   took[name] = Math.round((Date.now() - from) / 1000);
   return seen;
 }
+const PLAYS = {
+  start: playTheStart, words: playTheWords, hunt: playTheHunt, again: playItAgain, radio: playWithARadio,
+  switches: playWithSwitches, night: playAtNight, strip: playTheStrip, specials: playTheSpecials,
+};
+/* Four pages at a time, each with some of the parts one after another. */
+const PAGES = [['start', 'words'], ['hunt'], ['again', 'specials'], ['radio', 'switches', 'night', 'strip']];
+const asked = process.env.PARTS?.split(',') ?? null;
+const unknown = asked?.filter((name) => !PLAYS[name]) ?? [];
 try {
-  const [start, hunt] = await Promise.all([
-    timed('start', playTheStart).then(async (seen) => { await timed('words', playTheWords); return seen; }),
-    timed('hunt', playTheHunt),
-    timed('again', playItAgain),
-    timed('radio', playWithARadio).then(() => timed('switches', playWithSwitches)).then(() => timed('night', playAtNight)).then(() => timed('strip', playTheStrip)),
-  ]);
-  console.log({ milliseconds: start, ...hunt, took, seconds: Math.round((Date.now() - began) / 1000) });
+  if (unknown.length > 0) throw new Error(`no such part: ${unknown}. There are ${Object.keys(PLAYS)}`);
+  const seen = {};
+  await Promise.all((asked ? [asked] : PAGES).map(async (names) => {
+    for (const name of names) seen[name] = await timed(name, PLAYS[name]);
+  }));
+  const { start, hunt, specials } = seen;
+  console.log({ ...(start && { milliseconds: start }), ...hunt, ...(specials && { specials }), took, seconds: Math.round((Date.now() - began) / 1000) });
 } catch (err) {
   problems.push(err.stack);
 } finally {

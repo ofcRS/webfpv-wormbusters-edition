@@ -3,7 +3,7 @@
  * clock of its own, no Math.random(): it only sees the events it is handed,
  * and what they do to the men it does through `people`.
  *
- *   createMission({ seed, terrain, hunt, people, words, pace, level }) -> {
+ *   createMission({ seed, terrain, hunt, people, props, words, pace, level, page }) -> {
  *     state,        'briefing' | 'flying' | 'impact' | 'spotter' | 'next' |
  *                   'result'
  *     launch,       { x, y, yaw } where every bird is parked, physics frame.
@@ -21,16 +21,22 @@
  *                   whether it is gone: { type, x, y, z, heading, destroyed }.
  *                   heading is its own here: the door faces the launch point,
  *                   or nearly, so that it can be told what it is
+ *     tally,        null, or { out, enough }: for a hunt that asks for a number of
+ *                   them, how many it has by now. Things before men where it
+ *                   asks for both; out is never more than enough
+ *     asksForThings,   the tally is of things
  *     focus,        { x, y, z } the last detonation, for the spotter camera,
  *                   or null
  *     lastStrike,   how the last bird ended (buildStrike below), or null
  *     result,       null until 'result' (buildResult below)
  *     dispatch(event) -> state
  *   }
- * hunt is placeHunt's, people createPeople's. words is dossier.js
+ * hunt is placeHunt's, people createPeople's, props createProps's or null. words is dossier.js
  * ({ makeFile, closing, intelLine }); tests hand in their own. level is a
  * sortie of ladder.js, or null: three birds and the seed's own hunt. pace is
- * 'real' (without it) or 'quick'.
+ * 'real' (without it) or 'quick'. page is what the player has read already
+ * (deck.page() of deck.js), for the lines of the report; it goes into the result
+ * as it is, and without it the seed alone chooses them.
  *
  * Events:
  *   { type: 'launch' }       the next bird goes up: from 'briefing' and 'next'
@@ -39,6 +45,8 @@
  *                            briefing. time is seconds of unpaused game time;
  *                            telemetry matters only while 'flying'
  *   { type: 'contact', ... } from src/sim/flight.js, see there
+ *   { type: 'heard', event } something a man did (people.takeEvents), whatever
+ *                            the state: only the report wants to know
  *   { type: 'capture', id }  the player accepts his surrender
  *   { type: 'abandon' }      from 'flying' the bird is lost, on to 'next' or
  *                            'result'; from 'next' the hunt is over
@@ -53,13 +61,20 @@
  * 'next' if anyone is left and a bird is, else 'result'. The hunt is over
  * when every man is dead or captured: a wounded man counts as alive until he
  * has bled out, and if the last one does so while a bird is waiting or in the
- * air, that ends it too.
+ * air, that ends it too. A crowd is different: where the hunt has an `enough`
+ * it is over once so many are dead, captured or wounded, and nobody has to
+ * look for the last three.
+ *
+ * THINGS. A hunt may ask for things as well, or instead (src/targets/goal.js):
+ * one that is broken or thrown is out of it.
  *
  * QUICK PACE has no 'next': 'spotter' goes to 'flying' by itself, and the
  * bird is already counted. QUICK_SECONDS holds its waits: the static, the
- * spotter's view after a hit on somebody and after a miss. A bird given up
+ * spotter's view after a hit on somebody, after one on a vehicle, which
+ * takes its time to stop, and after a miss. A bird given up
  * goes through the static alone, so that the state always changes between
- * two birds; whoever sees 'flying' come has to spawn mission.launch.
+ * two birds; a thing worth a look of its own (strike.encore) keeps it there until
+ * that has come down and been seen. Whoever sees 'flying' come has to spawn mission.launch.
  * There is an end to the sky: a bird that stays higher or further out than
  * STRAYED is lost, as if given up. In real pace it flies on for ever.
  *
@@ -76,15 +91,19 @@
  */
 
 import { planMission, nextLaunch } from './plan.js';
+import { floorAt } from '../world/deck.js';
 import { WASHER_RADIUS } from './blast.js';
 import { WASHER_SIZE } from '../targets/hunt.js';
+import { PROP_TYPES, encoreOf, quietAfter, rainsUntil } from '../targets/props.js';
+import { tally, leftOf, countsHurt } from '../targets/goal.js';
 import { describeHit } from './hitlocation.js';
+import { createFacts, countStrikes, didSomething } from './facts.js';
 import * as dossier from './dossier.js';
 
 export const BIRDS = 3;
 export const IMPACT_SECONDS = 1.0;
 export const SPOTTER_SECONDS = 6.0;
-export const QUICK_SECONDS = Object.freeze({ impact: 0.25, hit: 2.5, miss: 0.9 });
+export const QUICK_SECONDS = Object.freeze({ impact: 0.25, hit: 2.5, wreck: 3.6, miss: 0.9, encore: 1.7 });
 /* The hit, shown again: from `lead` seconds before it, the last `slow` of
  * them at `rate` of their speed. Shorter than `least` is not worth showing. */
 export const REPLAY = Object.freeze({ lead: 1.2, slow: 0.4, rate: 0.5, least: 0.3 });
@@ -97,10 +116,27 @@ export const STRAYED = Object.freeze({ up: 150, out: 100, seconds: 3 });
  * as it started and at least so much further. */
 const ASTRAY = Object.freeze({ up: 80, times: 2, more: 100 });
 
+/* Things that are still in the air are waited for, and looked at. Seconds. */
+const LAST_DOWN = Object.freeze({ more: 0.7, most: 5 });
+
 /* A box seen square on is a square: turn the washing machine this far. */
 const DOOR_ASIDE = 0.45;
 
 const SCENERY = new Set(['ground', 'tree', 'house']);
+
+/* [prop] -> how many of each type, in the order they come in. Two of one name,
+ * rolled up and laid out, are one. */
+function kindsOf(list) {
+  const kinds = new Map();
+  for (const { type, state } of list) {
+    const name = PROP_TYPES[type]?.name ?? type;
+    if (!kinds.has(name)) kinds.set(name, { type, out: 0, all: 0 });
+    const kind = kinds.get(name);
+    kind.all += 1;
+    if (state !== 'whole') kind.out += 1;
+  }
+  return [...kinds.values()];
+}
 
 /* From a point to the nearest part of the washing machine, metres. */
 function toWasher({ x, y, z }, pos) {
@@ -108,7 +144,7 @@ function toWasher({ x, y, z }, pos) {
   return Math.hypot(flat, Math.max(0, z - pos.z, pos.z - z - WASHER_SIZE.height));
 }
 
-export function createMission({ seed, terrain, hunt, people, words = dossier, pace = 'real', level = null }) {
+export function createMission({ seed, terrain, hunt, people, props = null, words = dossier, pace = 'real', level = null, page = null }) {
   const plan = planMission({ seed, terrain, hunt, pace, level });
   const quick = pace === 'quick';
   const total = level?.birds ?? BIRDS;
@@ -123,6 +159,8 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
   let distance = 0;
   let abandoned = false;
   const strikes = [];
+  const facts = createFacts(people);
+  let now = 0;              // game time at the latest frame
   /* Which bird did it to him: person id -> bird number. */
   const doneBy = new Map();
   /* This bird's. */
@@ -139,7 +177,8 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
   }
 
   const atLarge = (p) => p.health !== 'dead' && !p.captured;
-  const over = () => (target ? target.destroyed : !people.list.some(atLarge));
+  const counts = () => tally({ hunt, people, props });
+  const over = () => (target ? target.destroyed : counts().done);
 
   function enter(state) {
     mission.state = state;
@@ -164,38 +203,44 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
   }
 
   /* Metres from a point to the nearest man still at large, or to what is
-   * there instead of one; or null. */
+   * there instead of one, or asked for as well; or null. */
   function nearest(pos) {
     let best = target && !target.destroyed ? toWasher(target, pos) : null;
-    for (const p of people.list) {
-      if (!atLarge(p)) continue;
-      const d = Math.hypot(p.x - pos.x, p.y - pos.y, p.z + p.height / 2 - pos.z);
+    for (const p of [...people.list.filter(atLarge), ...leftOf({ hunt, people, props }).filter((q) => q.size)]) {
+      const d = Math.hypot(p.x - pos.x, p.y - pos.y, p.z + (p.height ?? p.size[2]) / 2 - pos.z);
       if (best === null || d < best) best = d;
     }
     return best;
   }
 
-  /* Did it do anything to anybody, or to the thing? */
-  const struck = ({ casualties, verdict }) => casualties.some((c) => c.after !== c.before) || verdict !== null;
-
   /* A bird that has flown for less than that has less to show. */
   function replayOf(strike, flown) {
     const lead = Math.min(REPLAY.lead, flown);
-    return lead >= REPLAY.least && (!quick || struck(strike)) ? { lead, seconds: replaySeconds(lead) } : null;
+    return lead >= REPLAY.least && (!quick || didSomething(strike)) ? { lead, seconds: replaySeconds(lead) } : null;
   }
 
   /*
    * One bird's end:
    *   bird          1, 2, 3
    *   kind          'person' | 'vehicle' | 'ground' | 'tree' | 'house' |
-   *                 'washer' | 'trigger' | 'shot' | 'left' (abandoned) |
+   *                 'washer' | 'prop' | 'trigger' | 'shot' | 'left' (abandoned) |
    *                 'strayed' (too high or too far out)
    *   impactSpeed   m/s; relative to what it struck
    *   casualties    what people.wreck and people.blast returned: everyone
    *                 near enough to notice, unhurt ones with after 'ok'
    *   where, verdict   vehicle: the place struck and the damage; the
    *                 washing machine, when this one did it: its name and
-   *                 'destroyed'; else null
+   *                 'destroyed'; a thing: its name, and null; else null
+   *   wrecks        [{ slot, verdict }]: every vehicle this bird left the
+   *                 worse for it, struck or only near enough
+   *   things        what props.wreck and props.blast returned: every thing it
+   *                 broke or threw
+   *   encore        null, or encoreOf(things): what the spotter looks at last
+   *   rains         seconds that things are high up in the air after it
+ *   spared        null, or the slot of the vehicle that would have had it, but for
+ *                 what is built round it (`shields` in props.js)
+ *   dud           true: it struck something full of air (`soft` in props.js),
+ *                 and the warhead did not go off. Nobody is hurt by that
    *   cause         'ground' | 'tree' | 'house' when it struck that, else null
    *   nearest       metres to the nearest man at large just before it went
    *                 off, or null when there was none
@@ -205,25 +250,56 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
   function buildStrike(contact, without) {
     const strike = {
       bird: mission.birds.used, kind: contact?.kind ?? without, impactSpeed: contact?.speed ?? 0,
-      casualties: [], where: null, verdict: null,
-      cause: contact && SCENERY.has(contact.kind) ? contact.kind : null, nearest: null, replay: null,
+      casualties: [], where: null, verdict: null, wrecks: [], things: [], encore: null, rains: 0,
+      cause: contact && SCENERY.has(contact.kind) ? contact.kind : null, nearest: null, replay: null, dud: false, spared: null,
     };
     const pos = contact?.pos ?? lastPos;
     if (pos) strike.nearest = nearest(pos);
     if (!contact || contact.kind === 'shot') return strike;
-    if (contact.kind === 'vehicle') {
-      const hit = describeHit(hunt.vehicles[contact.vehicle], contact.local);
-      strike.where = hit.where;
-      strike.verdict = hit.verdict;
-      strike.casualties.push(...people.wreck(contact.vehicle, hit.verdict, contact.point ?? pos));
+    if (contact.kind === 'prop' && PROP_TYPES[props.list[contact.prop].type].soft) {
+      strike.dud = true;
+      strike.where = PROP_TYPES[props.list[contact.prop].type].name;
+      strike.things.push(...props.bump(contact.prop, pos));
+      strike.encore = encoreOf(strike.things);
+      strike.replay = replayOf(strike, contact.time);
+      return strike;
     }
+    const were = (people.vehicles ?? []).map((v) => v.verdict);
+    /* What is built round a vehicle takes it, or has a gap there. */
+    const sheltered = new Set();
+    hunt.vehicles.forEach((vehicle, slot) => {
+      const own = contact.kind === 'vehicle' && contact.vehicle === slot;
+      const round = props?.shelter?.(slot, pos, own ? contact.local : null) ?? null;
+      if (round !== null && round.thing !== null) {
+        sheltered.add(slot);
+        strike.spared = own || round.near ? slot : strike.spared;
+        if (own) strike.where = PROP_TYPES[props.list[round.thing].type].name;
+      } else if (own || round?.near) {
+        const hit = describeHit(vehicle, round?.local ?? contact.local);
+        strike.where = hit.where;
+        strike.verdict = hit.verdict;
+        strike.casualties.push(...people.wreck(slot, hit.verdict, contact.point ?? pos));
+      }
+    });
     if (target && !target.destroyed && (contact.kind === 'washer' || strike.nearest <= WASHER_RADIUS)) {
       target.destroyed = true;
       strike.where = 'the washing machine';
       strike.verdict = 'destroyed';
     }
-    strike.casualties.push(...people.blast(pos, { direct: contact.kind === 'person' ? contact.person : null }));
-    for (const c of strike.casualties) if (c.after !== c.before) doneBy.set(c.id, strike.bird);
+    strike.casualties.push(...people.blast(pos, { direct: contact.kind === 'person' ? contact.person : null, sheltered }));
+    (people.vehicles ?? []).forEach((v, slot) => {
+      if (v.verdict === were[slot]) return;
+      strike.wrecks.push({ slot, verdict: v.verdict });
+      if (props) strike.things.push(...props.wreck(slot, v.verdict, pos));
+    });
+    if (contact.kind === 'prop') strike.where = PROP_TYPES[props.list[contact.prop].type].name;
+    if (props) strike.things.push(...props.blast(pos, { direct: contact.kind === 'prop' ? contact.prop : null }));
+    for (const c of strike.casualties) {
+      if (c.after !== c.before) doneBy.set(c.id, strike.bird);
+      facts.hear({ type: 'blast', id: c.id }, now);
+    }
+    strike.encore = encoreOf(strike.things);
+    strike.rains = rainsUntil(strike.things);
     strike.replay = replayOf(strike, contact.time);
     return strike;
   }
@@ -234,7 +310,7 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     if (contact) {
       track(contact.pos);
       /* A bird that was shot down falls. */
-      const down = contact.kind === 'shot' ? terrain.heightAt(contact.pos.x, contact.pos.y) : contact.pos.z;
+      const down = contact.kind === 'shot' ? floorAt(terrain, contact.pos.x, contact.pos.y) : contact.pos.z;
       mission.focus = { x: contact.pos.x, y: contact.pos.y, z: down };
     }
     mission.lastStrike = buildStrike(contact, without);
@@ -245,7 +321,9 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     if (over() || mission.birds.left <= 0) return enter('result');
     if (!quick) return enter('next');
     /* The washing machine is where it was, and so is the way to it. */
-    mission.launch = nextLaunch({ seed, terrain, people, from: lastPos, bird: mission.birds.used + 1, level }) ?? plan.launch;
+    const left = leftOf({ hunt, people, props });
+    const first = level?.first === 'vehicle' ? left.filter((q) => q.vehicle !== null) : [];
+    mission.launch = level?.launch.same ? plan.launch : nextLaunch({ seed, terrain, left: first.length > 0 ? first : left, vehicles: hunt.vehicles, from: lastPos, bird: mission.birds.used + 1, level }) ?? plan.launch;
     return launch();
   }
 
@@ -253,13 +331,21 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     if (state === 'impact') return quick ? QUICK_SECONDS.impact : IMPACT_SECONDS;
     const before = mission.lastStrike.replay?.seconds ?? 0;
     if (!quick) return before + SPOTTER_SECONDS;
-    return before + (struck(mission.lastStrike) ? QUICK_SECONDS.hit : QUICK_SECONDS.miss);
+    const { lastStrike } = mission;
+    const wrecked = lastStrike.wrecks.some((w) => w.verdict !== 'damaged');
+    const after = wrecked ? QUICK_SECONDS.wreck : didSomething(lastStrike) ? QUICK_SECONDS.hit : QUICK_SECONDS.miss;
+    /* Not before the last of it has come down. */
+    const { things, encore } = lastStrike;
+    const down = things.length > 0 ? Math.min(LAST_DOWN.most, quietAfter(things) + LAST_DOWN.more) : 0;
+    return before + Math.max(after, down, encore ? encore.after + (encore.stays ?? QUICK_SECONDS.encore) : 0);
   }
 
   /*
    *   outcome      'cleared'    every man dead or captured, or the washing
-   *                             machine destroyed
-   *                'partial'    somebody dead, captured or wounded
+   *                             machine destroyed; or as many of the men and
+   *                             things as the hunt asks for
+   *                'partial'    somebody dead, captured or wounded, or something
+   *                             that was asked for broken
    *                'abandoned'  nobody touched, and the player walked away
    *                'nothing'    nobody touched
    *   kind, vehicle (its type, or null), birdsUsed, birdsTotal, flightTime
@@ -268,9 +354,18 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
    *                fate 'dead' | 'wounded' | 'captured' | 'escaped'; how
    *                'direct' | 'blast' | 'vehicle' | 'bled' | null; bird the
    *                one that did it, also to a man who bled out later
+   *   enough, out  only for a hunt that asks for a number of them: how many
+   *                it asked for, and how many are dead, captured or wounded
+   *   things       only where it asks for things: { out, enough, all, kinds:
+   *                [{ type, out, all }] }, those that count, by type
+   *   machines     only where it asks for vehicles, and has had one or nobody
+   *                at all: { out, kinds }, the same of those
+   *   sortie       level.id, or null
    *   target       only for a hunt with nobody in it, people then being []:
    *                { type, destroyed }
    *   strikes      one per bird, in order
+   *   facts        { men: { [id]: about(id) }, ...countStrikes() }: facts.js
+   *   page         as it was handed in
    *   ledger, line from words.closing
    */
   function buildResult() {
@@ -280,15 +375,23 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
       surrendered: p.surrendered,
       how: p.how,
       bird: doneBy.get(p.id) ?? null,
-      file: words.makeFile(seed, p.id),
+      file: words.makeFile(seed, p.id, page),
     }));
     let outcome = 'nothing';
     if (over()) outcome = 'cleared';
-    else if (men.some((m) => m.fate !== 'escaped')) outcome = 'partial';
+    else if (men.some((m) => m.fate !== 'escaped') || counts().things?.out > 0) outcome = 'partial';
     else if (abandoned) outcome = 'abandoned';
-    const result = { outcome, kind: hunt.kind, vehicle: hunt.vehicles[0]?.type ?? null, birdsUsed: mission.birds.used, birdsTotal: total, flightTime, distance, people: men, strikes };
+    const result = { outcome, kind: hunt.kind, vehicle: hunt.vehicles[0]?.type ?? null, birdsUsed: mission.birds.used, birdsTotal: total, flightTime, distance, people: men, strikes, page, sortie: level?.id ?? null };
+    result.facts = { men: Object.fromEntries(men.map((m) => [m.id, facts.about(m.id)])), ...countStrikes(strikes, distance, flightTime) };
+    if (hunt.enough !== undefined) Object.assign(result, { enough: hunt.enough, out: counts().men?.out ?? 0 });
+    if (counts().things) result.things = { ...counts().things, kinds: kindsOf(props.list.filter((p) => p.counts)) };
+    const { vehicles } = counts();
+    if (vehicles && (vehicles.out > 0 || outcome === 'nothing' || outcome === 'abandoned')) {
+      const { out } = vehicles;
+      result.machines = { out, kinds: kindsOf(hunt.vehicles.map(({ type }, slot) => ({ type, state: people.vehicles[slot].verdict ?? 'whole' }))) };
+    }
     if (target) result.target = { type: target.type, destroyed: target.destroyed };
-    const { ledger, line } = words.closing(result, seed);
+    const { ledger, line } = words.closing(result, seed, page);
     return { ...result, ledger, line };
   }
 
@@ -316,6 +419,8 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
   function onFrame({ time, telemetry }) {
     const { state } = mission;
     stateSince ??= time;
+    now = time;
+    facts.frame(time);
     if (state === 'flying') {
       if (telemetry) {
         if (armTime === null && telemetry.armed) armTime = telemetry.time;
@@ -341,10 +446,19 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
     state: 'briefing',
     launch: plan.launch,
     targetArea: plan.targetArea,
-    brief: { ...plan.brief, intel: level?.order ?? words.intelLine(hunt.kind, hunt.people.length, seed, hunt.vehicles[0]?.type ?? null) },
+    brief: { ...plan.brief, intel: level?.order ?? words.intelLine(hunt.kind, hunt.people.length, seed, hunt.vehicles[0]?.type ?? null, page) },
     birds: { total, used: 0, left: total },
     astray: false,
     target,
+    get tally() {
+      const { men, things, done } = counts();
+      const n = things ?? (countsHurt(hunt) ? men : null);
+      /* It was settled in another way: nobody asks for that number any more. */
+      if (done && n && n.out < n.enough) return null;
+      /* One of one is no score. */
+      return n && !target && n.enough > 1 ? { out: Math.min(n.out, n.enough), enough: n.enough } : null;
+    },
+    asksForThings: hunt.goal?.things !== undefined,
     focus: null,
     lastStrike: null,
     result: null,
@@ -353,6 +467,8 @@ export function createMission({ seed, terrain, hunt, people, words = dossier, pa
       const { state } = mission;
       if (event.type === 'frame') {
         onFrame(event);
+      } else if (event.type === 'heard') {
+        facts.hear(event.event, now);
       } else if (event.type === 'launch') {
         if (state === 'briefing' || state === 'next') launch();
       } else if (event.type === 'contact') {

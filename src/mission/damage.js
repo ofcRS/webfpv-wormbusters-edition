@@ -20,14 +20,15 @@
  * RPG round. That goes through anything on a truck or a carrier, and through
  * a tank's roof, engine deck and rear, but not its frontal armour, and a
  * hit low on the side only takes a track or a wheel off. A motorcycle or a
- * van is not armour at all.
+ * van is not armour at all, and a tank of the thirties was built against
+ * rifles.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
 import { VEHICLE_LAYOUT } from '../targets/layout.js';
 
-const { truck, apc, tank, moto, van } = VEHICLE_LAYOUT;
+const { truck, apc, tank, moto, van, oldtank, shed } = VEHICLE_LAYOUT;
 const ANY = [-Infinity, Infinity];
 const turretFront = tank.turretAlong + tank.turretHalfLength;
 const turretRear = tank.turretAlong - tank.turretHalfLength;
@@ -70,6 +71,27 @@ export const DAMAGE_RULES = Object.freeze({
     { face: 'side', along: [-Infinity, tank.engineFront], where: 'engine compartment, {side} side', verdict: 'destroyed' },
     { face: 'side', along: [turretRear, turretFront], up: [tank.deck, Infinity], where: 'turret, {side} side', verdict: 'damaged' },
     { face: 'side', where: 'side armour, {side} side', verdict: 'disabled' },
+    { face: 'bottom', where: 'tracks', verdict: 'disabled' },
+  ],
+  oldtank: [
+    { face: 'top', along: [oldtank.turretAlong - oldtank.turretRadius, oldtank.turretAlong + oldtank.turretRadius], where: 'turret roof', verdict: 'destroyed' },
+    { face: 'top', along: [-Infinity, oldtank.engineFront], where: 'engine deck', verdict: 'destroyed' },
+    { face: 'top', where: 'glacis', verdict: 'destroyed' },
+    { face: 'front', where: 'frontal armour', verdict: 'destroyed' },
+    { face: 'rear', where: 'rear plate', verdict: 'destroyed' },
+    { face: 'side', up: [-Infinity, oldtank.trackTop], where: 'track, {side} side', verdict: 'disabled' },
+    { face: 'side', where: 'side armour, {side} side', verdict: 'destroyed' },
+    { face: 'bottom', where: 'tracks', verdict: 'disabled' },
+  ],
+  /* The tank, once the shed round it has a hole there: src/targets/props.js. */
+  shed: [
+    { face: 'rear', where: 'open back', verdict: 'destroyed' },
+    { face: 'top', along: [-Infinity, shed.engineFront], where: 'engine deck', verdict: 'destroyed' },
+    { face: 'top', where: 'turret roof', verdict: 'destroyed' },
+    { face: 'front', where: 'frontal armour', verdict: 'disabled' },
+    { face: 'side', up: [-Infinity, shed.trackTop], where: 'track, {side} side', verdict: 'disabled' },
+    { face: 'side', along: [-Infinity, shed.engineFront], where: 'engine compartment, {side} side', verdict: 'destroyed' },
+    { face: 'side', where: 'turret, {side} side', verdict: 'destroyed' },
     { face: 'bottom', where: 'tracks', verdict: 'disabled' },
   ],
   moto: [

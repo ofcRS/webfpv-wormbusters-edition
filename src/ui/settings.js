@@ -4,7 +4,7 @@
  *
  *   createSettings(storage?) -> {
  *     values,              { videoLook, letterbox, cameraTiltDeg, sound,
- *                            flight, help, pace, lang }
+ *                            deathFrame, limbs, flight, help, pace, lang }
  *     set(patch),          change some, store, tell the subscribers
  *     subscribe(fn),       fn(values) now and after every change
  *     radio(calibrated),   whether what flies is a calibrated radio. A
@@ -45,6 +45,10 @@ export const DEFAULTS = Object.freeze({
   letterbox: true,
   cameraTiltDeg: CAMERA_TILT_DEG,
   sound: true,
+  /* The last picture of a man who is hit stands still for a moment. */
+  deathFrame: true,
+  /* A direct hit takes some off. */
+  limbs: true,
   flight: 'angle',
   help: 'auto',
   pace: 'quick',
@@ -67,6 +71,8 @@ export function sanitize(raw) {
   if (typeof raw.videoLook === 'boolean') out.videoLook = raw.videoLook;
   if (typeof raw.letterbox === 'boolean') out.letterbox = raw.letterbox;
   if (typeof raw.sound === 'boolean') out.sound = raw.sound;
+  if (typeof raw.deathFrame === 'boolean') out.deathFrame = raw.deathFrame;
+  if (typeof raw.limbs === 'boolean') out.limbs = raw.limbs;
   if (FLIGHTS.includes(raw.flight)) out.flight = raw.flight;
   if (HELPS.includes(raw.help)) out.help = raw.help;
   if (PACES.includes(raw.pace)) out.pace = raw.pace;

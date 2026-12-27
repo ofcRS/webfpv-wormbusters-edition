@@ -19,7 +19,7 @@ import {
   HANDS_UP, OPERATOR, closing, heatLine, intelLine, levelWords, lostNote, makeFile, nextLine, operatorLine, shout, washerFile,
 } from '../src/mission/dossier.js';
 import {
-  bestWords, clock, compassPoint, deviceWords, fateStamp, headline, howWords, metres, numberWord, placeWords,
+  bestWords, clock, compassPoint, deviceWords, fateStamp, headline, howWords, kindWord, metres, numberWord, placeWords,
   strikeWords, washerStamp, whereWords, whoWords,
 } from '../src/ui/words.js';
 import { noticeFor, osdItems, warnings } from '../src/ui/osdformat.js';
@@ -46,7 +46,7 @@ const FATES = [
   ['captured', 'captured'], ['captured', 'escaped'], ['escaped', 'escaped'], ['wounded', 'wounded'],
 ];
 const FIELDS = [
-  'name', 'age', 'region', 'family', 'before', 'reason', 'service', 'pocket', 'pocketImage', 'pocketPhoto', 'messageTo', 'message', 'paid', 'prisoner',
+  'name', 'age', 'region', 'family', 'before', 'reason', 'service', 'pocket', 'pocketImage', 'paidImage', 'portrait', 'messageTo', 'message', 'paid', 'prisoner',
 ];
 const STRIKES = ['ground', 'tree', 'house', 'shot', 'trigger', 'vehicle', 'person', 'left', 'strayed'];
 
@@ -99,6 +99,34 @@ function hunts(seeds, put) {
     put([words.title, words.order, words.adds]);
   }
   put([countWords([]), numberWord(Infinity), HANDS_UP]);
+}
+
+/* The same for more than two of them, and for men who are driven on. */
+const CREWS = [
+  { dead: 11, wounded: 5, escaped: 2 }, { dead: 18 }, { dead: 9 }, { dead: 9, captured: 9 }, { captured: 18 }, { captured: 3, escaped: 15 }, { wounded: 18 }, { escaped: 18 },
+];
+function crowds(seeds, put) {
+  const files = [makeFile(1, 0), makeFile(1, 1)];
+  for (let id = 0; id < 24; id += 1) {
+    const file = makeFile(seeds, id);
+    put(FIELDS.map((k) => file[k]));
+  }
+  const aboard = [{ health: 'ok', vehicle: 0 }, { health: 'wounded', vehicle: 0 }];
+  for (let seed = 1; seed <= seeds; seed += 1) {
+    put([intelLine('lorry', 18, seed, 'truck'), whoWords('lorry', 18), kindWord('lorry')]);
+    for (const crew of CREWS) {
+      const fates = Object.entries(crew).flatMap(([fate, n]) => Array(n).fill(fate));
+      const result = {
+        outcome: seed % 3 ? 'cleared' : 'abandoned', kind: 'lorry', vehicle: 'truck', birdsUsed: 1 + (seed % 3), birdsTotal: 3, flightTime: seed,
+        strikes: [{ kind: 'vehicle', verdict: 'destroyed' }], people: fates.map((fate, id) => ({ id, fate, surrendered: false, how: 'vehicle', bird: 1, file: files[id % 2] })),
+      };
+      put([closing(result, seed), headline(result)]);
+      const health = { dead: 'dead', wounded: 'wounded', escaped: 'ok', captured: 'ok' };
+      const men = fates.map((fate) => ({ health: health[fate], captured: fate === 'captured' }));
+      put([countWords(men), nextLine({ bird: seed, kind: 'vehicle' }, men, seed)]);
+    }
+    put(nextLine({ bird: seed, kind: 'ground', nearest: 5 }, aboard, seed));
+  }
 }
 
 /* ---- say(), count() and the rest. ---- */
@@ -168,17 +196,19 @@ describe('saying it', () => {
 
 /* ---- The English of before. ---- */
 
-test('the English is word for word what it was when there was nothing else', () => {
-  /* Taken from commit a232197, the last one without src/i18n, by this same
-   * list of calls. Whoever changes the English on purpose takes it anew. */
+test('the English is word for word what it was', () => {
+  /* Whoever changes the English on purpose takes it anew. Last done when the
+   * report got its photographs, the weak lines went, the truck came and so did the town. */
   const hash = createHash('sha256');
   let n = 0;
-  hunts(200, (said) => {
+  const put = (said) => {
     n += 1;
     hash.update(`${JSON.stringify(said)}\n`);
-  });
-  expect(n).toBe(33720);
-  expect(hash.digest('hex')).toBe('709d5dac93a701116877089acc07c22952fc7335735e678203d44e602780f5eb');
+  };
+  hunts(200, put);
+  crowds(40, put);
+  expect(n).toBe(32864);
+  expect(hash.digest('hex')).toBe('9095e98c0c8cd49eb1bfbda4649214e3e3de7f6cb868c47ed4e4771a4a0ac535');
 }, 60000);
 
 /* ---- The same hunt in all three. ---- */
@@ -196,7 +226,7 @@ test('the language changes the words and never the man: same seed, same lines ch
       intelLine('field', 1, seed);
       levelWords(LEVELS[seed % LEVELS.length]).order;
       nextLine({ bird: 1, kind: 'tree', nearest: 5 }, [{ health: 'ok' }], seed);
-      keys.push(file.age, file.pocketImage, file.pocketPhoto);
+      keys.push(file.age, file.pocketImage, file.portrait);
     }
     listen(null);
     asked[code] = keys;
@@ -228,6 +258,7 @@ describe('the catalogue', () => {
     const asked = new Set();
     listen((key) => asked.add(key));
     hunts(120, () => {});
+    crowds(40, () => {});
     for (const n of [0, 1, 2, 5, 7]) bestWords({ birds: n, seconds: 61.2 });
     for (const verdict of ['destroyed', 'disabled', 'damaged', 'struck']) strikeWords({ kind: 'vehicle', where: 'engine compartment, right side', verdict, impactSpeed: 20, nearest: 3 });
     for (const fate of ['dead', 'captured', 'wounded', 'escaped']) fateStamp(fate);
@@ -245,7 +276,7 @@ describe('the catalogue', () => {
         osdItems(t, 1);
       }
     }
-    for (const type of ['spotted', 'shot', 'droneHit', 'surrender', 'died', 'dismount', 'captured', 'stopped', 'strayed']) {
+    for (const type of ['spotted', 'shot', 'droneHit', 'surrender', 'died', 'dismount', 'captured', 'strayed']) {
       for (const two of [false, true]) noticeFor({ type, id: 0, two, line: null });
     }
     asked.delete('');
@@ -293,7 +324,7 @@ describe('the catalogue', () => {
   });
 
   test('a form that a sentence asks for has to be there', () => {
-    const table = { 'There is a vacancy in the {region}.': 'У {region:loc} є вакансія.', 'Tula region': { nom: 'Тульська область' } };
+    const table = { 'In the {region} they are already knocking at the next door.': 'У {region:loc} вже стукають.', 'Tula region': { nom: 'Тульська область' } };
     expect(check(table, 'uk', entries)).toContain('Tula region: a sentence asks for its form "loc"');
   });
 });

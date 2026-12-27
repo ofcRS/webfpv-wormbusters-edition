@@ -4,11 +4,15 @@
  * elbows and knees to reach the hands' and feet's places, blends from pose
  * to pose, and turns his head and eyes to what he is looking at.
  *
- *   createSoldier({ kit, headgear, face, cloak, armed, variant }) -> {
+ *   createSoldier({ kit, headgear, face, cloak, armed, variant, parts }) -> {
+ *     parts: buildSoldierParts' for this kit, headgear, face and cloak, when
+ *     several men are to share them; without it he has his own
  *     group,          THREE.Group; its origin is the ground he stands on.
  *                     The caller turns it (he faces -z) and places it, and
  *                     does so before calling pose
  *     bones,          { name: THREE.Mesh }, one draw call each, at most 19
+ *     spare,          the meshes that are not in the group now: the other pair
+ *                     of hands, and a head with nothing on it
  *     pose(person, extra),   once a frame.
  *                     person: { pose, phase, poseTime, speed, armed, health }
  *                     extra:  { time, dt, sat, look, near }
@@ -21,6 +25,13 @@
  *                     it lies, if he has let go of it in that pose too
  *     mouth(out),     where his breath comes from, in the group's frame
  *     muzzle(out),    the rifle's muzzle, in the group's frame
+ *     sever(name),    take it off: a name of src/targets/limbs.js. Returns it
+ *                     as a THREE.Group of its own, where it was, in the frame
+ *                     the figure's group is placed in; its origin is its
+ *                     middle and it lies along its y. null if it has gone
+ *                     already. It stays off through every later pose, and
+ *                     whoever has it draws it
+ *     mend(),         everything is back on him
  *   }
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -28,7 +39,7 @@
 
 import * as THREE from 'three';
 import { createClothMaterial } from './meshkit.js';
-import { buildSoldierParts, SIZE } from './soldierparts.js';
+import { buildSoldierParts, stump, SIZE } from './soldierparts.js';
 import { createStance, setStance, blendStance, BLEND_SECONDS, FALL_SECONDS } from './soldierpose.js';
 
 /* Where the two hands hold the rifle, in its own frame. */
@@ -41,7 +52,33 @@ const EYES_SEEN = 14;
 /* How warm each part looks beside a bare face (thermal.js, userData.heat). */
 const WARMTH = { head: 1, gaze: 1, lids: 1, hips: 0.78, chest: 0.72, thighL: 0.74, thighR: 0.74, armL: 0.7, armR: 0.7, foreL: 0.74, foreR: 0.74, shinL: 0.62, shinR: 0.62, footL: 0.42, footR: 0.42, cloak: 0.6, rifle: 0.06 };
 
+/* Shapes that take another one's place on its bone. */
+const SPARE = new Map([['openL', 'foreL'], ['openR', 'foreR'], ['bare', 'head']]);
+
+/* What goes with each part, how long each of its bones is, and where it was
+ * joined: to which bone, where on that, and how thick it is there. */
+function partsOf(side, s) {
+  return {
+    [`arm${side}`]: { bones: { [`arm${side}`]: SIZE.arm, [`fore${side}`]: SIZE.fore }, on: 'chest', at: [s * (SIZE.shoulder - 0.025), SIZE.shoulderUp, 0.008], thick: 0.13 },
+    [`fore${side}`]: { bones: { [`fore${side}`]: SIZE.fore }, on: `arm${side}`, at: [0, -SIZE.arm, 0], thick: 0.115 },
+    [`leg${side}`]: { bones: { [`thigh${side}`]: SIZE.thigh, [`shin${side}`]: SIZE.shin, [`foot${side}`]: 0 }, on: 'hips', at: [s * SIZE.hipJoint, -SIZE.hipDrop - 0.09, 0], thick: 0.18 },
+    [`shin${side}`]: { bones: { [`shin${side}`]: SIZE.shin, [`foot${side}`]: 0 }, on: `thigh${side}`, at: [0, -SIZE.thigh, 0], thick: 0.14 },
+    [`boot${side}`]: { bones: { [`foot${side}`]: 0 }, on: `shin${side}`, at: [0, -SIZE.shin, 0], thick: 0.09 },
+  };
+}
+const PARTS = { ...partsOf('L', -1), ...partsOf('R', 1) };
+/* The middle of what he wears on his head, over the head's joint. */
+const CROWN = 0.17;
+/* One shape for all of them; it is not worth a second. */
+let cut = null;
+
+/* A drone this near has his whole attention, metres: he turns his shoulders
+ * for it, and does not blink. */
+const STARTLED = [7, 3.5];
+const SHOULDERS = 1.1;
+
 const X = new THREE.Vector3(1, 0, 0);
+const Y = new THREE.Vector3(0, 1, 0);
 const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
 const v3 = new THREE.Vector3();
@@ -92,13 +129,12 @@ function reach(upper, lower, a, b) {
   lay(lower, joint, goal, v3);
 }
 
-export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, cloak = false, armed = true, variant = 0 } = {}) {
-  const parts = buildSoldierParts({ kit, headgear, face, cloaked: cloak });
+export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, cloak = false, armed = true, variant = 0, parts = buildSoldierParts({ kit, headgear, face, cloaked: cloak }) } = {}) {
   const { material, stain } = createClothMaterial(cloak ? { side: THREE.DoubleSide } : {});
   const group = new THREE.Group();
   const bones = {};
   for (const name of Object.keys(parts)) {
-    if (name === 'openL' || name === 'openR') continue;
+    if (SPARE.has(name) || name === 'worn') continue;
     bones[name] = new THREE.Mesh(parts[name], material);
     bones[name].name = name;
     bones[name].userData.heat = WARMTH[name];
@@ -116,6 +152,7 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
   let sat = null;
   let since = 1;
   let span = BLEND_SECONDS;
+  let twist = 0;
   let headYaw = 0;
   let headPitch = 0;
   let blink = 2;
@@ -130,9 +167,43 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
     fallen.turn.setFromEuler(euler.set(0, 0.5 + variant, Math.PI / 2, 'YXZ')).premultiply(group.quaternion);
   }
 
+  const spare = [...SPARE].map(([name, bone]) => {
+    const mesh = new THREE.Mesh(parts[name], material);
+    mesh.name = name;
+    mesh.userData.heat = WARMTH[bone];
+    return mesh;
+  });
+  /* What has come off: bone name -> the mesh. Something without a shape
+   * takes its place among the bones, for pose to go on moving. */
+  const off = new Map();
+  const cuts = [];
+  function addCut(mesh, at, thick) {
+    cut ??= stump();
+    const end = new THREE.Mesh(cut, material);
+    end.position.set(...at);
+    end.scale.setScalar(thick);
+    end.userData.heat = 1;
+    mesh.add(end);
+    cuts.push(end);
+  }
+  function takeHelmet() {
+    const { head } = bones;
+    if (head.geometry === parts.bare) return null;
+    head.geometry = parts.bare;
+    const mesh = new THREE.Mesh(parts.worn, material);
+    mesh.position.set(0, -CROWN, 0);
+    mesh.userData.heat = 0.4;
+    const part = new THREE.Group();
+    part.position.set(0, CROWN, 0).applyQuaternion(head.quaternion).add(head.position).applyQuaternion(group.quaternion).add(group.position);
+    part.quaternion.copy(group.quaternion).multiply(head.quaternion);
+    part.add(mesh);
+    return part;
+  }
+
   const soldier = {
     group,
     bones,
+    spare,
 
     pose(person, extra) {
       const { time = 0, dt = 0, look = null, near = 0 } = extra;
@@ -158,24 +229,38 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
       lean(hips.quaternion, s.hipP, s.hipY, s.hipR);
       chest.position.set(0, SIZE.waist, 0).applyQuaternion(hips.quaternion).add(hips.position);
       chest.quaternion.copy(hips.quaternion).multiply(lean(q1, s.spP + breath * 0.008, s.spY, s.spR));
+      const follow = dt > 0 ? 1 - Math.exp(-dt * 9) : 1;
+      /* With his back to it he looks round as far as a man can, and one who
+       * lies on his face as far as he can roll. */
+      const startled = look && current !== 'dead' ? Math.min(1, Math.max(0, (STARTLED[0] - near) / (STARTLED[0] - STARTLED[1]))) : 0;
+      let wantTwist = 0;
+      if (startled > 0) {
+        v1.copy(look).sub(chest.position).applyQuaternion(q2.copy(chest.quaternion).invert());
+        const yaw = Math.atan2(-v1.x, -v1.z);
+        /* Right behind him either side will do: the one he has begun with. */
+        const round = Math.abs(yaw) > 2.6 && twist !== 0 ? Math.sign(twist) : Math.sign(yaw);
+        wantTwist = round * startled * Math.min(SHOULDERS, Math.max(0, Math.abs(yaw) - 0.9));
+      }
+      twist += (wantTwist - twist) * follow;
+      if (Math.abs(twist) > 1e-3) chest.quaternion.multiply(q1.setFromAxisAngle(Y, twist));
 
       /* Head: his own way of holding it, then toward what he watches. */
       head.position.set(0, SIZE.neck, 0.004).applyQuaternion(chest.quaternion).add(chest.position);
       let wantYaw = 0;
       let wantPitch = 0;
-      if (look && s.look > 0.02) {
+      const attention = Math.max(s.look, startled);
+      if (look && attention > 0.02) {
         v1.copy(look).sub(head.position).applyQuaternion(q2.copy(chest.quaternion).invert());
         const yaw = Math.atan2(-v1.x, -v1.z);
         const pitch = Math.atan2(v1.y - 0.12, Math.hypot(v1.x, v1.z));
-        const seen = Math.abs(yaw) < 2.3 ? 1 : 0;
+        const seen = Math.abs(yaw) < 2.3 || startled > 0 ? 1 : 0;
         wantYaw = Math.max(-1.25, Math.min(1.25, yaw)) * seen;
         wantPitch = Math.max(-0.5, Math.min(1.0, pitch)) * seen;
       }
-      const follow = dt > 0 ? 1 - Math.exp(-dt * 9) : 1;
       headYaw += (wantYaw - headYaw) * follow;
       headPitch += (wantPitch - headPitch) * follow;
-      const free = look ? 1 - s.look : 1;
-      lean(q1, s.hdP * free - headPitch * s.look, s.hdY * free + headYaw * s.look, s.hdR);
+      const free = look ? 1 - attention : 1;
+      lean(q1, s.hdP * free - headPitch * attention, s.hdY * free + headYaw * attention, s.hdR);
       head.quaternion.copy(chest.quaternion).multiply(q1);
 
       /* Eyes: what the neck could not finish, and now and then a blink. */
@@ -183,7 +268,7 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
       bones.gaze.visible = close;
       blink -= dt;
       if (blink < -0.11) blink = 1.2 + 3 * Math.abs(Math.sin(time * 7.7 + variant));
-      const shut = current === 'dead' ? variant % 2 === 0 : blink < 0;
+      const shut = current === 'dead' ? variant % 2 === 0 : blink < 0 && startled < 0.5;
       bones.lids.visible = close && shut;
       for (const b of [bones.gaze, bones.lids]) {
         b.position.copy(head.position);
@@ -235,7 +320,7 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
         reach(left ? bones.armL : bones.armR, left ? bones.foreL : bones.foreR, SIZE.arm, SIZE.fore);
         const fore = left ? bones.foreL : bones.foreR;
         const open = s.open > 0.5 || hold < 0.2 && current === 'dead';
-        fore.geometry = open ? (left ? parts.openL : parts.openR) : (left ? parts.foreL : parts.foreR);
+        if (fore.isMesh) fore.geometry = open ? (left ? parts.openL : parts.openR) : (left ? parts.foreL : parts.foreR);
 
         root.set(side * SIZE.hipJoint, -SIZE.hipDrop, 0).applyQuaternion(hips.quaternion).add(hips.position);
         goal.set(left ? s.flX : s.frX, left ? s.flY : s.frY, left ? s.flZ : s.frZ);
@@ -271,6 +356,53 @@ export function createSoldier({ kit = 'olive', headgear = 'helmet', face = 0.5, 
 
     restart() {
       current = null;
+    },
+
+    sever(name) {
+      if (name === 'helmet') return takeHelmet();
+      const { bones: lengths, on, at, thick } = PARTS[name];
+      const names = Object.keys(lengths).filter((bone) => !off.has(bone));
+      if (names[0] !== Object.keys(lengths)[0]) return null;
+      const part = new THREE.Group();
+      /* A hand that lets go of everything. */
+      const [first] = names;
+      for (const s of ['L', 'R']) if (names.includes(`fore${s}`)) bones[`fore${s}`].geometry = parts[`open${s}`];
+      /* Its middle, in the figure's frame. */
+      for (const bone of names) part.position.add(v1.set(0, -lengths[bone] / 2, 0).applyQuaternion(bones[bone].quaternion).add(bones[bone].position));
+      part.position.divideScalar(names.length);
+      part.quaternion.copy(bones[first].quaternion);
+      q1.copy(part.quaternion).invert();
+      for (const bone of names) {
+        const mesh = bones[bone];
+        const place = new THREE.Object3D();
+        place.position.copy(mesh.position);
+        place.quaternion.copy(mesh.quaternion);
+        off.set(bone, mesh);
+        bones[bone] = place;
+        group.remove(mesh);
+        mesh.position.sub(part.position).applyQuaternion(q1);
+        mesh.quaternion.premultiply(q1);
+        part.add(mesh);
+      }
+      part.position.applyQuaternion(group.quaternion).add(group.position);
+      part.quaternion.premultiply(group.quaternion);
+      addCut(off.get(first), [0, name.startsWith('boot') ? 0.045 : 0, 0], thick);
+      addCut(bones[on], at, thick);
+      return part;
+    },
+
+    mend() {
+      for (const [bone, mesh] of off) {
+        /* Where it belongs already: behind the pause menu nobody poses him. */
+        mesh.position.copy(bones[bone].position);
+        mesh.quaternion.copy(bones[bone].quaternion);
+        bones[bone] = mesh;
+        group.add(mesh);
+      }
+      off.clear();
+      for (const end of cuts) end.removeFromParent();
+      cuts.length = 0;
+      bones.head.geometry = parts.head;
     },
 
     mouth(out) {

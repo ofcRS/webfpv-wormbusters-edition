@@ -5,22 +5,31 @@
  *
  * INTERFACE (docs/superpowers/specs/2026-12-24-hunt-design.md)
  *
- *   makeFile(seed, id) -> {
+ *   makeFile(seed, id, page) -> {
  *     name, age, region, before, reason, service,
- *     pocket: [text],      four things; the first two are in the photograph
- *     pocketImage,         'phone' 'drawing' 'icon' 'keys' 'tag' 'gift'
+ *     pocket: [text],      two things; the first is what the photograph shows
+ *     pocketImage,         that photograph, 'phone' or 'gnome': PHOTO_NAMES
  *     message, paid,       paid is what came after: only for the dead
  *     // beyond the contract:
  *     family,              'Wife. Daughter, 6.'
  *     messageTo,           whose message and in what state, a short label
- *     pocketPhoto,         like pocketImage but never 'gift', which is a
- *                          photograph of what a dead man's family received
+ *     paidImage,           a photograph of what the family got, one of
+ *                          PAID_PHOTOS, or null: then there are only words
  *     prisoner,            what the clerk writes instead of paid if he lives
+ *     portrait,            'mid-3': PORTRAITS, by his age, or for a man from
+ *                          prison. Never the same for two of one hunt
+ *     about,               'before' | 'reason' | 'service': the one of the
+ *                          three that goes on the first sheet
+ *     keys,                the English of every line, under the same names (and
+ *                          pocket a list): what the memory is told
  *   }
- *   closing(result, seed) -> { ledger: [[label, value]], line }
+ *   closing(result, seed, page) -> { ledger: [[label, value]], line, key }
  *                          result is the mission's; result.vehicle (a key of
- *                          VEHICLE_TYPES or null) names what was struck off
- *   intelLine(kind, count, seed, vehicle) -> string, English
+ *                          VEHICLE_TYPES or null) names what was struck off.
+ *                          line is about what happened if anything did
+ *                          (remarks.js), and '' if there is nothing left to
+ *                          say; key is the English of it
+ *   intelLine(kind, count, seed, vehicle, page) -> string, English
  *                          vehicle: which one, for a line true of it alone
  *   shout(situation, seed, n, company) -> { ru, en }, what he shouts and
  *                          what it means in English
@@ -28,34 +37,42 @@
  *                          the same words do not come twice in a row. company
  *                          is how many men are about: one man alone does not
  *                          talk to the other
- *   lostNote(fate, seed, id) -> string     for a man who got away, 'wounded'
+ *   lostNote(fate, seed, id, page) -> string     for a man who got away, 'wounded'
  *                          or 'escaped': the clerk has no file on him
- *   nextLine(strike, people, seed) -> string   between two birds; '' when
- *                          there is nothing to be funny about
+ *   nextLine(strike, people, seed, page) -> string   between two birds; '' when
+ *                          there is nothing to be funny about, or nothing new
  *   HANDS_UP               the one line for a man killed after surrendering;
  *                          English, whoever shows it says it
+ * page, always last and always optional, is what the player has read already
+ * (deck.page() of deck.js). With it the line shown longest ago comes first, and
+ * page.turn, how many reports of this sortie he has had, makes another man of
+ * him: whoever flies it again finds somebody else there. Without it the seed
+ * alone decides.
  *
  * and for the ladder (docs/superpowers/specs/2026-12-25-gentle-start-design.md)
  *
  *   levelWords(id) -> { title, order, adds }   for a sortie of
- *                          src/mission/ladder.js; id 'open' or anything
+ *                          src/mission/ladder.js or specials.js; id 'open' or anything
  *                          unknown is the open hunt. adds is the one thing
  *                          that is new, a few words
  *   washerFile(seed, again) -> the washing machine's file, the same shape as
  *                          a man's where it can be. Its sortie always has the
  *                          same seed, so the first sheet is the one below;
- *                          again, how often it has been read, turns the page. closing() knows a hunt for it by
+ *                          again, how often it has been read, turns the page.
+ *                          closing() knows a hunt for it by
  *                          result.kind === 'washer'
  *   operatorLine(situation, seed, n, thing) -> English, eight words at most,
  *                          from the second operator. thing: true when it is
  *                          the washing machine and not a man. The situations
  *                          are the keys of OPERATOR; '' for any other
- *   heatLine(before, after, seed) -> string    after an open hunt
+ *   heatLine(before, after, seed, page) -> string    after an open hunt: the
+ *                          figure, and a line if there is one he has not just read
+ *   heatKey(before, after, seed, page) -> the English of that line, or ''
  *
  * THREE LANGUAGES. Every line is chosen in English, so a seed is the same
  * hunt in all of them, and then said (src/i18n/index.js) in the player's. A
  * file and an account are written at once, in the language of the moment:
- * whoever shows them for longer asks again, with the same seed. A file keeps
+ * whoever shows them for longer asks again, with the same seed and page. A file keeps
  * `place` and `married` in English for closing(). Three things are handed on
  * by somebody who holds them (the mission, the guide, the men) and so come in
  * English for the screen to say: intelLine, operatorLine and shout. The
@@ -81,6 +98,9 @@
 
 import { createRng } from '../util/rng.js';
 import { say, count as counted, term, number } from '../i18n/index.js';
+import { pickFrom } from './deck.js';
+import { huntRemark } from './remarks.js';
+import { SPECIALS, specialById } from './specials.js';
 
 /* ---- Names and places. First name and patronymic initial, no more. ---- */
 
@@ -249,7 +269,6 @@ const SERVICE = [
   ['Engineers. Issued with a shovel, and later with a better shovel.', ''],
   ['Thirteen days. The paperwork for the first twelve is still in the post.', ''],
   ['Machine gunner. There has been no machine gun since October.', ''],
-  ['Discharged from hospital on crutches on Monday. They wanted the crutches back.', '24-58'],
   ['Two months. Slept through the orientation film.', ''],
   ['Rifleman. Under "rank" he wrote "temporary".', ''],
   ['Six months. The roll shows him present today, tomorrow and on Sunday.', ''],
@@ -288,43 +307,54 @@ const SERVICE = [
   ['Penal assault unit. Section leader since the morning.', 'con'],
 ];
 
-/* ---- His pockets. For each photograph: the two things in it. ---- */
+/* ---- His pockets. For each photograph what is written under it: the picture
+ * shows the thing, the words are only for what cannot be seen. ---- */
 
 const PHOTO = {
   phone: [
-    [['Phone. Cracked, 4 percent, still receiving.', ''], ['Phone. Fourteen missed calls, all from one bank.', '?loan'],
-      ['Phone. The alarm goes at six. We cannot turn it off.', ''], ['Phone. Thirty-one unread, and one of them is a sticker.', ''],
-      ['Phone. Location services: on.', ''], ['Phone. Two hundred photographs of a car engine.', ''],
-      ['Phone. A step counter, very proud of him today.', ''], ['Phone. The case says "Boss".', ''], ['Phone. Open at a recipe for pilaf.', ''],
-      ['Phone. No signal here. He had walked out to look for one.', ''], ['Phone. The screen protector is intact.', '']],
-    [['Cigarette, one. Bent.', ''], ['A cigarette he was saving.', ''], ['The last one from the packet, sat on.', ''], ['Cigarette, borrowed. The lender has written his name on it.', '']],
+    ['Phone. Cracked, 4 percent, still receiving.', ''], ['Phone. Fourteen missed calls, all from one bank.', '?loan'],
+    ['Phone. The alarm goes at six. We cannot turn it off.', ''], ['Phone. Two hundred photographs of a car engine.', ''],
+    ['Phone. Location services: on.', ''], ['Phone. A step counter, very proud of him today.', ''],
+    ['Phone. Open at a recipe for pilaf.', ''], ['Phone. No signal here. He had walked out to look for one.', ''],
   ],
   drawing: [
-    [['Drawing. A house, a sun, three people. The house has a chimney; his did not.', ''], ['Drawing, crayon. He is the tall one.', ''],
-      ['Drawing, folded eight times. On the back, a sum in his writing.', ''], ['Drawing. The clerk\'s daughter does the sun the same way.', '']],
-    [['Bank card. The bonus has not arrived.', ''], ['Bank card, blocked.', ''], ['Bank card. Balance 87 roubles.', '']],
+    ['Drawing, crayon. He is the tall one.', ''], ['Drawing, folded eight times. On the back, a sum in his writing.', ''],
+    ['Drawing. The clerk\'s daughter does the sun the same way.', ''],
   ],
   icon: [
-    [['Icon, laminated.', ''], ['Icon, from his mother. Laminated, against the damp.', 'mum'], ['Icon. Price sticker on the back.', ''],
-      ['Icon. Issued one per man, signed for.', ''],
-      ['Icon. A phone number in biro across the halo.', ''], ['Icon. He is on record as not believing in it.', ''], ['Icon, wrapped in a parking receipt.', '-con']],
-    [['Cigarettes, four. Lighter, empty.', ''], ['Somebody else\'s cigarettes. Somebody else\'s lighter.', ''], ['Cigarettes. The packet warns him about his heart.', '35-58']],
+    ['Icon, from his mother. Laminated, against the damp.', 'mum'], ['Icon. Price sticker on the back.', ''],
+    ['Icon. Issued one per man, signed for.', ''], ['Icon. He is on record as not believing in it.', ''],
   ],
   keys: [
-    [['Flat keys, two. Car key, one. The car was sold in May.', ''], ['Keys. We do not have the address, so we have the keys.', ''],
-      ['Keys to a flat with new locks.', 'ex'], ['Keys, and a spare set he had promised to leave with the neighbour.', ''],
-      ['Keys. The fob still unlocks something, somewhere, a long way off.', ''],
-      ['Keys. A label on them says "not these".', ''], ['Keys to a flat, a car and nothing else he owned.', '-loan']],
-    [['Leave application. Needs one more signature.', '-leave'], ['Transfer request, refused, kept.', ''], ['Insurance form, blank from "beneficiary" down.', ''],
-      ['Complaint about the food, in triplicate.', '']],
+    ['Flat keys, two. Car key, one. The car was sold in May.', ''], ['Keys to a flat with new locks.', 'ex'],
+    ['Keys. The fob still unlocks something, somewhere, a long way off.', ''], ['Keys. A label on them says "not these".', ''],
   ],
   tag: [
-    [['Identity tag, blank. The engraver is on leave.', ''], ['Identity tag with nothing on it. He bought it himself.', ''], ['Identity tag. The number is to follow.', ''],
-      ['Identity tag, spare. He had been told they run out.', ''], ['Identity tag, blank. The same goes for the box marked "faith".', ''], ['Identity tag. A previous number has been filed off.', '']],
-    [['Chocolate, half. Cartridge case, one, kept for luck.', ''], ['Half a bar of chocolate, rationed in pencil on the foil.', ''],
-      ['Half a bar of chocolate, now less.', '']],
+    ['Identity tag, blank. The engraver is on leave.', ''], ['Identity tag with nothing on it. He bought it himself.', ''],
+    ['Identity tag. A previous number has been filed off.', ''],
   ],
+  tin: [['Tin. The knife gave up first.', '']],
+  spoon: [['Spoon, property of Canteen No. 3.', '+spoon']],
+  toothbrush: [['Toothbrush, sawn in half to save weight. Also a two-kilo padlock.', '']],
+  tap: [['Bathroom tap. Not from his bathroom.', '']],
+  remote: [['Television remote. The television would not fit.', '']],
+  hairdryer: [['Hairdryer. The nearest socket is nine kilometres back.', '']],
+  propeller: [['Drone propeller, worn for luck.', '']],
+  drum: [['Door of a washing machine. The rest got away.', '']],
+  sock: [['Sock, one. The other is on leave.', '']],
+  lure: [['Fishing lure. Nothing here bites.', '']],
+  chess: [['Chess set, made of bread. He was often a pawn short.', '']],
+  duck: [['Rubber duck. Will not give its rank.', ''], ['Rubber duck. No bath since August.', '']],
+  scratch: [['Lottery card. He was waiting for a lucky day.', '']],
+  gnome: [['Garden gnome. Reported missing before he was.', '']],
+  socket: [['Wall socket, with the wall. He was in a hurry.', '']],
+  medal: [['Medal, in its wrapper. May be returned within fourteen days.', '']],
+  boots: [['Boots, one pair, as issued.', '']],
+  icecream: [['Waffle iron. He told the platoon it was a mine.', '']],
 };
+export const PHOTO_NAMES = Object.freeze(Object.keys(PHOTO));
+/* What anybody at all may have on him; a drawing needs a daughter. */
+const ANYBODYS = PHOTO_NAMES.filter((name) => name !== 'drawing');
 
 /* Anything else he had on him. */
 const POCKET = [
@@ -333,7 +363,12 @@ const POCKET = [
   ['Sunflower seeds, both pockets.', ''],
   ['Lottery ticket. We scratched it. Nothing.', ''],
   ['Tin opener. No tin.', ''],
-  ['Tin. No opener.', ''],
+  ['Bank card. The bonus has not arrived.', ''],
+  ['Cigarette, borrowed. The lender has written his name on it.', ''],
+  ['Cigarettes. The packet warns him about his heart.', '35-58'],
+  ['Leave application. Needs one more signature.', '-leave'],
+  ['Insurance form, blank from "beneficiary" down.', ''],
+  ['Complaint about the food, in triplicate.', ''],
   ['Reading glasses, one arm taped.', '45-58'],
   ['Photograph of a car.', ''],
   ['Passport photographs, three. Eyes closed in all of them.', ''],
@@ -341,7 +376,6 @@ const POCKET = [
   ['Crime novel. Bookmark at page 212 of 214.', ''],
   ['SIM cards, five.', ''],
   ['Coffee card. Nine stamps of ten.', 'free'],
-  ['Spoon, property of Canteen No. 3.', '+spoon'],
   ['Condom, expired.', '22-50'],
   ['Shopping list in a woman\'s handwriting. Everything ticked but the eggs.', 'wife'],
   ['Thermal blanket, in its wrapper.', ''],
@@ -358,7 +392,6 @@ const POCKET = [
   ['Letter from class 4B to "Dear soldier". Forty identical words, one good dog.', ''],
   ['Photographs, six. The same cat.', '+cat'],
   ['Hotel sewing kit.', ''],
-  ['Toothbrush, sawn in half to save weight. Also a two-kilo padlock.', ''],
   ['Cognac, miniature. On the label, in pen: "after".', ''],
   ['Painkillers, two. The packet holds twenty.', ''],
   ['Harmonica. The platoon had written in about it.', '40-58'],
@@ -409,7 +442,6 @@ const POCKET = [
   ['Kiosk keys. The kiosk is a flower bed now.', '?kiosk'],
   ['Roofing catalogue, corner turned down at the greens.', '?roof'],
   ['Dental X-ray, folded in four.', '?teeth'],
-  ['A white bishop, travel size.', '?chess'],
   ['Whistle.', '?whistle'],
   ['Library book, two years overdue, property of the prison service.', '?library'],
   ['Parking ticket. Dated after he enlisted.', '?parking'],
@@ -508,15 +540,10 @@ const MESSAGE = [
 
 /* ---- What it came to. Shown for the dead. ---- */
 
-const PAID_GIFT = [
-  ['Meat grinder, manual. Potatoes. Certificate in a gold frame. The widow asked if there was an electric one.', 'wife'],
-  ['Meat grinder, potatoes, certificate. His mother already had a meat grinder.', 'mum nowife'],
-  ['Meat grinder, potatoes, certificate. His name will be added to the certificate.', ''],
-  ['Meat grinder, potatoes, certificate. The driver needed the crate back.', ''],
-  ['Meat grinder, potatoes, certificate. One signature, for the potatoes.', ''],
-];
-
 const PAID = [
+  ['Meat grinder, potatoes, certificate. The driver needed the crate back.', ''],
+  ['Onions and carrots. The buckets are to be returned.', ''],
+  ['Three towels and a handshake. The handshake was for the camera.', ''],
   ['5,000,000 roubles, to a wife of nine days.', 'wife nokid 22-45 -oldwife -mil -wedding -lawyer -baby'],
   ['Refused. He is listed as absent without leave, which is cheaper.', ''],
   ['Pending. The claim needs the body. The body needs the claim.', ''],
@@ -526,7 +553,7 @@ const PAID = [
   ['Claimed by two widows. Both have the certificate.', 'wife -wedding'],
   ['Rejected. Form 7 was submitted on form 6.', ''],
   ['A street will carry his name. It is a dead end; they are waiting for a better one.', ''],
-  ['A school desk with his portrait on it. It has gone to a boy who talks.', '19-45'],
+  ['A school desk in his name. The portrait is to follow.', '19-45'],
   ['Firewood, two cubic metres, to the wrong village.', ''],
   ['Frozen fish, three kilos. A regional programme.', ''],
   ['The state inherits. It has been informed.', 'nomum nowife nokid'],
@@ -574,6 +601,26 @@ const PAID = [
   ['His mother-in-law has the bedroom.', '?mil'],
   ['The friend delivered the beer. It was drunk at the grave, by the friend.', '?dare'],
 ];
+
+/* The lines there is a photograph for, in assets/paid ('gift' lies with the
+ * pockets). */
+const PAID_PHOTO = {
+  'Meat grinder, potatoes, certificate. The driver needed the crate back.': 'gift',
+  'Onions and carrots. The buckets are to be returned.': 'onions',
+  'Three towels and a handshake. The handshake was for the camera.': 'towels',
+  'The widow bought a coat. It is a good coat.': 'coat',
+  'Frozen fish, three kilos. A regional programme.': 'fish',
+  'A school desk in his name. The portrait is to follow.': 'desk',
+  'A street will carry his name. It is a dead end; they are waiting for a better one.': 'sign',
+};
+export const PAID_PHOTOS = Object.freeze(Object.values(PAID_PHOTO));
+
+/* ---- His face, by age, and one for whoever came out of a colony. ---- */
+
+const FACES = { young: 5, mid: 6, old: 5, zone: 2 };
+const facesOf = (kind) => Array.from({ length: FACES[kind] }, (_, i) => `${kind}-${i + 1}`);
+export const PORTRAITS = Object.freeze(Object.keys(FACES).flatMap(facesOf));
+const kindOf = ({ age, facts }) => (facts.has('con') ? 'zone' : age < 28 ? 'young' : age < 44 ? 'mid' : 'old');
 
 /* ---- What the clerk writes when he is alive and in the next room. ---- */
 
@@ -629,7 +676,7 @@ const LOST = {
     'Dropped one glove. It has been entered as a glove.',
     'Somewhere a sergeant is marking him present.',
     'Will tell this story badly for years.',
-    'Went into the trees faster than the rucksack suggested.',
+    'Left faster than the rucksack suggested.',
     'He has until tomorrow, weather permitting.',
     'Stopped, lit a cigarette, went on.',
     'Did not look up once. We find that rude.',
@@ -639,7 +686,7 @@ const LOST = {
   ],
   wounded: [
     'Last seen moving. About a metre a minute.',
-    'Got as far as the ditch and stayed in it.',
+    'Got two metres further. He calls it a position.',
     'He has a radio. He is being told to wait.',
     'Tourniquet on the wrong leg, then the right one.',
     'Crawling. He kept the rucksack.',
@@ -703,6 +750,19 @@ const INTEL = {
       'Two worms in one hole. One of them is a snorer, you can see it on the thermal.',
     ],
   },
+  street: {
+    1: [
+      'A town for nine thousand. One man in it, and he has lost his way.',
+      'He is looking for a shop that is open. It has been four years.',
+      'One man, going from door to door. Nobody has told him.',
+      'He waits at the crossing. There are no cars.',
+    ],
+    2: [
+      'Two men, one empty town. They keep to the pavement.',
+      'Two of them, looking for the town hall. It is the yellow one.',
+      'They have taken the bus stop. No bus was hurt.',
+    ],
+  },
   moto: [
     'Two men on one motorcycle, doing seventy on ice. We may not be needed.',
     'One motorcycle, two men, one helmet.',
@@ -727,6 +787,11 @@ const INTEL = {
     'Somebody has welded a fence to it. The two men are sitting outside the fence.',
     'Three million dollars of vehicle. The two on the back got on for nothing.',
   ],
+  lorry: [
+    'A works outing. Two benches, eighteen men, one flask.',
+    'Eighteen in an open truck. The canvas was needed elsewhere.',
+    'They are being moved up together, to save diesel. It will.',
+  ],
   any: {
     1: [
       'He rang home from the position. That is how it became the position.',
@@ -750,6 +815,11 @@ const SHOUTS = {
     ['Птичка.', 'Bird.'], ['Слышишь?', 'Hear that?', 'two'], ['Тихо. Замри.', 'Quiet. Freeze.', 'two'], ['Воздух.', 'Air.'],
     ['Это наш?', 'Is it one of ours?', 'two'], ['Опять.', 'Again.'], ['Только не сегодня.', 'Not today.'], ['Жужжит что-то.', 'Something\'s buzzing.'],
     ['Ну вот.', 'Well, there it is.', 'one'], ['Мимо. Давай мимо.', 'Past. Go past.', 'one'],
+  ],
+  /* The same, by somebody who is being driven. */
+  driven: [
+    ['Газу.', 'Step on it.'], ['Не тормози.', 'Don\'t brake.'], ['Птичка. Сзади.', 'Bird. Behind us.', 'two'], ['Она быстрее не едет.', 'It doesn\'t go any faster.'],
+    ['Держись.', 'Hold on.', 'two'], ['Не смотри. Рули.', 'Don\'t look. Steer.', 'two'], ['Только не заглохни.', 'Just don\'t stall.'], ['Воздух.', 'Air.'],
   ],
   shot: [
     ['Да стой ты.', 'Hold still.'], ['Кто так летает?', 'Who flies like that?'], ['Быстрый, гад.', 'Fast little bastard.'],
@@ -800,16 +870,16 @@ const entries = (list) => list.map((item) => ({ item, text: item[item.length - 2
 
 const POOL = {
   before: entries(BEFORE), reason: entries(REASON), service: entries(SERVICE), pocket: entries(POCKET), message: entries(MESSAGE),
-  gift: entries(PAID_GIFT), paid: entries(PAID), prisoner: entries(PRISONER),
+  paid: entries(PAID), prisoner: entries(PRISONER),
 };
-const PHOTO_POOL = Object.fromEntries(Object.entries(PHOTO).map(([name, pair]) => [name, pair.map(entries)]));
+const PHOTO_POOL = Object.fromEntries(Object.entries(PHOTO).map(([name, list]) => [name, entries(list)]));
 
 /* For tests/dossier.test.js and src/i18n/catalogue.js: how much there is, and
  * the raw text. More of it, from further down: MORE. */
 export const MATERIAL = Object.freeze({
   names: [...new Set([...NAMES_YOUNG, ...NAMES_MIDDLE, ...NAMES_OLD])], initials: INITIALS, regions: REGIONS,
-  before: BEFORE, reason: REASON, service: SERVICE, pocket: [...POCKET, ...Object.values(PHOTO).flat(2)], message: MESSAGE,
-  paid: [...PAID, ...PAID_GIFT], prisoner: PRISONER, lost: LOST, intel: INTEL, shouts: SHOUTS,
+  before: BEFORE, reason: REASON, service: SERVICE, pocket: [...POCKET, ...Object.values(PHOTO).flat()], message: MESSAGE,
+  paid: PAID, prisoner: PRISONER, lost: LOST, intel: INTEL, shouts: SHOUTS,
 });
 
 function fits(e, man) {
@@ -820,12 +890,19 @@ function fits(e, man) {
 /* How often a line that answers an earlier one is taken when there is one. */
 const CALLBACK = 0.65;
 
-function draw(rng, pool, man, used) {
+/* What nobody before him had, or all of it when that has run out. */
+function unused(all, used, id = (each) => each) {
+  const left = all.filter((each) => !used.has(id(each)));
+  return left.length > 0 ? left : all;
+}
+
+function draw(rng, pool, man, { used, page }) {
   const open = pool.filter((e) => fits(e, man) && !used.has(e.text));
   const linked = open.filter((e) => e.needs.length > 0);
   const plain = open.filter((e) => e.needs.length === 0);
   const from = linked.length > 0 && (plain.length === 0 || rng.chance(CALLBACK)) ? linked : plain;
-  const e = rng.pick(from);
+  /* A full truck has more men than there are lines: then some say the same. */
+  const e = pickFrom(rng, from.length > 0 ? from : pool.filter((each) => fits(each, man)), page, ({ text }) => text);
   used.add(e.text);
   for (const f of e.gives) man.facts.add(f);
   return e.item;
@@ -869,67 +946,90 @@ function familyWords(man) {
   return out.length > 0 ? out.join(' ') : say('None given.');
 }
 
-function writeFile(rng, used) {
+/* told: { used, page }, what the other man of this hunt has already, and what
+ * the player has read. */
+function writeFile(rng, told) {
+  const { used, page } = told;
   const man = makeMan(rng);
   const { age, facts } = man;
   const names = age < 28 ? NAMES_YOUNG : age < 45 ? NAMES_MIDDLE : NAMES_OLD;
-  const first = rng.pick(names.filter((n) => !used.has(n)));
+  const first = rng.pick(unused(names, used));
   used.add(first);
-  const region = rng.pick(REGIONS.filter((r) => !used.has(r)));
+  const region = rng.pick(unused(REGIONS, used));
   used.add(region);
+  /* A picture is told apart from a word by its folder. */
+  const picture = (folder, list) => {
+    const path = (name) => `${folder}/${name}`;
+    const name = pickFrom(rng, unused(list, used, path), page, path);
+    used.add(path(name));
+    return name;
+  };
+  const portrait = picture('portraits', facesOf(kindOf(man)));
 
-  const before = draw(rng, POOL.before, man, used)[0];
-  const reason = draw(rng, POOL.reason, man, used)[0];
+  const before = draw(rng, POOL.before, man, told)[0];
+  const reason = draw(rng, POOL.reason, man, told)[0];
   /* A dead father has no opinions about cars. */
   if (facts.has('orphan')) facts.delete('dad');
-  const service = draw(rng, POOL.service, man, used)[0];
+  const service = draw(rng, POOL.service, man, told)[0];
 
   /* The drawing shows a man, a girl and a woman, so it needs all three. */
-  const canDraw = facts.has('girl') && facts.has('small');
-  /* Nobody comes out of a penal colony with car keys. */
-  const photos = ['phone', 'icon', 'keys', 'tag'].filter((p) => !used.has(p) && !(p === 'keys' && facts.has('con')));
-  const pocketPhoto = canDraw && !used.has('drawing') && rng.chance(0.6) ? 'drawing' : rng.pick(photos);
-  used.add(pocketPhoto);
-  if (pocketPhoto === 'drawing') facts.add('drawing');
-  const pocketImage = !used.has('gift') && rng.chance(0.14) ? 'gift' : pocketPhoto;
-  used.add(pocketImage);
+  const canDraw = facts.has('girl') && facts.has('small') && !used.has('pockets/drawing');
+  /* Nobody comes out of a penal colony with car keys, and there has to be
+   * something to say about it. */
+  const photos = ANYBODYS.filter((p) => !(p === 'keys' && facts.has('con')) && PHOTO_POOL[p].some((e) => fits(e, man)));
+  const pocketImage = picture('pockets', canDraw && rng.chance(0.4) ? ['drawing'] : photos);
+  if (pocketImage === 'drawing') facts.add('drawing');
+  const pocket = [draw(rng, PHOTO_POOL[pocketImage], man, told)[0], draw(rng, POOL.pocket, man, told)[0]];
 
-  const pocket = PHOTO_POOL[pocketPhoto].map((pool) => draw(rng, pool, man, used)[0]);
-  pocket.push(draw(rng, POOL.pocket, man, used)[0], draw(rng, POOL.pocket, man, used)[0]);
-
-  const [messageTo, message] = draw(rng, POOL.message, man, used);
-  const paid = draw(rng, pocketImage === 'gift' ? POOL.gift : POOL.paid, man, used)[0];
-  const prisoner = draw(rng, POOL.prisoner, man, used)[0];
+  const [messageTo, message] = draw(rng, POOL.message, man, told);
+  const paid = draw(rng, POOL.paid, man, told)[0];
+  const prisoner = draw(rng, POOL.prisoner, man, told)[0];
   const place = `${region} region`;
   return {
     name: say('{first} {initial}.', { first: term(first), initial: term(`${rng.pick(INITIALS)}##initial`) }),
     age, region: say(place), family: familyWords(man),
     before: say(before), reason: say(reason), service: say(service), pocket: pocket.map((text) => say(text)),
-    pocketImage, pocketPhoto, messageTo: say(messageTo), message: say(message), paid: say(paid), prisoner: say(prisoner),
+    pocketImage, messageTo: say(messageTo), message: say(message), paid: say(paid), prisoner: say(prisoner),
+    paidImage: PAID_PHOTO[paid] ?? null, portrait, about: rng.pick(['before', 'reason', 'service']),
+    keys: { before, reason, service, pocket, message, paid, prisoner },
     place, married: facts.has('wife'),
   };
 }
 
-export function makeFile(seed, id) {
-  const used = new Set();
-  const rng = createRng(seed, 'dossier');
+/* What a random number is drawn for, and how often he has been here. */
+const turned = (label, page) => (page?.turn > 0 ? `${label} ${page.turn}` : label);
+
+export function makeFile(seed, id, page = null) {
+  const told = { used: new Set(), page };
+  const rng = createRng(seed, turned('dossier', page));
   let file = null;
-  for (let i = 0; i <= id; i += 1) file = writeFile(rng.fork(`man ${i}`), used);
+  for (let i = 0; i <= id; i += 1) file = writeFile(rng.fork(`man ${i}`), told);
   return file;
 }
 
-export function lostNote(fate, seed, id) {
+/* The English of it, which is what the memory is told. */
+export function lostKey(fate, seed, id, page = null) {
   const pool = LOST[fate] ?? LOST.escaped;
-  /* Both men may have got away: count on from one start. */
-  return say(pool[(createRng(seed, `lost ${fate}`).int(0, pool.length - 1) + id * 3) % pool.length]);
+  /* More than one may have got away: count on from one start. */
+  const at = (createRng(seed, turned(`lost ${fate}`, page)).int(0, pool.length - 1) + id * 3) % pool.length;
+  if (!page) return pool[at];
+  /* The ones shown longest ago, one for each of them. */
+  const order = pool.map((_, i) => pool[(at + i) % pool.length]).sort((a, b) => page.last(a) - page.last(b));
+  return order[id % order.length];
 }
 
-export function intelLine(kind, count, seed, vehicle = null) {
+export const lostNote = (...args) => say(lostKey(...args));
+
+export function intelLine(kind, count, seed, vehicle = null, page = null) {
   const rng = createRng(seed, 'intel');
   const n = count === 1 ? 1 : 2;
   const own = kind === 'armour' && vehicle === 'tank' ? [...INTEL.armour, ...INTEL.tank] : INTEL[kind];
-  if (!own || (kind !== 'washer' && rng.chance(0.2))) return rng.pick(INTEL.any[n]);
-  return rng.pick(Array.isArray(own) ? own : own[n]);
+  const mine = Array.isArray(own) ? own : own?.[n] ?? [];
+  if (kind === 'washer') return pickFrom(rng, mine, page);
+  /* What is said of anybody is said of one man or of two. */
+  const any = count < 3 || !own ? INTEL.any[n] : [];
+  if (page) return pickFrom(rng, [...mine, ...any], page);
+  return rng.pick(!own || (any.length > 0 && rng.chance(0.2)) ? any : mine);
 }
 
 export function shout(situation, seed, n = 0, company = 2) {
@@ -959,7 +1059,10 @@ const VEHICLE_ROW = {
   moto: ['Motorcycle', 'two instalments outstanding'],
   van: ['UAZ van', 'heater had just been fixed'],
   tank: ['T-72B3, {price}', 'struck off by one at {bird}'],
+  shed: ['Shed, with tank, {price}', 'no planning permission'],
   apc: ['BTR-82A', 'eight wheels, to be shared out'],
+  truck: ['Ural truck, open', 'benches, two, asked for back'],
+  oldtank: ['Tank, light, 1931', 'the museum wants it back'],
 };
 
 const TANK_PRICE = 3000000;
@@ -968,6 +1071,8 @@ const dollars = (n) => say('${n}', { n: number(Math.round(n)) });
 const minutes = (s) => say('{min} min {sec} s', { min: Math.floor(s / 60), sec: String(Math.floor(s % 60)).padStart(2, '0') });
 const flying = (n) => counted(n, null, 'Drones, {n} at {price}', { price: dollars(BIRD_PRICE) });
 const flown = (time) => [say('Flying time'), minutes(time)];
+/* What it is in the inventory. */
+export const vehicleName = (type) => say(VEHICLE_ROW[type][0], { price: dollars(TANK_PRICE) });
 const vehicleRow = (row) => row.map((text) => say(text, { price: dollars(TANK_PRICE), bird: dollars(BIRD_PRICE) }));
 
 function tally(result) {
@@ -978,7 +1083,7 @@ function tally(result) {
     people, dead, captured: fate('captured'), wounded: fate('wounded'), escaped: fate('escaped'),
     birds: Math.max(0, result.birdsUsed ?? 0),
     shamed: dead.some((p) => p.surrendered),
-    wrecked: (result.strikes ?? []).some((s) => s.verdict === 'destroyed'),
+    wrecked: (result.strikes ?? []).some((s) => s.verdict === 'destroyed' || s.wrecks?.some((w) => w.verdict === 'destroyed')),
   };
 }
 
@@ -1005,13 +1110,14 @@ function makeLedger(result, t, rng) {
   } else if (t.captured.length === 0) {
     rows.push([say('Per man'), rng.pick([say('cannot divide by zero'), say('not applicable'), say('to follow')])]);
   }
+  if (result.things) rows.push([say('Things, written off'), say('{n} of {all}##how many of the men are dead, hurt or taken', { n: result.things.out, all: result.things.all })]);
   if (t.wrecked && VEHICLE_ROW[result.vehicle]) rows.push(vehicleRow(VEHICLE_ROW[result.vehicle]));
   if (t.captured.length > 0) {
     const alone = t.captured.length === 1;
     rows.push([say('Points, alive'), String(POINTS_ALIVE * t.captured.length)]);
     rows.push([alone ? say('Points, had he been dead') : say('Points, had they been dead'), String(POINTS_DEAD * t.captured.length)]);
     rows.push(rng.pick([
-      [say('Soup'), alone ? say('one, then another') : say('two, then two more')],
+      [say('Soup'), alone ? say('one, then another') : t.captured.length === 2 ? say('two, then two more') : say('all of it')],
       [say('Blankets issued'), counted(t.captured.length, null, '{n}, grey')],
       [say('Guard'), say('three shifts a day until further notice')],
       [say('Cigarettes, requisitioned'), '11'],
@@ -1026,7 +1132,6 @@ function makeLedger(result, t, rng) {
   }
   const extra = [
     [say('Same money elsewhere'), say(rng.pick(SAME_MONEY[Math.min(3, Math.max(1, t.birds))]))],
-    [say('Propellers returned'), say('0 of {n}', { n: 4 * t.birds })],
     flown(time),
     [say('Operator wear'), say('not recorded')],
   ];
@@ -1038,20 +1143,18 @@ function makeLedger(result, t, rng) {
   } else {
     extra.push([say('Snow, disturbed'), counted(6 * Math.max(1, t.birds), null, '{n} square metres')], [say('Tea'), say('cold')]);
   }
-  if (t.birds === 0) return [[say('Drones'), say('none##of drones, in the account')], ...extra.slice(3, 4), [say('Tea'), say('cold')]];
+  if (t.birds === 0) return [[say('Drones'), say('none##of drones, in the account')], ...extra.slice(2, 3), [say('Tea'), say('cold')]];
   while (rows.length < 6 && extra.length > 0) rows.push(extra.splice(rng.int(0, extra.length - 1), 1)[0]);
   return rows.slice(0, 6);
 }
 
-/* Closing lines: [text, when(result, tally), values(result, tally)]. A value
- * called n is counted. */
+/* Closing lines: [text, when(result, tally), values(result, tally)]. Before any
+ * of them comes what happened: remarks.js. */
 const one = (t) => t.people.length === 1;
 const CLOSING = [
-  ['The field is empty. It was mostly empty before.', (r, t) => r.kind === 'field' && t.dead.length > 0],
   ['The snow will have covered it by four.'],
   ['Someone will be sent to look. That will be tomorrow\'s order.'],
   ['Footage approved. They have already picked the music.'],
-  ['The replacement is on a bus.', (r, t) => t.dead.length === 1],
   ['Dinner is at six.'],
   ['Entered under "worms". The form has no other column.'],
   ['His phone is ringing. Evidence has put it in a drawer.', (r, t) => one(t)],
@@ -1059,10 +1162,9 @@ const CLOSING = [
   ['Wash your hands. That is a regulation.'],
   ['The channel is asking for a better angle.'],
   ['Twenty-two thousand people will like this by morning.'],
-  ['There is a vacancy in the {region}.', (r, t) => t.dead.length === 1 && t.dead[0].file, (r, t) => ({ region: term(t.dead[0].file.place) })],
-  ['He was {n}. The drone was four days old.', (r, t) => t.dead.length === 1 && t.dead[0].file, (r, t) => ({ n: t.dead[0].file.age })],
+  ['In the {region} they are already knocking at the next door.', (r, t) => t.dead.length === 1 && t.dead[0].file, (r, t) => ({ region: term(t.dead[0].file.place) })],
   ['Two birds left over. They do not keep.', (r, t) => t.birds === 1 && (r.birdsTotal ?? 3) === 3],
-  ['The second one saw the first one. We mention it for completeness.', (r, t) => t.dead.length === 2 && t.birds > 1],
+  ['The second one saw the first one. We mention it for completeness.', (r, t) => t.dead.length === 2 && t.birds > 1 && t.dead[0].bird !== t.dead[1].bird],
   ['Both on one bird. Accounts would like to shake your hand.', (r, t) => t.dead.length === 2 && t.birds === 1],
   ['It took the cold to finish it. The cold does not get points.', (r, t) => t.dead.some((p) => p.how === 'bled')],
   ['You may write to the widow. Nobody has.', (r, t) => one(t) && t.dead[0]?.file?.married],
@@ -1100,7 +1202,7 @@ const CLOSING_HALF = [
 const CLOSING_NOTHING = [
   ['No funerals. The quartermaster has questions.'],
   ['You have killed a field.', (r) => r.kind === 'field'],
-  ['The snow was hit several times.', (r, t) => t.birds > 1],
+  ['The snow was hit several times.', (r) => (r.strikes ?? []).filter((s) => s.kind === 'ground').length > 1],
   ['One drone, delivered. Nobody signed for it.', (r, t) => t.birds === 1],
   ['He finished his cigarette.', (r, t) => one(t) && t.wounded.length === 0],
   ['Over there they are writing this up as a victory.'],
@@ -1109,9 +1211,16 @@ const CLOSING_NOTHING = [
   ['He shot it down with a rifle older than you.', (r) => (r.strikes ?? []).some((s) => s.kind === 'shot')],
   ['The footage has been classified, out of kindness.'],
   ['He is still out there. It is minus eleven.', (r, t) => t.wounded.length === 1],
-  ['They are still out there. It is minus eleven.', (r, t) => t.wounded.length === 2],
+  ['They are still out there. It is minus eleven.', (r, t) => t.wounded.length > 1],
   ['Somebody\'s mother will never know how badly you fly.', (r, t) => t.wounded.length === 0],
 ];
+/* Things were asked for, and there they lie; nobody was hurt over it. */
+const CLOSING_THINGS = [
+  ['No one was hurt. The inventory is in tears.'],
+  ['Damages: all of it. Claims are taken on the thirtieth of February.'],
+  ['Written off. The form for that was the only thing left standing.'],
+];
+
 const CLOSING_LEFT = [
   ['You left. So did they.', (r, t) => t.people.length > 1],
   ['You left. So did he.', (r, t) => one(t)],
@@ -1119,38 +1228,65 @@ const CLOSING_LEFT = [
   ['No reason given. There is a box for the reason.'],
   ['Weather, we will say. It was the weather.'],
 ];
+/* More than two of them, and some are dead or taken. */
+const CLOSING_CROWD = [
+  ['There were {n} of them. The form has room for one.', () => true, (r, t) => ({ n: t.people.length })],
+  ['The bus with the replacements has been asked to go twice.', (r, t) => t.dead.length > 8],
+  ['Dinner had been ordered for all of them.'],
+  ['Somebody had taken the register that morning. It was the last thing anybody finished.'],
+  ['The driver had asked for a lighter load.', (r) => r.vehicle === 'truck'],
+];
 const CLOSING_FLAT = [['End of report.'], ['Report filed.'], ['No further entries.']];
 
 function closingPool(result, t) {
   if (t.shamed) return CLOSING_FLAT;
+  if (t.people.length > 2 && t.dead.length + t.captured.length > 0) return CLOSING_CROWD;
   if (t.captured.length > 0) {
     if (t.captured.length === t.people.length) return t.people.length > 1 ? CLOSING_BOTH_LIVE : CLOSING_LIVE;
     return t.dead.length > 0 ? CLOSING_MIXED : CLOSING_LIVE;
   }
+  if (t.dead.length === 0 && result.things && result.outcome === 'cleared') return CLOSING_THINGS;
   if (t.dead.length === 0) return result.outcome === 'abandoned' ? CLOSING_LEFT : CLOSING_NOTHING;
   return t.dead.length === t.people.length ? CLOSING : CLOSING_HALF;
 }
 
 const CLOSINGS = {
   dead: CLOSING, taken: CLOSING_LIVE, bothTaken: CLOSING_BOTH_LIVE, mixed: CLOSING_MIXED,
-  half: CLOSING_HALF, nothing: CLOSING_NOTHING, left: CLOSING_LEFT, flat: CLOSING_FLAT,
+  half: CLOSING_HALF, crowd: CLOSING_CROWD, nothing: CLOSING_NOTHING, things: CLOSING_THINGS, left: CLOSING_LEFT, flat: CLOSING_FLAT,
 };
 export const CLOSING_COUNT = Object.values(CLOSINGS).reduce((n, list) => n + list.length, 0);
 
-function sayClosing([text, , values], result, t) {
-  const gaps = values?.(result, t);
-  return gaps && 'n' in gaps ? counted(gaps.n, null, text, gaps) : say(text, gaps);
+/* A special that was cleared has a last line of its own, which goes before all
+ * others while it is new. */
+function specialLine(result, t, rng, page) {
+  const lines = (result.outcome === 'cleared' && !t.shamed && specialById(result.sortie)?.words.closing) || [];
+  const open = lines.map((line) => [line].flat()).filter(([key, when]) => (!when || when(result, t)) && !page?.resting(key));
+  if (open.length === 0) return null;
+  const [key] = pickFrom(rng, open, page, ([text]) => text);
+  return { key, text: say(key) };
 }
 
-export function closing(result, seed) {
-  if (result.kind === 'washer') return washerClosing(result, seed);
-  const rng = createRng(seed, 'closing');
-  const t = tally(result);
-  const open = closingPool(result, t).filter(([, when]) => !when || when(result, t));
-  /* A line written for exactly this ending comes before one that fits any. */
+/* The last line, { key, text }. What happened goes first; then a line written
+ * for exactly this ending, then one that fits any. Without a page the seed
+ * decides between those two. A line that has been shown lately is not worth
+ * showing: then there is none. */
+function lastLine(result, t, rng, page) {
+  const remark = huntRemark(result, rng);
+  if (remark) return remark;
+  const open = closingPool(result, t).filter(([key, when]) => (!when || when(result, t)) && (t.shamed || !page?.resting(key)));
   const exact = open.filter(([, when]) => when);
-  const last = rng.pick(exact.length > 0 && rng.chance(0.6) ? exact : open);
-  return { ledger: makeLedger(result, t, rng), line: sayClosing(last, result, t) };
+  const from = exact.length > 0 && (page || rng.chance(0.6)) ? exact : open;
+  if (from.length === 0) return { key: '', text: '' };
+  const [key, , values] = pickFrom(rng, from, page, ([text]) => text);
+  return { key, text: say(key, values?.(result, t)) };
+}
+
+export function closing(result, seed, page = null) {
+  if (result.kind === 'washer') return washerClosing(result, seed, page);
+  const rng = createRng(seed, turned('closing', page));
+  const t = tally(result);
+  const { key, text } = specialLine(result, t, rng.fork('special'), page) ?? lastLine(result, t, rng, page);
+  return { ledger: makeLedger(result, t, rng), line: text, key };
 }
 
 /* ---- The ladder: ten sorties, then everything. ---- */
@@ -1213,7 +1349,8 @@ const LEVEL_WORDS = {
   },
 };
 
-const SAID_WORDS = Object.fromEntries(Object.entries(LEVEL_WORDS).map(([id, words]) => [id, {
+/* The specials bring theirs along. */
+const SAID_WORDS = Object.fromEntries([...Object.entries(LEVEL_WORDS), ...SPECIALS.map(({ id, words }) => [id, words])].map(([id, words]) => [id, {
   get title() { return say(words.title); },
   get order() { return say(words.order); },
   get adds() { return say(words.adds); },
@@ -1254,21 +1391,26 @@ const WASHER = {
   left: ['You were seen off by a washing machine.', 'It stood its ground. That is all it does.'],
 };
 
-export function washerFile(seed, again = 0) {
+export function washerFile(seed, again = 0, page = null) {
   const rng = createRng(seed, again === 0 ? 'washer' : `washer ${again}`);
-  const first = again === 0 ? MITTEN : rng.pick(WASHER.drum);
-  const second = rng.pick(WASHER.drum.filter((t) => t !== first));
+  const pick = (list) => pickFrom(rng, list, page);
+  const first = again === 0 ? MITTEN : pick(WASHER.drum);
+  const second = pick(WASHER.drum.filter((t) => t !== first));
+  const keys = {
+    before: pick(WASHER.before), reason: pick(WASHER.reason), service: pick(WASHER.service), message: pick(WASHER.message),
+    paid: [first, second].includes(MITTEN) ? ASKS : pick(WASHER.paid), lost: pick(WASHER.lost), pocket: [first, second],
+  };
   return {
     name: say('Washing machine'), age: 9, region: say('A kitchen, third floor'), family: say('Dryer. Whereabouts unknown.'),
-    before: say(rng.pick(WASHER.before)), reason: say(rng.pick(WASHER.reason)), service: say(rng.pick(WASHER.service)),
+    before: say(keys.before), reason: say(keys.reason), service: say(keys.service),
     pocket: [say(first), say(second)],
-    messageTo: say('On the display, blinking'), message: say(rng.pick(WASHER.message)),
-    paid: say([first, second].includes(MITTEN) ? ASKS : rng.pick(WASHER.paid)), lost: say(rng.pick(WASHER.lost)),
+    messageTo: say('On the display, blinking'), message: say(keys.message),
+    paid: say(keys.paid), lost: say(keys.lost), about: 'reason', keys,
   };
 }
 
-function washerClosing(result, seed) {
-  const rng = createRng(seed, 'closing');
+function washerClosing(result, seed, page) {
+  const rng = createRng(seed, turned('closing', page));
   const birds = Math.max(0, result.birdsUsed ?? 0);
   const done = result.outcome === 'cleared';
   const ledger = birds === 0 ? [[say('Drones'), say('none##of drones, in the account')]] : [[flying(birds), dollars(birds * BIRD_PRICE)]];
@@ -1278,7 +1420,8 @@ function washerClosing(result, seed) {
     [say('Load, last known'), say('5 kg, cottons')],
     flown(result.flightTime ?? 0),
   );
-  return { ledger, line: say(rng.pick(done ? WASHER.closing : WASHER.left)) };
+  const key = pickFrom(rng, done ? WASHER.closing : WASHER.left, page);
+  return { ledger, line: say(key), key };
 }
 
 /* ---- The second operator: sits beside the pilot, watches the same picture,
@@ -1286,21 +1429,13 @@ function washerClosing(result, seed) {
  * The second list is for the washing machine, where it differs. ---- */
 
 export const OPERATOR = Object.freeze({
-  left: [['Left.', 'Left. More left.', 'Left a bit.', 'Other left. That is, left.']],
-  right: [['Right.', 'Right. More right.', 'Right a bit.', 'Right. The hand you sign with.']],
-  behind: [['He is behind you.', 'Turn round.', 'You have passed him.'], ['It is behind you.', 'Turn round.', 'You have passed it.']],
-  under: [['He is under you.', 'Down. He is right there.', 'Look down.'], ['It is under you.', 'Down. It is right there.', 'Look down.']],
-  warmer: [['Warmer.', 'Warmer. Go on.', 'Getting warm.']],
-  colder: [['Colder.', 'Colder. He is the other way.', 'No. Back.'], ['Colder.', 'Colder. It is the other way.', 'No. Back.']],
-  circle: [['Somewhere in the circle.', 'In the circle. I drew it myself.', 'Look inside the circle.']],
   halved: [['Smaller circle. I sharpened the pencil.', 'I have made the circle smaller.']],
-  trail: [['Footprints. Follow them.', 'He walked. Follow where he walked.', 'Follow the line in the snow.']],
-  trailback: [['That is where he came from.', 'Other way. Toes point at him.']],
   seen: [['There he is.', 'That one. Him.', 'There. The one with legs.'], ['There it is.', 'That one. The white one.', 'That is it. The square one.']],
   bush: [['That is him. Not the bush.', 'There. Between the trees.']],
   wentby: [['F as you go by. Not after.', 'Set it off beside him. F.'], ['F as you go by. Not after.', 'Set it off beside it. F.']],
   slow: [['Slow down. He may give up.', 'Slower. He wants to talk.']],
   hidden: [['He is behind something.', 'Go round. He is behind it.', 'He has found a tree.'], ['It is behind something.', 'Go round.']],
+  corner: [['He is behind a house.', 'Round the corner. Mind the lamp post.', 'Up, over the roof, and down.']],
   thermal: [['Too dark. Try the thermal.', 'He is warm. The trees are not.']],
   broken: [['Lost him. Come round again.', 'The tree got in the way.'], ['Lost it. Come round again.']],
   hover: [['Do not hang there. He shoots.', 'Keep moving. He can count.']],
@@ -1328,12 +1463,18 @@ export const HEAT_LINES = Object.freeze({
   none: ['Nobody out there is worried.', 'They have not heard of you.'],
 });
 
-export function heatLine(before, after, seed) {
-  const key = after > before ? 'up' : after < before ? 'down' : after >= HEAT_MAX ? 'top' : 'none';
+export function heatKey(before, after, seed, page = null) {
+  const how = after > before ? 'up' : after < before ? 'down' : after >= HEAT_MAX ? 'top' : 'none';
+  const key = pickFrom(createRng(seed, 'heat'), HEAT_LINES[how], page);
+  return page?.resting(key) ? '' : key;
+}
+
+export function heatLine(before, after, seed, page = null) {
   const heat = { n: after, max: HEAT_MAX };
   const moved = after > before ? say('Heat up, {n} of {max}.', heat)
     : after < before ? say('Heat down, {n} of {max}.', heat) : say('Heat still, {n} of {max}.', heat);
-  return `${moved} ${say(createRng(seed, 'heat').pick(HEAT_LINES[key]))}`;
+  const key = heatKey(before, after, seed, page);
+  return key ? `${moved} ${say(key)}` : moved;
 }
 
 /* ---- Between two birds. ---- */
@@ -1346,25 +1487,43 @@ const NEXT = {
   shot: ['He shot it down. He will be insufferable.', 'He has a story now. Do something about it.'],
   trigger: ['It went off near nobody.', 'A loud noise in a field. He is over there.'],
   vehicle: ['The vehicle is not going anywhere. They are.', 'They have got out to look at it.'],
+  aboard: ['They did not stop to look.', 'It is still driving. It is now driving faster.'],
   left: ['You put it down and walked away from it. Take another.', 'That one was fine. Take another anyway.'],
   near: ['Close enough to ruin his hearing.', 'He felt that.', 'He is patting himself down. Everything is there.'],
   crawling: ['He is crawling. There is no hurry.', 'He is leaving a line in the snow. Follow the line.', 'Still moving, on the elbows.'],
   half: ['One left. He has seen how it goes.', 'One left, doing sums.', 'The other one has stopped to look. Then he stopped looking.'],
+  fewer: ['Fewer than there were. The rest are counting.', 'They have stopped standing close together.'],
   kept: ['One is in the van. The other can see the van.', 'One is ours. The other is undecided.'],
 };
 
-export function nextLine(strike, people, seed) {
+export const nextLine = (...args) => {
+  const key = nextKey(...args);
+  return key && say(key);
+};
+
+/* The English of it; '' when there is nothing true to say: nobody is left out
+ * there, or a thing was struck and no man was near. */
+export function nextKey(strike, people, seed, page = null) {
   const list = people ?? [];
   const alive = list.filter((p) => p.health !== 'dead' && !p.captured);
   if (list.some((p) => p.health === 'dead' && p.surrendered)) return '';
+  if (list.length > 0 && alive.length === 0) return '';
   const rng = createRng(seed, `next ${strike?.bird ?? 0}`);
   const nearest = typeof strike?.nearest === 'number' ? strike.nearest : strike?.nearest?.distance;
   let key = strike?.cause ?? strike?.kind ?? 'left';
-  if (alive.some((p) => p.health === 'wounded')) key = 'crawling';
+  /* It went off, and that near to somebody. */
+  const close = !strike?.dud && !['shot', 'left', 'strayed'].includes(key) && nearest !== undefined && nearest < 14;
+  /* They are in it still, and it drives on. */
+  const aboard = alive.length > 0 && alive.every((p) => typeof p.vehicle === 'number') && !(strike?.wrecks ?? []).some((w) => w.verdict !== 'damaged');
+  if (list.length > 2 && alive.length > 1 && alive.length < list.length) key = 'fewer';
+  else if (alive.some((p) => p.health === 'wounded' && typeof p.vehicle !== 'number')) key = 'crawling';
   else if (list.some((p) => p.health === 'dead')) key = 'half';
   else if (list.some((p) => p.captured)) key = 'kept';
-  else if (key !== 'shot' && key !== 'vehicle' && nearest !== undefined && nearest < 14) key = 'near';
-  return say(rng.pick(NEXT[key] ?? NEXT.ground));
+  else if (aboard && (key === 'vehicle' || key === 'person' || close)) key = 'aboard';
+  else if (key !== 'vehicle' && close) key = 'near';
+  else if (key === 'prop') return '';
+  const line = pickFrom(rng, NEXT[key] ?? NEXT.ground, page);
+  return page?.resting(line) ? '' : line;
 }
 
 /* The rest of the raw text, for src/i18n/catalogue.js. */

@@ -13,7 +13,7 @@ import { generateTerrain } from '../src/world/terrain.js';
 import { boxDist } from '../src/world/geometry.js';
 import { createRng } from '../src/util/rng.js';
 import { placeHunt } from '../src/targets/hunt.js';
-import { createPeople, DISMOUNT_RADIUS, TAKE_RADIUS } from '../src/targets/people.js';
+import { createPeople, TAKE_RADIUS } from '../src/targets/people.js';
 import { HEAR_RADIUS } from '../src/targets/mind.js';
 import { MEN_TUNING } from '../src/targets/tuning.js';
 import { navFor, EDGE_CLEAR, HULL_CLEAR } from '../src/targets/nav.js';
@@ -100,10 +100,10 @@ function inside(p, v, pose) {
   return Math.min(v.length / 2 - Math.abs(dx * pose.hx + dy * pose.hy), v.width / 2 - Math.abs(dy * pose.hx - dx * pose.hy));
 }
 
-/* Where the vehicle was when it stopped, worked out from the time. */
+/* Where the vehicle stopped, worked out from how far it has driven. */
 function standsAt(terrain, hunt, driven) {
   const [v] = hunt.vehicles;
-  return routePose(terrain.roads[v.road], v.startDistance + v.speed * driven);
+  return routePose(terrain.roads[v.road], v.startDistance + driven);
 }
 
 test('nobody ever stands in a house, a trunk, a stopped vehicle or off the map, whatever is flown at them', () => {
@@ -119,16 +119,19 @@ test('nobody ever stands in a house, a trunk, a stopped vehicle or off the map, 
         const rng = createRng(seed, 'test bird');
         const at = { ...people.list[0] };
         let fastest = 0;
+        let struck = !v;
         run(people, 60, (t) => {
+          if (!struck && t > 12) {
+            people.wreck(0, 'disabled');
+            struck = true;
+          }
+          if (v) driven += people.vehicles[0].speed * DT;
           /* Circling low round the first man, closing in and out. */
           const him = people.list[0];
           const r = 12 + 40 * Math.abs(Math.sin(t / 7 + seed));
           return t < 45 ? bird(him.x + r * Math.cos(t / 2), him.y + r * Math.sin(t / 2), him.z + rng.range(3, 9), 9, 4) : null;
         }, () => {
-          if (v && !hull) {
-            driven += DT;
-            if (people.vehicles[0].stopped) hull = standsAt(terrain, hunt, driven);
-          }
+          if (v && !hull && people.vehicles[0].stopped) hull = standsAt(terrain, hunt, driven);
           for (const p of people.list) {
             if (p.vehicle !== null) continue;
             if (hull && inside(p, v, hull) > -HULL_CLEAR + 0.01) throw new Error(`${kind} ${seed}: in the vehicle`);
@@ -155,7 +158,7 @@ test('a wounded man goes round the vehicle he was in, to the other side of it', 
   let met = 0;
   for (let seed = 1; seed <= 60; seed += 1) {
     const people = crowd(flatTerrain({ roads: [road] }), seats.map((s) => man({ ...s, trail: [] })), seed, [tank]);
-    people.wreck(0, 'damaged', { x: -2, y: 0, z: 2.5 });
+    people.wreck(0, 'disabled', { x: -2, y: 0, z: 2.5 });
     const [a, b] = people.list;
     if (a.health !== 'wounded' || b.health !== 'wounded' || a.y * b.y > 0) continue;
     run(people, 110, null, () => {
@@ -167,13 +170,17 @@ test('a wounded man goes round the vehicle he was in, to the other side of it', 
   expect(met).toBeGreaterThan(0);
 });
 
-test('a rider who jumps off by the map edge lands beside the vehicle and comes back in', () => {
+test('a rider who gets off by the map edge lands beside the vehicle and comes back in', () => {
   /* The road runs out past the strip where men may stand. */
   const y = 1978;
   const road = { points: [{ x: -300, y, z: 0 }, { x: 300, y, z: 0 }], width: 5, closed: false };
   const van = { type: 'van', road: 0, startDistance: 100, speed: 10, length: 4.4, width: 2, height: 1.8, clearance: 0.3, primary: true, crew: [0, 1] };
-  for (let seed = 1; seed <= 10; seed += 1) {
+  let unhurt = 0;
+  for (let seed = 1; seed <= 40; seed += 1) {
     const people = crowd(flatTerrain({ roads: [road] }), [man({ vehicle: 0, seat: 0, trail: [] }), man({ vehicle: 0, seat: 1, trail: [] })], seed, [van]);
+    people.wreck(0, 'disabled');
+    if (people.list.some((p) => p.health !== 'ok')) continue;
+    unhurt += 1;
     const was = people.list.map((p) => ({ x: p.x, y: p.y }));
     const [first] = people.list;
     run(people, 90, (t) => bird(first.x - 20, first.y - 8, 12, 9 * Math.cos(t), 3), () => {
@@ -187,6 +194,7 @@ test('a rider who jumps off by the map edge lands beside the vehicle and comes b
     /* Chased, he runs; every run from out there leads in. */
     expect(Math.min(...people.list.map((p) => p.y))).toBeLessThan(2000 - EDGE_CLEAR + 5);
   }
+  expect(unhurt).toBeGreaterThan(3);
 });
 
 test('killed outright, or after his hands were up, he says nothing', () => {
@@ -472,39 +480,113 @@ test('inside five metres he swings the rifle at it', () => {
   expect(flailed).toBe(true);
 });
 
-test('riders jump when it comes close, and the vehicle stands', () => {
+test('nobody gets off because a bird is near: the driver puts his foot down and drives on', () => {
   for (const kind of ['moto', 'van', 'armour']) {
     for (let seed = 1; seed <= 8; seed += 1) {
       const people = createPeople(fixture, placeHunt(fixture, seed, { kind }), seed);
       const [a, b] = people.list;
-      run(people, 4, () => bird(a.x, a.y, a.z + DISMOUNT_RADIUS + 15));
-      expect([a.pose, b.pose, a.vehicle, b.vehicle, people.vehicles[0].stopped]).toEqual(['ride', 'ride', 0, 0, false]);
-      const at = { x: a.x, y: a.y };
-      run(people, 3, () => bird(at.x, at.y, a.z + 20));
-      expect([a.vehicle, b.vehicle, people.vehicles[0].stopped]).toEqual([null, null, true]);
-      expect(people.takeEvents().filter((e) => e.type === 'dismount').length).toBe(2);
-      run(people, 4);
-      expect(Math.hypot(a.x - b.x, a.y - b.y)).toBeGreaterThan(1);
+      const [v] = people.vehicles;
+      const pace = v.speed;
+      run(people, 2, () => bird(a.x, a.y, a.z + 200));
+      expect([v.state, v.speed]).toEqual(['drive', pace]);
+      run(people, 20, () => bird(a.x - 8, a.y, a.z + 6));
+      expect([a.pose, b.pose, a.vehicle, b.vehicle, v.state]).toEqual(['ride', 'ride', 0, 0, 'flee']);
+      expect(v.speed).toBeGreaterThan(1.09 * pace);
+      const events = people.takeEvents().map((e) => e.type);
+      expect(events.filter((e) => e === 'spotted').length).toBe(1);
+      expect(events).not.toContain('dismount');
+      /* It goes away again, and so does the fright. */
+      run(people, 30);
+      expect([v.state, v.speed]).toEqual(['drive', pace]);
     }
   }
 });
 
-test('a strike on the vehicle takes the men aboard, once', () => {
+test('a strike on the vehicle takes the men aboard, once, and the wreck rolls on', () => {
   const tally = { dead: 0, wounded: 0, ok: 0 };
-  for (let seed = 1; seed <= 40; seed += 1) {
-    const people = createPeople(fixture, placeHunt(fixture, seed, { kind: 'van' }), seed);
-    const pos = { x: people.list[0].x, y: people.list[0].y, z: people.list[0].z + 2 };
-    const hits = people.wreck(0, 'destroyed', pos);
-    expect(hits.map((h) => [h.id, h.how])).toEqual([[0, 'vehicle'], [1, 'vehicle']]);
-    /* The same charge does not strike them twice. */
-    expect(people.blast(pos)).toEqual([]);
-    for (const h of hits) tally[h.after] += 1;
-    expect(people.vehicles[0]).toEqual({ stopped: true, verdict: 'destroyed' });
-    expect(people.list.every((p) => p.vehicle === null)).toBe(true);
+  let smoking = 0;
+  for (const kind of ['van', 'moto', 'armour']) {
+    for (let seed = 1; seed <= 40; seed += 1) {
+      const people = createPeople(fixture, placeHunt(fixture, seed, { kind }), seed);
+      const [v] = people.vehicles;
+      run(people, 5, () => bird(people.list[0].x, people.list[0].y, people.list[0].z + 20));
+      const pos = { x: people.list[0].x, y: people.list[0].y, z: people.list[0].z + 2 };
+      const hits = people.wreck(0, 'destroyed', pos);
+      expect(hits.map((h) => [h.id, h.how])).toEqual([[0, 'vehicle'], [1, 'vehicle']]);
+      /* The same charge does not strike them twice. */
+      expect(people.blast(pos)).toEqual([]);
+      for (const h of hits) tally[h.after] += 1;
+      expect([v.state, v.verdict]).toEqual(['rolling', 'destroyed']);
+      /* The dead are off it, whoever is unhurt holds on until it stops. */
+      for (const p of people.list) expect(p.vehicle === null).toBe(p.health === 'dead' || (p.health === 'wounded' && kind !== 'van'));
+      const left = people.list.filter((p) => p.vehicle !== null);
+      let rolled = 0;
+      let off = 0;
+      run(people, 12, null, () => {
+        rolled += v.speed * DT;
+        off ||= people.list.every((p) => p.vehicle === null) ? v.speed : 0;
+        return false;
+      });
+      expect(v.stopped).toBe(true);
+      expect(rolled).toBeGreaterThan(3);
+      expect(rolled).toBeLessThan(15);
+      if (left.length > 0) expect(off).toBeLessThan(2);
+      expect(people.list.every((p) => p.vehicle === null)).toBe(true);
+      for (const p of left) if (p.health === 'ok') expect(p.pose === 'ride').toBe(false);
+      smoking += people.list.filter((p) => p.smoking > 0 && p.health !== 'dead').length;
+    }
   }
-  expect(tally.dead).toBeGreaterThan(55);
-  expect(tally.wounded).toBeGreaterThan(2);
-  expect(tally.ok).toBe(0);
+  expect(tally.dead).toBeGreaterThan(170);
+  expect(tally.wounded).toBeGreaterThan(8);
+  /* Not every survivor is hurt. */
+  expect(tally.ok).toBeGreaterThan(5);
+  expect(smoking).toBeGreaterThan(2);
+});
+
+test('a hit that does not stop it: it drives on, faster', () => {
+  const people = createPeople(fixture, placeHunt(fixture, 5, { kind: 'armour' }), 5);
+  const [v] = people.vehicles;
+  const pace = v.speed;
+  people.wreck(0, 'damaged');
+  run(people, 5);
+  expect([v.state, v.verdict]).toEqual(['flee', 'damaged']);
+  expect(v.speed).toBeGreaterThan(pace);
+});
+
+test('a near miss: close to the hull it is disabled, further off nobody gets out and it is off', () => {
+  for (const kind of ['moto', 'van', 'armour']) {
+    for (let seed = 1; seed <= 12; seed += 1) {
+      const hunt = placeHunt(fixture, seed, { kind });
+      const beside = (off) => {
+        const people = createPeople(fixture, hunt, seed);
+        const [v] = hunt.vehicles;
+        const pose = routePose(fixture.roads[v.road], v.startDistance);
+        const far = v.width / 2 + off;
+        people.blast({ x: pose.x - far * pose.hy, y: pose.y + far * pose.hx, z: pose.z + 0.6 });
+        return people;
+      };
+      const close = beside(0.4);
+      expect([close.vehicles[0].state, close.vehicles[0].verdict]).toEqual(['rolling', 'disabled']);
+      const wide = beside(9);
+      expect([wide.vehicles[0].state, wide.vehicles[0].verdict]).toEqual(['flee', null]);
+      run(wide, 8);
+      expect(wide.list.every((p) => p.vehicle === 0 && p.health === 'ok')).toBe(true);
+    }
+  }
+});
+
+test('with nobody at the wheel it rolls to a stop, and the other man gets off', () => {
+  const road = { points: [{ x: -900, y: 0, z: 0 }, { x: 900, y: 0, z: 0 }], width: 5, closed: false };
+  const moto = { type: 'moto', road: 0, startDistance: 100, speed: 7, length: 2.1, width: 0.8, height: 1.3, clearance: 0.2, primary: true, crew: [0, 1] };
+  for (let seed = 1; seed <= 10; seed += 1) {
+    const people = crowd(flatTerrain({ roads: [road] }), [man({ vehicle: 0, seat: 0, trail: [] }), man({ vehicle: 0, seat: 1, trail: [] })], seed, [moto]);
+    const [driver, passenger] = people.list;
+    people.blast({ x: driver.x, y: driver.y + 5, z: 0.5 }, { direct: 0 });
+    expect(driver.health).toBe('dead');
+    run(people, 8);
+    expect(people.vehicles[0].stopped).toBe(true);
+    expect(passenger.vehicle).toBe(null);
+  }
 });
 
 test('only a man with his hands up, near enough, can be taken', () => {

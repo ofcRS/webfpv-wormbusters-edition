@@ -286,6 +286,15 @@ test('the search ticks only while flying', () => {
   expect(search('flying')).toContain('warmer');
 });
 
+test('while the last picture is held there is nothing to hear', () => {
+  const mixer = createMixer();
+  expect(mixer.update({ ...HOVER, speed: 20 }, 'flying').motorGain).toBeGreaterThan(0);
+  const { motorGain, windGain, hissGain, settle } = mixer.update(HOVER, 'held');
+  expect([motorGain, windGain, hissGain]).toEqual([0, 0, 0]);
+  expect(settle).toBeLessThan(0.01);
+  expect(mixer.update(HOVER, 'impact').hissGain).toBeGreaterThan(0.1);
+});
+
 test('a refused context stays quiet and does not save sounds up', async () => {
   const { audio, ctx, take } = rig();
   ctx.resume = () => Promise.reject(new Error('no gesture'));
@@ -307,4 +316,17 @@ test('no WebAudio, no trouble', () => {
     audio.setMuted(true);
     expect(audio.muted).toBe(true);
   }
+});
+
+test('somebody else\'s engine: louder when near, higher when it hurries, each its own', () => {
+  const heard = (engine, screen = 'flying') => ({ ...createMixer().update(HOVER, screen, engine) });
+  const near = heard({ type: 'moto', speed: 7, distance: 8 });
+  expect(near.engineGain).toBeGreaterThan(3 * heard({ type: 'moto', speed: 7, distance: 60 }).engineGain);
+  expect(heard({ type: 'moto', speed: 9.3, distance: 8 }).engineHz).toBeGreaterThan(near.engineHz * 1.1);
+  const notes = ['tank', 'truck', 'apc', 'van', 'moto'].map((type) => heard({ type, speed: 6, distance: 8 }).engineHz);
+  expect(new Set(notes).size).toBe(5);
+  expect(Math.max(...notes)).toBe(notes[4]);
+  for (const none of [null, { type: 'moto', speed: 7, distance: 900 }, { type: 'cart', speed: 7, distance: 8 }]) expect(heard(none).engineGain).toBe(0);
+  for (const screen of ['briefing', 'result', 'impact', 'paused']) expect(heard({ type: 'tank', speed: 6, distance: 8 }, screen).engineGain).toBe(0);
+  expect(finite(heard({ type: 'van', speed: NaN, distance: NaN }))).toBe(true);
 });

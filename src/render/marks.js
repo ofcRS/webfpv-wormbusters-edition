@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { simPosToThree } from './frame.js';
 import { lightLevel } from './sky.js';
+import { deckAt } from '../world/deck.js';
 
 const KIND = { scorch: 0, spatter: 1, pool: 2 };
 /* Squares along a side of the patch. */
@@ -140,13 +141,15 @@ export function createMarks(terrain, max = 24) {
       const dy = dir.y / len;
       const base = next * verts;
       const seed = (next * 0.754877 + material.uniforms.uNow.value * 0.31) % 1;
+      /* On a roof it is flat, and does not hang over the edge. */
+      const deck = terrain && deckAt(terrain, pos.x, pos.y);
       for (let i = 0; i < SIDE; i += 1) {
         for (let j = 0; j < SIDE; j += 1) {
           const u = (i / N) * 2 - 1;
           const w = (j / N) * 2 - 1;
           const x = pos.x + (u * dx - w * dy) * radius;
           const y = pos.y + (u * dy + w * dx) * radius;
-          simPosToThree(x, y, (terrain ? terrain.heightAt(x, y) : pos.z) + LIFT, v);
+          simPosToThree(x, y, (deck ? deck.z : terrain ? terrain.heightAt(x, y) : pos.z) + LIFT, v);
           const k = base + i * SIDE + j;
           position.setXYZ(k, v.x, v.y, v.z);
           place.setXY(k, u, w);

@@ -5,8 +5,11 @@
  * src/audio/audio.js turns them into nodes.
  *
  *   createMixer() -> { mix, update(telemetry, screen) -> mix }
+ *       screen as audio.js has it; 'held' is silence at once
  *       `mix` is one reused object, see makeMix. Nothing is allocated in
  *       update, which runs every frame.
+ *       update takes a third thing, the nearest engine that runs, or null:
+ *       { type, speed, distance }, in metres and m/s
  *   shotTiming(distance) -> { crack, thump, gain, hz }
  *   thumpDelay(distance) -> seconds
  *   reportPlan() -> { buzz, notes, gates, start, breakAt, end }
@@ -55,9 +58,28 @@ export function makeMix() {
     propGain: 0, propHz: 900,
     windGain: 0, windHz: 300, rumbleGain: 0,
     hissGain: 0, buzzGain: 0, crackleGain: 0,
+    engineHz: 30, engineGain: 0, engineTone: 300,   // somebody else's, on the ground
     settle: 0.03,    // seconds, time constant for getting there
   };
 }
+
+/* An engine by what it is in: the note at rest, how much it climbs with every
+ * m/s, how loud, and how much of it is top. A motorcycle is a wasp in a tin;
+ * the tank and the truck are more felt than heard, and the old tank is a sewing
+ * machine. */
+const ENGINES = {
+  moto: { hz: 62, climb: 8.5, loud: 0.12, tone: 1500 },
+  van: { hz: 38, climb: 4.2, loud: 0.12, tone: 620 },
+  truck: { hz: 27, climb: 3.1, loud: 0.17, tone: 420 },
+  apc: { hz: 30, climb: 3.4, loud: 0.17, tone: 460 },
+  tank: { hz: 22, climb: 3.2, loud: 0.21, tone: 380 },
+  oldtank: { hz: 41, climb: 9, loud: 0.13, tone: 900 },
+  /* The same one, with the door shut. */
+  shed: { hz: 22, climb: 3.2, loud: 0.21, tone: 260 },
+};
+/* Half as loud this far off, metres, and not to be heard beyond that. */
+const ENGINE_HALF = 22;
+const ENGINE_REACH = 170;
 
 export function createMixer() {
   const mix = makeMix();
@@ -172,14 +194,29 @@ export function createMixer() {
     mix.settle = 0.02;
   }
 
+  /* The bird's microphone hears it through its own motors: only near. */
+  function engine(running, share) {
+    const e = running && ENGINES[running.type];
+    const metres = e ? num(running.distance, Infinity) : Infinity;
+    const near = clamp(1 - metres / ENGINE_REACH, 0, 1);
+    mix.engineGain = 0;
+    if (!e || near === 0 || share === 0) return;
+    mix.engineGain = (share * e.loud * near) / (1 + metres / ENGINE_HALF);
+    mix.engineHz = e.hz + e.climb * Math.max(0, num(running.speed, 0));
+    /* Snow and air take the top off it. */
+    mix.engineTone = e.tone * (0.45 + 0.55 * near * near);
+  }
+
   return {
     mix,
-    update(telemetry, screen) {
+    update(telemetry, screen, running = null) {
+      engine(running, screen === 'flying' ? 1 : screen === 'spotter' || screen === 'next' ? 0.6 : 0);
       if (screen === 'flying') flying(telemetry);
       else if (screen === 'impact') deadChannel();
       else if (screen === 'spotter') farAway(1);
       else if (screen === 'next') farAway(0.6);
       else silent();
+      if (screen === 'held') mix.settle = 0.002;
       return mix;
     },
   };

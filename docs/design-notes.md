@@ -39,6 +39,16 @@ a lost bird is flying again after about 1.2 s (static 0.25 s, spotter 0.9 s
 after a miss). `real` keeps every wait, because for some players it is the
 point.
 
+## The last picture
+
+The feed of a real one ends in his coat, and so did this one: the man the player
+had come for was a brown blur for a fiftieth of a second. Now the picture stands
+still at the last moment in which he is a man with a face, and then it is static.
+It costs 0.6 s, any flight key ends it, and one setting cuts it. It is not a
+reward: the same picture is pinned to his file, beside the photograph from his
+papers, and that is where it is meant to be looked at. Limbs have a setting of
+their own, because who minds the one need not mind the other.
+
 ## The hit, from a moment before
 
 A bird that hits somebody ends its own picture: what the player worked for was
@@ -64,7 +74,9 @@ Two decisions are worth keeping:
   radio on the desk can hold the switches for somebody at the keyboard.
 
 A radio starts with nothing set, because nobody can guess what its channels
-carry. A gamepad with the browser's standard layout has all six.
+carry. A gamepad with the browser's standard layout has all six. A new EdgeTX model
+sends its four sticks and nothing else, so a switch that does nothing is not the
+player's mistake, and the game says at once what to press on the radio.
 
 ## Night, and why there are two ways to see in it
 
@@ -83,12 +95,63 @@ it is translated: a hunt is the same hunt in all three. What the men shout stays
 Russian everywhere, because that is what they would shout. Russian stands under
 the flag of the Russian Volunteer Corps; the state's flag is not in this game.
 
+The language is one flag in the corner of every sheet, not a row of three on the
+first: whoever needs it looks for a flag, and nobody else has to read past it.
+
+## Fewer words
+
+A sheet had to be read before anything could be flown. An order is now a title, a
+sentence or two and a photograph, and what else there is lies folded away under it. The
+report shows one line about how he ended; his file opens for whoever wants to know
+him. Anything that could be shown was taken out of the text.
+
 ## Settings, not difficulties
 
 Flight, Help and Pace are separate, because people want different ones: a
 drone pilot may want acro with an arrow, a new player real pace in angle mode.
 None of them is called easy. `acro`, `none` and `real` together are the game as
 it was before.
+
+## The specials
+
+One occasion each, and one joke that needs no text. An object is funnier than a
+sentence: the truck has balloons, and everybody knows what it is before he has
+read a word. Each is found within ten seconds, one good hit is nearly all of it,
+and there are four birds for the rest. They stand beside the ladder because a
+joke that has to be earned is an obstacle.
+
+After the bang the spotter looks at one thing more, from close by: the cake comes
+down last, the right way up, with the candles lit. That is the whole report on
+the war, and it takes two seconds. There is one such thing a sortie, or none.
+
+The removal firm is the one with a lot of things in it. Breaking them has to feel
+good, so they go up slowly enough to be counted, the camera stays down among them,
+and there is a second of quiet between the bang and the first one landing. A bird
+that stops the truck empties it, however it was hit; the yard takes one or two more.
+
+The town has nobody in it, and it has to be seen at once that nobody was there
+when it was hit: no washing, no lights, boards on the windows, snow on the swings
+that no foot has touched. The jokes in it are on people who came afterwards, to
+be filmed or to be saluted.
+
+It is wide where a real one is narrow: a street has 16 m from wall to wall and a
+yard 28, and there are no wires, which a beginner would only find by hitting them.
+Whoever does not like streets flies over the roofs: every bird starts above all
+but the tallest, and the target of each special can be reached from there. What is
+on a roof is on one that no higher house stands next to.
+
+The men of these two go on with what they do for a moment after they have
+understood. That moment is the joke, and it is also the time a beginner needs.
+
+A target that can be got wrong has to be worth getting wrong. A bird that strikes
+a rubber tank is lost, and what the tank does then is the best thing in the
+sortie, so there are birds to spare for it. The shed is the same the other way
+round: a hit on the wall is no failure but a third of the shed, and the hole is
+the way in for the next one.
+
+The report has what the sortie was about at the top: the inventory for things, the
+tank for the parade, and only then who came into it. Whoever was not asked for gets a line
+at most.
 
 ## What is not there: assisted flight
 
@@ -145,6 +208,43 @@ slower and a warhead that reaches further from there on, and prompts that no
 longer make a beginner climb away. In sortie 5 the man now gives up to a drone
 that comes near at a beginner's pace: he was taken prisoner in 32 of 40 flights
 of the slow player and 37 of 40 of the quicker, against 16 and 3.
+
+Since then the drivers hear the bird and go a third faster instead of letting
+their passengers jump, and nobody can catch up with a motorcycle at 34 km/h by
+flying at half speed. So the three sorties with a vehicle got slower ones:
+5.2 m/s for the motorcycle, 5 for the van and the tank, before they are
+frightened. A pair of scripted beginners written anew for this (they do not
+see the prompts, and give a bird up after 150 s) cleared, in 40 flights each:
+
+| | Slow, old speeds | now | Quicker, now |
+|---|---|---|---|
+| 8 Two up | 0 % | 85 % | 90 % |
+| 9 Delivery van | 0 | 85 | 100 |
+| 10 Forty-six tonnes | 17 | 95 | 100 |
+
+The old speeds were flown 12 times each.
+
+The specials and the sorties with a vehicle were flown again by five scripted
+beginners, each with a fault of his own (timid, wobbling, in a hurry, new, and
+one who is getting the hang of it), six flights each. They read the prompts.
+Cleared, of 30, and the median time of a clear:
+
+| | Cleared | Time, s |
+|---|---|---|
+| Works outing | 26 | 61 |
+| Removal firm | 22 | 75 |
+| Garden shed | 24 | 79 |
+| Air army | 29 | 30 |
+| The town is taken | 25 | 75 |
+| Parade | 21 | 67 |
+| 8 Two up | 27 | 94 |
+| 9 Delivery van | 15 | 125 |
+| 10 Forty-six tonnes | 29 | 63 |
+
+The outing was 9 and the removal 4 before. What moved them: a charge beside a
+full truck does nearly as much as one on it, and the removal starts with the
+truck and asks for 32 things, not 40. The prompt to set it off is shown only
+where that does something. The van is still the wall of the ladder.
 
 A script does not get bored, laugh or look out of the window. These numbers say
 where a wall is; they do not say that the way up is fun.

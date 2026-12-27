@@ -181,6 +181,8 @@ export function createVideoLook(renderer) {
     render(scene, camera, timeSeconds, still = false) {
       if (!active()) {
         if (still) return false;
+        /* What the target holds is from before the player turned this off. */
+        haveFrame = false;
         aim(camera, width / height);
         renderer.setRenderTarget(null);
         renderer.setViewport(0, 0, width, height);

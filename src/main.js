@@ -3,6 +3,7 @@
  * modules together and holds no game rules of its own:
  *
  *   mission/ladder     LEVELS, createProgress()    which sortie, how hard
+ *   mission/deck       createDeck()    what has been read already, so that it is not said twice
  *   world/terrain      generateTerrain(seed)       map data
  *   targets/hunt       placeHunt(terrain, seed)    who is out there
  *   targets/people     createPeople(...)           the men, alive
@@ -21,6 +22,14 @@
  * world stands still, and so it does while the spotter's view shows the hit
  * from a moment before (render/replay); from the blast on, and while the next
  * bird waits, the world goes on without one.
+ *
+ * THE LAST PICTURE. A bird that has hit somebody or something does not go to
+ * static at once: the picture stands still, there is nothing to hear for
+ * HIT_STOP seconds, and then the bang. Where a man near the lens was killed or
+ * hurt by it (huntScene.deathFrame) it is the last one in which he was a man that
+ * is held, DEATH_FRAME seconds, and kept for his file (ui/still); of what
+ * else it did something to, the last one in which that was whole, LAST_OF_IT. The screen is
+ * 'impact' already, and no time passes, not for the mission either.
  *
  * PACE. In quick pace a bird starts in the air: the one for the sortie hangs
  * there behind the start screen already, and the next follows the spotter's
@@ -47,21 +56,28 @@ import { generateTerrain } from './world/terrain.js';
 import { placeHunt } from './targets/hunt.js';
 import { createPeople } from './targets/people.js';
 import { createMission } from './mission/mission.js';
-import { LEVELS, levelById, openLevel, createProgress } from './mission/ladder.js';
+import { LEVELS, SPECIALS, levelById, openLevel, createProgress } from './mission/ladder.js';
+import { createDeck } from './mission/deck.js';
+import { createProps, rollSeconds } from './targets/props.js';
 import { createGuide, listTargets } from './mission/guide.js';
 import { createView } from './render/scene.js';
 import { poseFpvCamera } from './render/camera.js';
 import { createSpotterAim } from './render/spottercam.js';
 import { terrainMeshSteps } from './render/terrainmesh.js';
 import { createHuntScene } from './render/huntscene.js';
+import { PROP_LOOKS, touches } from './render/props.js';
+import { clatter } from './audio/clatter.js';
 import { loadModels, FIRST_MODELS } from './render/models.js';
 import { createProjector } from './render/project.js';
 import { createThermal } from './render/thermal.js';
 import { createVideoLook } from './render/videolook.js';
 import { createPicture } from './render/picture.js';
+import { pictureRect } from './render/lens.js';
 import { createAudio } from './audio/audio.js';
 import { createOsd } from './ui/osd.js';
 import { createNotices } from './ui/notices.js';
+import { createVoice } from './ui/voice.js';
+import { createLanguageMenu } from './ui/flags.js';
 import { createPauseMenu } from './ui/pause.js';
 import { createSettings, nextOf, FLIGHTS } from './ui/settings.js';
 import { createGuideLayer } from './ui/guide.js';
@@ -72,6 +88,7 @@ import { createStart } from './ui/start.js';
 import { createSwitchSheet, createSwitchLine, handsCaps } from './ui/switches.js';
 import { createNextBird } from './ui/nextbird.js';
 import { createResult } from './ui/result.js';
+import { createStills } from './ui/still.js';
 import { say } from './i18n/index.js';
 
 const WASM_URL = new URL('../vendor/webfpv/sim.wasm', import.meta.url);
@@ -84,9 +101,22 @@ const MAX_FRAME_SECONDS = 0.1;
 const SPOTTER_LINK = 0.85;
 /* It hangs this near while it shows the hit from a moment before, metres. */
 const REPLAY_DISTANCE = 20;
+/* And from here it hears what goes on afterwards. */
+const SPOTTER_DISTANCE = 50;
 /* A key already on its way down when the bird went off does not mean "get on
  * with it": the spotter's view cannot be skipped sooner than this, seconds. */
 const SKIP_AFTER = 0.35;
+/* A hit: nothing at all for so long, then the bang; and how long the last
+ * picture of him is held altogether, by the pace of the sortie. Seconds. */
+const HIT_STOP = 0.08;
+/* A bird against something full of air. */
+const BOING = Object.freeze([
+  { type: 'sine', hz: 78, to: 210, attack: 0.008, decay: 0.16, peak: 0.32, glide: 0.3 },
+  { at: 0.12, type: 'triangle', hz: 150, to: 320, attack: 0.01, decay: 0.09, peak: 0.1, glide: 0.2 },
+  { type: 'lowpass', hz: 420, decay: 0.03, peak: 0.25 },
+]);
+const DEATH_FRAME = Object.freeze({ quick: 0.6, real: 1 });
+const LAST_OF_IT = 0.4;
 /* Nor does a second Enter mean "and on": the report cannot be left by a key
  * sooner than this after it opens, nor the order that follows it. Seconds. A
  * switch waits as long: GO_AFTER in input/switches.js. */
@@ -106,7 +136,8 @@ const ORDER_AFTER = 0.4;
 const BUILD_MS = 12;
 /* The world goes on in these. */
 const LIVE = new Set(['flying', 'spotter', 'next']);
-/* Any of these ends the spotter's view in quick pace. */
+/* Any of these ends the spotter's view in quick pace, and the last picture of
+ * him at both. */
 const SKIP_KEYS = new Set([...FLIGHT_KEYS, 'Enter', 'Space']);
 /* The mission is told of every frame in these. */
 const TIMED = new Set(['flying', 'impact', 'spotter', 'next']);
@@ -135,11 +166,17 @@ async function boot() {
   const coach = createCoach(osdEl);
   const project = createProjector(view.camera, guideLayer.toWindow);
   const audio = createAudio();
-  const notices = createNotices();
+  /* The men and the operator: one of them at a time. */
+  const voice = createVoice();
+  const notices = createNotices(voice);
   const input = createInput();
   const switches = createSwitches({ sticks: () => input.stickAxes });
   const spotterAim = createSpotterAim();
   const progress = createProgress();
+  const stills = createStills();
+  /* What this player has read already, in this visit and before. */
+  const deck = createDeck();
+  const onRead = (lines) => deck.show(lines);
 
   const [wasm, tune] = await Promise.all([
     fetchOk(WASM_URL).then((r) => r.arrayBuffer()),
@@ -171,6 +208,7 @@ async function boot() {
   let terrain = null;
   let hunt = null;
   let people = null;
+  let props = null;
   let mission = null;
   let huntScene = null;
   let ground = null;
@@ -188,6 +226,9 @@ async function boot() {
    * bird waits for its first key and the world with it. */
   let pictureTime = 0;
   let spotterSince = 0;
+  /* The picture that stands still: { age, seconds, him, long }, him being
+   * deathFrame's until his picture has been taken; or null. */
+  let last = null;
   /* When the screen last changed, page time, and what it was before. */
   let openedAt = 0;
   let cameFrom = 'loading';
@@ -200,8 +241,6 @@ async function boot() {
   let radioFlew = false;
   let radioGone = false;
   let radioLost = false;
-  /* Level id -> how often its report has been read, before this page too. */
-  const read = {};
   let accumulatorMs = 0;
   let lastFrameMs = performance.now();
   /* The pause menu's picture settings change these two (settings.subscribe below). */
@@ -218,6 +257,7 @@ async function boot() {
     videoLook.setLetterbox(s.letterbox);
     shapePicture();
     audio.setMuted(!s.sound);
+    huntScene?.setLimbs(s.limbs);
     flight.setAngleMode(s.flight === 'angle');
     input.setGentle(s.flight === 'angle');
     guide?.setSetting(s.help);
@@ -262,11 +302,15 @@ async function boot() {
   const start = createStart(screensEl, settings, { switches: switchRows, radio: switches });
   const nextBird = createNextBird(screensEl);
   const resultScreen = createResult(screensEl);
+  const languages = createLanguageMenu(screensEl, settings);
   const papers = [pauseMenu, calibrateScreen, switchSheet, start, nextBird, resultScreen];
 
   /* The second drone has the picture, unless the last bird was given up:
    * then nobody is looking at anything. */
   const watching = () => screen === 'spotter' || (screen === 'next' && mission.lastStrike.kind !== 'left');
+
+  /* Nothing on these but the picture, and what is written over it. */
+  const BARE = new Set(['loading', 'flying', 'impact', 'spotter']);
 
   /* The only place the screen changes. */
   function setScreen(next) {
@@ -274,24 +318,26 @@ async function boot() {
     cameFrom = screen;
     openedAt = performance.now();
     screen = next;
+    languages.setVisible(!BARE.has(next));
     if (cameFrom === 'spotter') huntScene.endReplay();
+    if (next !== 'impact') last = null;
     if (next === 'paused') pauseMenu.show({ device: input.device, pace, lost: radioLost });
     radioLost = false;
     if (next === 'calibrate') calibrateScreen.show(input.device);
     if (next === 'switches') switchSheet.show();
     if (next === 'briefing') showOrder(build?.plan ?? { mission, terrain, level });
-    if (next === 'next') nextBird.show({ mission, people, seed, onLaunch: launch, onAbandon: abandon });
+    if (next === 'next') nextBird.show({ mission, people, seed, page: deck.page(shelf(level)), onLaunch: launch, onAbandon: abandon, onRead });
     if (next === 'result') showResult();
     if (next === 'spotter') {
       const { target } = mission;
       spotterSince = gameTime;
       const replay = huntScene.startReplay(view.camera.aspect);
-      spotterAim.begin(mission.focus, mission.lastStrike.kind !== 'shot', target?.destroyed ? target : null, replay);
+      spotterAim.begin(mission.focus, mission.lastStrike.kind !== 'shot', target?.destroyed ? target : null, replay, huntScene.hulk, mission.lastStrike.encore, mission.lastStrike.rains);
       if (!replay) tellHit();
     }
     telemetry.spotter = watching();
-    videoLook.setStatic(blind || next === 'impact' || (next === 'next' && !watching()) ? 1 : 0);
-    osd.setVisible(next === 'flying' || next === 'paused' || watching());
+    videoLook.setStatic(blind || (next === 'impact' && !last) || (next === 'next' && !watching()) ? 1 : 0);
+    osd.setVisible(next === 'flying' || next === 'paused' || last !== null || watching());
     if (next !== 'flying') {
       guideLayer.hide();
       coach.hide();
@@ -302,15 +348,29 @@ async function boot() {
     lastFrameMs = performance.now();
   }
 
-  /* The bang, as the second drone hears it, and what it did to the washing
-   * machine. Where there is a replay, not before that has got there. */
+  /* The picture stands still from here on, if there was anything to it. */
+  function holdPicture() {
+    const { casualties, verdict, things, wrecks } = mission.lastStrike;
+    if (verdict === null && things.length === 0 && wrecks.length === 0 && !casualties.some((c) => c.after !== c.before)) return;
+    const him = settings.values.deathFrame ? huntScene.deathFrame(view.camera, telemetry.cameraTilt) : null;
+    last = { age: 0, seconds: !him ? HIT_STOP : him.casualty ? DEATH_FRAME[pace] : LAST_OF_IT, him: him?.casualty ? him : null, long: him !== null };
+  }
+
+  /* And there it goes. */
+  function cutOff() {
+    last = null;
+    videoLook.setStatic(1);
+    osd.setVisible(false);
+  }
+
+  /* The bang, as the second drone hears it. Where there is a replay, not before
+   * that has got there. */
   function tellHit(opts) {
-    if (mission.target?.destroyed) notices.push({ type: 'stopped' }, pictureTime);
-    if (mission.lastStrike.kind !== 'shot') audio.play('spotterBlast', opts);
+    if (mission.lastStrike.kind !== 'shot' && !mission.lastStrike.dud) audio.play('spotterBlast', opts);
   }
 
   function showOrder(plan) {
-    start.show({ mission: plan.mission, terrain: plan.terrain, seed: plan.level.seed, level: plan.level, levels: LEVELS, progress, onLaunch: launch, onPick: pick });
+    start.show({ mission: plan.mission, terrain: plan.terrain, seed: plan.level.seed, level: plan.level, levels: LEVELS, specials: SPECIALS, progress, onLaunch: launch, onPick: pick, onRead });
   }
 
   /* Follow the mission when it moves on. */
@@ -337,45 +397,71 @@ async function boot() {
     coach.newBird();
     waiting = air !== null && level.waits;
     settled = false;
+    /* The help of this very frame is about the new bird: the last one went off
+     * beside him, and F would be asked for at once. */
+    readTelemetry();
   }
+
+  /* Where the memory keeps how often this one has been read about. */
+  const shelf = ({ id, seed: map }) => (id === 'open' ? `open ${map}` : id);
 
   /* Everything a sortie determines except its picture. The same level gives
    * the same men in the same places. */
   function planSortie(nextLevel, kind) {
     const nextPace = settings.values.pace;
-    /* The open hunt is a different one at each pace; its heat stays. */
-    const at = nextLevel.id === 'open'
-      ? { ...openLevel(nextLevel.heat, nextLevel.seed, { pace: nextPace }), heat: nextLevel.heat } : nextLevel;
-    const land = terrain?.seed === at.seed ? terrain : generateTerrain(at.seed);
+    const at = completed(nextLevel, kind);
+    const land = onMap(at) ? terrain : generateTerrain(at.seed, { map: at.map ?? null });
     const quarry = placeHunt(land, at.seed, { kind, level: at });
     const men = createPeople(land, quarry, at.seed, { tuning: at.men });
+    const things = createProps(land, quarry, at.seed, { scale: at.men?.blastScale });
     return {
-      level: at, kind, pace: nextPace, terrain: land, hunt: quarry, people: men,
-      mission: createMission({ seed: at.seed, terrain: land, hunt: quarry, people: men, pace: nextPace, level: at }),
+      level: at, kind, pace: nextPace, terrain: land, hunt: quarry, people: men, props: things,
+      mission: createMission({ seed: at.seed, terrain: land, hunt: quarry, people: men, props: things, pace: nextPace, level: at, page: deck.page(shelf(at)) }),
     };
   }
 
-  const pictureHunt = (plan) => createHuntScene({ terrain: plan.terrain, hunt: plan.hunt, people: plan.people, thermal, target: plan.mission.target });
+  /* The open hunt is a different one at each pace; its heat stays. Whoever asks
+   * for a kind of hunt asks for the country it is found in. */
+  function completed(nextLevel, kind) {
+    if (nextLevel.id !== 'open') return nextLevel;
+    const at = { ...openLevel(nextLevel.heat, nextLevel.seed, { pace: settings.values.pace }), heat: nextLevel.heat, who: nextLevel.who ?? null };
+    return kind ? { ...at, map: null } : at;
+  }
+
+  /* The map in hand is that of this sortie. */
+  const onMap = (at) => terrain?.seed === at.seed && terrain.map === (at.map ?? null);
+
+  /* What they say to that, and what they say when they come down. */
+  function hearThings(changes) {
+    for (const one of clatter(changes.map((change) => ({ ...change, sound: PROP_LOOKS[change.type].sound, touches: touches(change), rolls: rollSeconds(change.flight ?? {}) })))) audio.play('thing', one);
+  }
+
+  const pictureHunt = (plan) => createHuntScene({
+    terrain: plan.terrain, hunt: plan.hunt, people: plan.people, props: plan.props, thermal, target: plan.mission.target,
+    limbs: settings.values.limbs, onFuel: () => audio.play('fuel', { distance: SPOTTER_DISTANCE }), onThings: hearThings,
+  });
 
   /* Put a planned sortie in place of the one in hand, and its first bird out.
    * meshes is the picture of its terrain, scene that of the hunt. */
   function adopt(plan, meshes, scene) {
     const same = level !== null && plan.level.id === level.id && plan.level.seed === level.seed;
-    ({ level, pace, terrain, hunt, people, mission } = plan);
+    ({ level, pace, terrain, hunt, people, props, mission } = plan);
     ({ seed } = level);
     forcedKind = plan.kind;
     onward = null;
     cue = null;
     ground = meshes;
+    stills.clear();
     guide = createGuide({
       /* There is no lock to be had: no flight mode here flies at him by itself. */
       level: { ...level, lock: 0 },
-      setting: settings.values.help, failures: progress.failures(level.id), terrain, area: mission.targetArea,
+      setting: settings.values.help, failures: progress.failures(level.id), terrain, area: mission.targetArea, voice,
     });
+    voice.clear();
     huntScene = scene;
     picture.begin(huntScene, { light: level.light, same });
     view.setWorld(ground, huntScene.groups, { light: level.light });
-    flight.load(terrain, hunt.vehicles, people, { target: hunt.target ?? null });
+    flight.load(terrain, hunt.vehicles, people, { target: hunt.target ?? null, props });
     gameTime = 0;
     worldTime = 0;
     putOut(1);
@@ -395,7 +481,7 @@ async function boot() {
    * still the last sortie's. */
   function startSortie(nextLevel, { kind = null, go = false } = {}) {
     dropBuild();
-    if (terrain?.seed === nextLevel.seed) {
+    if (onMap(completed(nextLevel, kind))) {
       const plan = planSortie(nextLevel, kind);
       adopt(plan, ground, pictureHunt(plan));
       blind = false;
@@ -467,6 +553,8 @@ async function boot() {
   /* From the strip on the start screen. */
   function pick(id) {
     progress.select(id);
+    /* The one in hand lies there already, and nothing has happened in it. */
+    if (screen === 'briefing' && !build && id !== 'open' && level.id === id) return;
     startSortie(sortieOf(id));
   }
 
@@ -477,17 +565,18 @@ async function boot() {
       const cleared = result.outcome === 'cleared';
       const open = level.id === 'open';
       const before = progress.heat;
-      const again = read[level.id] ?? (progress.done(level.id) ? 1 : 0);
-      read[level.id] = again + 1;
+      /* Whoever flies it again finds somebody else there. */
+      deck.turn(shelf(level));
       progress.record(level.id, { cleared, birds: result.birdsUsed, seconds: result.flightTime });
       /* An open hunt from the address bar does not end anybody's ladder. */
       const next = open ? 'open' : progress.next();
-      onward = { next: levelById(next) ?? { id: 'open' }, heat: open ? { before, after: progress.heat } : null, again };
+      onward = { next: levelById(next) ?? { id: 'open' }, heat: open ? { before, after: progress.heat } : null };
       if (cleared) audio.play('cleared');
     }
     resultScreen.show({
       result: mission.result, seed, level, next: onward.next, heat: onward.heat, offerSkip: progress.offersSkip(level.id),
-      done: progress.done(level.id), again: onward.again,
+      /* Nobody has to win a special to see the next one. */
+      done: progress.done(level.id) || level.special === true, onRead,
       onNext: () => startSortie(sortieOf(onward.next.id)),
       onRetry: retry,
       onSkip: () => startSortie(sortieOf(progress.skip(level.id))),
@@ -513,8 +602,12 @@ async function boot() {
     syncMissionScreen();
   }
 
-  /* Enough of the spotter's view. */
+  /* Enough of the spotter's view, or of the last picture. */
   function skip() {
+    if (last?.long && last.age >= SKIP_AFTER) {
+      cutOff();
+      return;
+    }
     if (screen !== 'spotter' || pace !== 'quick' || gameTime - spotterSince < SKIP_AFTER) return;
     mission.dispatch({ type: 'skip' });
     syncMissionScreen();
@@ -561,13 +654,19 @@ async function boot() {
     huntScene.strike(event, mission.lastStrike);
     /* What was on the display was about a bird that is gone. */
     notices.clear();
-    if (event.kind !== 'shot') audio.play('blast');
+    if (event.kind !== 'shot') {
+      holdPicture();
+      /* What is full of air only says boing. */
+      if (mission.lastStrike.dud) audio.play('thing', { notes: BOING, after: last ? HIT_STOP : 0 });
+      else audio.play('blast', { after: last ? HIT_STOP : 0 });
+    }
     return true;
   }
 
   /* What the men did since the last frame. */
   function hearPeople() {
     for (const event of people.takeEvents()) {
+      mission.dispatch({ type: 'heard', event });
       notices.push(event, pictureTime);
       if (event.type === 'shot') {
         huntScene.shot(event, telemetry.pos);
@@ -595,7 +694,7 @@ async function boot() {
    * hunt between two birds; a switch only ever gives up the one in the air. */
   const SWITCHED = {
     detonate: KEYS.KeyF, prisoner: KEYS.KeyE, thermal: KEYS.KeyT, night: KEYS.KeyN, giveup: { flying: abandon },
-    go: { ...KEYS.Enter, spotter: skip, paused: () => setScreen('flying'), result: () => resultScreen.press('Enter') },
+    go: { ...KEYS.Enter, impact: skip, spotter: skip, paused: () => setScreen('flying'), result: () => resultScreen.press('Enter') },
   };
 
   /* Whatever was flipped since the last frame. Which of them may fire, and when
@@ -649,7 +748,7 @@ async function boot() {
       if (!tooSoon && resultScreen.press(ev.code)) ev.preventDefault();
       return;
     }
-    const action = KEYS[ev.code]?.[screen] ?? (screen === 'spotter' && SKIP_KEYS.has(ev.code) ? skip : null);
+    const action = KEYS[ev.code]?.[screen] ?? ((screen === 'spotter' || last) && SKIP_KEYS.has(ev.code) ? skip : null);
     if (!action) return;
     /* Or Enter would also press the button that has the focus. */
     ev.preventDefault();
@@ -679,6 +778,8 @@ async function boot() {
   }
 
   function readTelemetry() {
+    /* The display stands still with the picture. */
+    if (last) return;
     const wasArmed = telemetry.armed;
     flight.telemetry(telemetry);
     if (telemetry.armed && !wasArmed) audio.play('arm');
@@ -695,6 +796,7 @@ async function boot() {
     telemetry.calibrated = device ? device.calibrated : true;
     telemetry.bird = Math.max(1, mission.birds.used);
     telemetry.birds = mission.birds.total;
+    telemetry.tally = mission.tally;
   }
 
   /* A radio that knows its sticks means acro, until the player chooses: a
@@ -712,8 +814,8 @@ async function boot() {
   /* The help over the picture: arrow, brackets, circle, one line or one
    * prompt. The camera has to be posed for this frame already. */
   function showHelp(dt, sticks) {
-    const targets = listTargets({ hunt, people, mission, poses: flight.vehiclePoses });
-    cue = guide.update({ time: gameTime, telemetry, targets, trail: hunt.people[0]?.trail ?? null, dt: waiting ? 0 : dt });
+    const targets = listTargets({ hunt, people, props, mission, poses: flight.vehiclePoses, scale: level.men?.blastScale });
+    cue = guide.update({ time: gameTime, telemetry, targets, trail: hunt.people[0]?.trail ?? null, dt: waiting ? 0 : dt, quiet: unseen() });
     const { pos } = telemetry;
     const handsUp = people.givingUp(pos) !== null;
     const metresTo = (t) => Math.hypot(t.x - pos.x, t.y - pos.y, t.z - pos.z);
@@ -733,13 +835,28 @@ async function boot() {
       return;
     }
     coach.update({
-      mode: telemetry.mode, source: telemetry.source, sticks, level: level.id, distance,
+      mode: telemetry.mode, source: telemetry.source, sticks, level: level.id, distance, reach: nearest?.reach,
       above: nearest ? pos.z - nearest.z : 0, climb: telemetry.climb,
       handsUp, dark: level.light === 'evening' || level.light === 'night', thermal: thermal.on, blind: level.light === 'night' && picture.name === 'day', switches, busy: telemetry.notice !== null || !telemetry.armed,
       lost: mission.birds.used - 1, waiting, bearing: cue.arrow?.bearing ?? null, approach: approachOf(telemetry, nearest),
       astray: mission.astray, last: mission.birds.left <= 0,
     }, dt);
-    guideLayer.update(cue, { project, ground: terrain.heightAt, pos, heading: telemetry.heading, quiet: coach.showing !== null || telemetry.notice !== null || !telemetry.armed });
+    guideLayer.update(cue, { project, ground: terrain.heightAt, pos, heading: telemetry.heading, quiet: unseen() });
+  }
+  /* A prompt or a warning is up where the operator's line would be. */
+  const unseen = () => coach.showing !== null || telemetry.notice !== null || !telemetry.armed;
+
+  /* The nearest engine that somebody still has his foot on, for the ear. */
+  const heardEngine = { type: null, speed: 0, distance: 0 };
+  function engineHeard() {
+    heardEngine.type = null;
+    hunt.vehicles.forEach(({ type }, slot) => {
+      const pose = flight.vehiclePoses[slot];
+      if (!['drive', 'flee'].includes(people.vehicles[slot].state)) return;
+      const distance = watching() ? SPOTTER_DISTANCE : Math.hypot(pose.x - telemetry.pos.x, pose.y - telemetry.pos.y, pose.z - telemetry.pos.z);
+      if (heardEngine.type === null || distance < heardEngine.distance) Object.assign(heardEngine, { type, speed: pose.speed, distance });
+    });
+    return heardEngine.type === null ? null : heardEngine;
   }
 
   function frame(nowMs) {
@@ -752,11 +869,18 @@ async function boot() {
     obeySwitches();
     settleControls();
 
+    if (last) {
+      last.age += dt;
+      if (last.age >= last.seconds) cutOff();
+    }
     /* The hit from a moment before: the world stands still for it. */
     const replaying = screen === 'spotter' && huntScene.replaying;
     const live = LIVE.has(screen) && !(waiting && screen === 'flying') && !replaying;
-    const timed = TIMED.has(screen) && !(waiting && screen === 'flying');
-    if (!FORMS.has(screen)) pictureTime += dt;
+    const timed = TIMED.has(screen) && !(waiting && screen === 'flying') && !last;
+    if (!FORMS.has(screen)) {
+      pictureTime += dt;
+      voice.tick(dt);
+    }
     if (timed) gameTime += dt;
     if (live) worldTime += dt;
     if (screen === 'flying' && live) {
@@ -784,16 +908,23 @@ async function boot() {
 
     /* accumulatorMs is the part of the next step already owed: 0..1. */
     if (watching()) spotterAim.pose(view.camera, people.list, dt, screen === 'next');
-    else poseFpvCamera(view.camera, flight.prev, flight.curr, screen === 'flying' ? accumulatorMs : 1, telemetry.cameraTilt);
+    /* With the bird gone it stays where its last picture was taken. */
+    else if (screen !== 'impact') poseFpvCamera(view.camera, flight.prev, flight.curr, screen === 'flying' ? accumulatorMs : 1, telemetry.cameraTilt);
     /* Also in the very frame in which the replay begins. */
     if (live || replaying || huntScene.replaying) huntScene.update({ time: worldTime, dt, camera: view.camera, poses: flight.vehiclePoses });
+    /* Also over a picture that stands still: a notice must not lie over his face. */
     osd.update(telemetry);
-    audio.update(telemetry, people, screen);
+    audio.update(telemetry, people, last ? 'held' : screen, engineHeard());
     if (screen === 'flying') showHelp(dt, sticks);
     videoLook.setLink(watching() ? SPOTTER_LINK : telemetry.link);
     /* Nothing moves behind an order: while the next map is being built the last
      * picture stays, and the time goes to the map. */
     if (videoLook.render(view.scene, view.camera, pictureTime, build !== null && (screen === 'briefing' || screen === 'switches'))) view.tidy();
+    if (last?.him) {
+      const canvas = view.renderer.domElement;
+      last.him.casualty.still = stills.take(canvas, pictureRect(canvas.clientWidth, canvas.clientHeight, videoLook.picture.letterbox), project(last.him.face));
+      last.him = null;
+    }
     goOnBuilding(BUILD_MS);
   }
 
@@ -809,8 +940,10 @@ async function boot() {
   /* For the browser console and automated checks; nothing in the game reads it. */
   window.game = {
     sim, flight, telemetry, view, audio, thermal, settings, progress, switches,
-    /* An open hunt on this map, with a hunt kind of one's own; or a sortie. */
-    startMission: (nextSeed, options) => startSortie(openHunt(nextSeed), options),
+    /* An open hunt on this map, with a hunt kind of one's own ({ kind }, also
+     * 'lorry' and 'washer', which chance never picks) and with { who } what
+     * hunt.js takes from a level, `enough` included; or a sortie. */
+    startMission: (nextSeed, { who = null, ...options } = {}) => startSortie({ ...openHunt(nextSeed), who }, options),
     startLevel: pick,
     get level() { return level; },
     get cue() { return cue; },
@@ -819,6 +952,8 @@ async function boot() {
     get building() { return build !== null; },
     get screen() { return screen; },
     get picture() { return picture.name; },
+    /* The last picture of a hit stands still. */
+    get frozen() { return last !== null; },
     /* The hit is being shown from a moment before. */
     get replaying() { return huntScene.replaying; },
     get mission() { return mission; },
@@ -826,6 +961,7 @@ async function boot() {
     get terrain() { return terrain; },
     get hunt() { return hunt; },
     get people() { return people; },
+    get props() { return props; },
   };
   requestAnimationFrame(frame);
 }

@@ -11,6 +11,8 @@
  *   said(key, values) -> a Text node that says it in the player's language
  *                    and says it again after a change of language
  *   live(fn)         fn() now and after every change of language
+ *   fold(label, ...children) -> <details>, closed: what is there for whoever
+ *                    asks. label is an element or what said() gives
  *
  * said and live are for what is made once and kept: they are never let go.
  * What a show() makes anew is made with say(), and the screen draws itself
@@ -38,6 +40,8 @@ export function said(key, values) {
   return node;
 }
 
+export const fold = (label, ...children) => el('details', { className: 'fold' }, el('summary', {}, label), ...children);
+
 /* No smaller than this, or nobody can read it; then it scrolls. */
 const SMALLEST = 0.78;
 const STEP = 0.02;
@@ -60,7 +64,7 @@ export function makeScreen(container, title, ...children) {
   container.appendChild(screen);
   const refit = () => { if (screen.matches('.open') && panel.matches('.desk')) fit(panel); };
   /* Whatever is written on it later; it is told before the next picture. */
-  new MutationObserver(refit).observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(refit).observe(panel, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'open'] });
   window.addEventListener('resize', refit);
   return {
     panel,

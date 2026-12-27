@@ -9,15 +9,17 @@
 import { test, expect } from 'bun:test';
 import {
   makeFile, closing, intelLine, shout, lostNote, nextLine, MATERIAL, CLOSING_COUNT, HANDS_UP,
-  levelWords, washerFile, operatorLine, OPERATOR, heatLine, HEAT_LINES, HEAT_MAX,
+  levelWords, washerFile, operatorLine, OPERATOR, heatLine, HEAT_LINES, HEAT_MAX, PHOTO_NAMES, PAID_PHOTOS, PORTRAITS,
 } from '../src/mission/dossier.js';
 import { headline, howWords, strikeWords, whoWords, numberWord } from '../src/ui/words.js';
 import { reportChoices } from '../src/ui/result.js';
 import { LEVELS } from '../src/mission/ladder.js';
 import { CHARS } from '../src/ui/osdfont.js';
-import { countWords } from '../src/ui/nextbird.js';
+import { countWords, createNextBird } from '../src/ui/nextbird.js';
+import { setLang } from '../src/i18n/index.js';
+import { openPage, find, readable } from './paper.js';
+import { createDeck } from '../src/mission/deck.js';
 
-const IMAGES = ['phone', 'drawing', 'icon', 'keys', 'tag', 'gift'];
 const KINDS = ['field', 'treeline', 'trench', 'moto', 'van', 'armour'];
 const files = [];
 for (let seed = 1; seed <= 3000; seed += 1) files.push(makeFile(seed, 0), makeFile(seed, 1));
@@ -55,9 +57,12 @@ test('a file is complete and the same every time', () => {
     expect(f.name).toMatch(/^[A-Z][a-z]+ (Yu|[A-Z])\.$/);
     expect(f.age).toBeGreaterThanOrEqual(19);
     expect(f.age).toBeLessThanOrEqual(58);
-    expect(IMAGES).toContain(f.pocketImage);
-    expect(IMAGES.slice(0, 5)).toContain(f.pocketPhoto);
-    expect(f.pocket.length).toBe(4);
+    expect(PHOTO_NAMES).toContain(f.pocketImage);
+    expect(PORTRAITS).toContain(f.portrait);
+    expect([null, ...PAID_PHOTOS]).toContain(f.paidImage);
+    expect(f.pocket.length).toBe(2);
+    expect(['before', 'reason', 'service']).toContain(f.about);
+    expect([f.keys.reason, f.keys.pocket, f.keys.paid]).toEqual([f.reason, f.pocket, f.paid]);
     for (const key of ['region', 'family', 'before', 'reason', 'service', 'messageTo', 'message', 'paid', 'prisoner']) {
       expect(typeof f[key]).toBe('string');
       expect(f[key].length).toBeGreaterThan(0);
@@ -84,12 +89,15 @@ test('nothing in a file contradicts the family on it', () => {
     if (/grandad|grandchildren|granddaughter/i.test(text)) expect(f.family).toContain('Grandchildren');
     if (f.family.includes('Grandchildren')) expect(f.age).toBeGreaterThanOrEqual(45);
     if (child) expect(f.age - Number(child[2])).toBeGreaterThanOrEqual(18);
-    if (f.pocketPhoto === 'drawing') {
+    if (f.pocketImage === 'drawing') {
       expect(child?.[1]).toBe('Daughter');
       expect(Number(child[2])).toBeLessThanOrEqual(10);
     }
     /* The photograph from the family's kitchen goes with the meat grinder. */
-    expect(f.paid.startsWith('Meat grinder')).toBe(f.pocketImage === 'gift');
+    expect(f.paid.startsWith('Meat grinder')).toBe(f.paidImage === 'gift');
+    /* His face is of his age. */
+    const [kind] = f.portrait.split('-');
+    if (kind !== 'zone') expect(kind).toBe(f.age < 28 ? 'young' : f.age < 44 ? 'mid' : 'old');
   }
 });
 
@@ -97,7 +105,8 @@ test('prison, pardons and prison work belong to the same men', () => {
   const colony = /colony|fraud|burglary|remand|manslaughter|bribery|cash machine/i;
   for (const f of files) {
     if (/pardon|barrack|parole|penal assault|prison service/i.test(wholeText(f))) expect(f.before).toMatch(colony);
-    if (colony.test(f.before)) expect(f.pocketPhoto).not.toBe('keys');
+    if (colony.test(f.before)) expect(f.pocketImage).not.toBe('keys');
+    expect(f.portrait.startsWith('zone')).toBe(colony.test(f.before));
   }
 });
 
@@ -150,10 +159,52 @@ test('men with debts and men with pardons do not all get the same ending', () =>
 test('two men of one hunt share no line, no name and no photograph', () => {
   for (let i = 0; i < files.length; i += 2) {
     const [a, b] = [files[i], files[i + 1]];
-    const lines = (f) => [f.name.split(' ')[0], f.region, f.before, f.reason, f.service, ...f.pocket, f.message, f.paid, f.prisoner, f.pocketPhoto];
+    const lines = (f) => [f.name.split(' ')[0], f.region, f.before, f.reason, f.service, ...f.pocket, f.message, f.paid, f.prisoner, f.pocketImage, f.portrait];
     const first = new Set(lines(a));
     expect(lines(b).filter((l) => first.has(l))).toEqual([]);
   }
+});
+
+test('flown again there is another man in the same place, and nothing he has on him has been read before', () => {
+  const deck = createDeck(null);
+  const seen = new Set();
+  const names = new Set();
+  for (let turn = 0; turn < 6; turn += 1) {
+    const page = deck.page('two');
+    for (const id of [0, 1]) {
+      const f = makeFile(12, id, page);
+      expect(makeFile(12, id, page)).toEqual(f);
+      names.add(f.name);
+      const lines = [f.keys.before, f.keys.reason, f.keys.service, ...f.keys.pocket, f.keys.message, f.keys.paid];
+      expect(lines.filter((l) => seen.has(l))).toEqual([]);
+      for (const l of lines) seen.add(l);
+      deck.show([...lines, `portraits/${f.portrait}`, `pockets/${f.pocketImage}`]);
+    }
+    deck.turn('two');
+  }
+  expect(names.size).toBeGreaterThan(9);
+});
+
+test('a truck full of men gets by with the lines there are', () => {
+  for (const seed of [1, 2, 3]) {
+    const men = Array.from({ length: 18 }, (_, id) => makeFile(seed, id));
+    for (const f of men) expect(JSON.stringify(f)).not.toContain('undefined');
+    expect(new Set(men.map((f) => f.portrait)).size).toBeGreaterThan(8);
+  }
+});
+
+test('the last line is not one of the last reports\', and then rather none', () => {
+  const deck = createDeck(null);
+  const lines = [];
+  for (let n = 0; n < 40; n += 1) {
+    const { line, key } = closing(result(['escaped', 'escaped'], { outcome: 'abandoned' }), 100 + n, deck.page('open'));
+    expect(line).toBe(key);
+    deck.show([key]);
+    deck.turn('open');
+    lines.push(line);
+  }
+  expect(lines).toContain('');
+  lines.forEach((line, i) => { if (line) expect(lines.slice(i + 1, i + 12)).not.toContain(line); });
 });
 
 test('ten hunts do not repeat a file', () => {
@@ -191,7 +242,7 @@ test('the account adds up and fits the ending', () => {
         expect(c.ledger.length).toBeGreaterThanOrEqual(4);
         expect(c.ledger.flat().join(' ')).not.toMatch(/undefined|NaN|Infinity/);
         if (!fates.includes('captured')) expect(c.line).not.toMatch(/feed|breakfast|stove|exchange/);
-        if (!fates.includes('dead')) expect(c.line).not.toMatch(/widow|vacancy|drone was four days old|bury/);
+        if (!fates.includes('dead')) expect(c.line).not.toMatch(/widow|next door|bury/);
       }
     }
   }
@@ -247,7 +298,7 @@ test('intelligence knows how many there are', () => {
 });
 
 test('shouts come in both languages and do not repeat at once', () => {
-  for (const type of ['spotted', 'shot', 'droneHit', 'surrender', 'died', 'dismount', 'shout', 'something else']) {
+  for (const type of ['spotted', 'driven', 'shot', 'droneHit', 'surrender', 'died', 'dismount', 'shout', 'something else']) {
     for (let i = 0; i < 60; i += 1) {
       const [n, company] = [i >> 1, 1 + (i % 2)];
       const s = shout(type, 4, n, company);
@@ -374,7 +425,7 @@ test('the operator says eight words at most, all of which can be drawn', () => {
     for (const line of pools[1] ?? []) expect(line).not.toMatch(/\b(he|him|his)\b/i);
   }
   expect(operatorLine('juggling', 1)).toBe('');
-  expect(operatorLine('behind', 1, 0, true)).not.toMatch(/\bhe\b/i);
+  expect(operatorLine('seen', 1, 0, true)).not.toMatch(/\bhe\b/i);
 });
 
 test('heat goes up, down or nowhere, in one short line', () => {
@@ -395,4 +446,57 @@ test('the report offers the way on that makes sense', () => {
   /* Cleared some other day and failed now: nobody has to do it again. */
   expect(offered({ outcome: 'nothing', done: true })).toEqual(['RETRY:Enter+KeyR', 'NEXT:KeyN']);
   expect(offered({ outcome: 'nothing', done: true, offerSkip: true })).toEqual(['RETRY:Enter+KeyR', 'NEXT:KeyN']);
+});
+
+test('the last line says nothing that was not so', () => {
+  const said = (fates, extra) => {
+    const out = new Set();
+    for (let seed = 1; seed <= 300; seed += 1) out.add(closing(result(fates, extra), seed).line);
+    return [...out].join(' ');
+  };
+  const three = ['dead', 'dead', 'dead'];
+  expect(said(three, { vehicle: 'truck' })).toContain('The driver');
+  expect(said(three, { vehicle: null })).not.toContain('The driver');
+  /* One of them has to have been left to see it. */
+  const two = (first, second) => said(['dead', 'dead'], { birdsUsed: 3, people: result(['dead', 'dead']).people.map((p, i) => ({ ...p, bird: [first, second][i] })) });
+  expect(two(1, 3)).toContain('The second one saw the first one.');
+  expect(two(3, 3)).not.toContain('The second one saw the first one.');
+  const nothing = (...kinds) => said(['escaped'], { outcome: 'nothing', birdsUsed: kinds.length, strikes: kinds.map((kind) => ({ kind })) });
+  expect(nothing('ground', 'tree', 'ground')).toContain('The snow was hit');
+  expect(nothing('ground', 'tree', 'left')).not.toContain('The snow was hit');
+});
+
+test('the slip between two birds: nobody left, a thing struck, rubber', () => {
+  const [dead, ok] = [{ health: 'dead' }, { health: 'ok' }];
+  /* The men are done and the gnome still stands. */
+  expect(countWords([dead, dead])).toBe('Two dead. It is still there.');
+  for (let seed = 1; seed < 30; seed += 1) {
+    expect(nextLine({ bird: 1, kind: 'vehicle' }, [dead, dead], seed)).toBe('');
+    /* Not the field: it hit something, and there is no line for that. */
+    expect(nextLine({ bird: 1, kind: 'prop', nearest: 40 }, [ok], seed)).toBe('');
+    expect(nextLine({ bird: 1, kind: 'prop', nearest: 5 }, [ok], seed)).toMatch(/hearing|felt|patting/);
+    /* Nothing went off. */
+    expect(nextLine({ bird: 1, kind: 'prop', nearest: 5, dud: true }, [ok], seed)).toBe('');
+    expect(nextLine({ bird: 1, kind: 'left', nearest: 5 }, [ok], seed)).toMatch(/^(You put it down|That one was fine)/);
+  }
+});
+
+test('the button of the slip leaves whoever is there to be left', () => {
+  const container = openPage();
+  const slip = createNextBird(container);
+  const button = (people, extra = {}) => {
+    slip.show({ mission: { birds: { used: 1, total: 4 }, lastStrike: { bird: 1, kind: 'ground' }, asksForThings: false, tally: null, ...extra }, people, seed: 1, onLaunch() {}, onAbandon() {} });
+    return readable(find(container, 'quiet')[0]).replace(/ R$/, '').trim();
+  };
+  expect(button([{ health: 'ok' }])).toBe('LEAVE HIM');
+  expect(button([{ health: 'ok' }, { health: 'wounded' }])).toBe('LEAVE THEM');
+  expect(button([{ health: 'dead' }, { health: 'dead' }])).toBe('LEAVE IT');
+  expect(button([])).toBe('LEAVE IT');
+  setLang('uk');
+  /* The washing machine is a she there, and a flag and a lorry are not. */
+  const washer = button([]);
+  expect(button([{ health: 'dead' }])).not.toBe(washer);
+  expect(button([{ health: 'ok' }], { asksForThings: true, tally: { out: 1, enough: 5 } })).not.toBe(washer);
+  setLang('en');
+  slip.hide();
 });

@@ -78,7 +78,7 @@ for (const id of ['whitegoods', 'standing']) {
       const mission = createMission({ seed, terrain, hunt, people, pace: 'quick', level });
       mission.dispatch({ type: 'launch' });
       flight.load(terrain, [], people, { target: hunt.target ?? null });
-      const launch = bird === 1 ? mission.launch : nextLaunch({ seed, terrain, people, from: null, bird, level }) ?? mission.launch;
+      const launch = bird === 1 ? mission.launch : nextLaunch({ seed, terrain, left: people.list, from: null, bird, level }) ?? mission.launch;
       hold(flight, launch, ['ArrowUp'], 20, (event) => mission.dispatch(event) !== 'flying');
       const { lastStrike } = mission;
       if (id === 'whitegoods') expect(lastStrike?.verdict).toBe('destroyed');
@@ -94,7 +94,7 @@ test('full help faces him exactly, the rest only roughly', () => {
   const people = createPeople(terrain, placeHunt(terrain, level.seed, { level }), level.seed, { tuning: level.men });
   const [him] = people.list;
   const off = (help, bird) => {
-    const l = nextLaunch({ seed: level.seed, terrain, people, from: null, bird, level: { ...level, help } });
+    const l = nextLaunch({ seed: level.seed, terrain, left: people.list, from: null, bird, level: { ...level, help } });
     const a = Math.atan2(him.y - l.y, him.x - l.x) - l.yaw;
     return Math.abs(Math.atan2(Math.sin(a), Math.cos(a)));
   };
